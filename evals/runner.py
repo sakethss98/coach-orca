@@ -139,20 +139,24 @@ def run_case(case: dict, trial: int = 1, tag: str = "eval") -> dict:
             if run is not None:
                 run.end(outputs={"reply": reply})
         coach_rows = _runs_after(start_id)
-        routed = next((json.loads(r["output_json"] or "{}").get("categories") for r in reversed(coach_rows)
-                       if r["kind"] == "classifier"), None) or [skills.OTHER]
+        classified = next((json.loads(r["output_json"] or "{}").get("categories") for r in reversed(coach_rows)
+                           if r["kind"] == "classifier"), None)
+        routed = classified or [skills.OTHER]
         state = coach.last_state if error is None else {"messages": [HumanMessage(last["text"])]}
+        code_reply = bool(state.get("code_reply"))
         results = [{"name": m.name, "content": m.content, "artifact": m.artifact} for m in _this_turn(state)
                    if isinstance(m, ToolMessage)]
         t = checks.Turn(case=case, message=last["text"], earlier=earlier, reply=reply, tool_results=results,
-                        categories=routed, decline=all_skills["off_topic"].decline)
+                        categories=routed, decline=all_skills["off_topic"].decline, code_reply=code_reply)
         graded = grade(t, rubric(case, all_skills), user.id)
         judge_rows = _runs_after(max([start_id] + [r["id"] for r in coach_rows]))
         _feedback(run, graded)
     applicable = [g for g in graded if g["answer"] != "n/a"]
     return {"id": case["id"], "trial": trial, "categories": case["categories"], "source": case.get("source"),
             "message": last["text"], "earlier": earlier, "reply": reply, "error": error,
-            "routed": routed, "routing_hit": is_hit(routed, case["categories"]),
+            # a reply code decided before the classifier (a bare yes/no to a waiting change) has no routing to score
+            "routed": routed, "routing_hit": None if code_reply and classified is None
+            else is_hit(routed, case["categories"]), "code_reply": code_reply,
             "final_route": state.get("categories") or routed,          # after code's additions (owners, programs)
             "tools": [r["name"] for r in results], "tool_results": json.loads(json.dumps(results, default=str)),
             "checks": graded, "passed": error is None and all(g["answer"] == "yes" for g in applicable),
@@ -165,7 +169,7 @@ def regrade(record: dict, case: dict) -> dict:
     all_skills = skills.load()
     t = checks.Turn(case=case, message=record["message"], earlier=[tuple(e) for e in record["earlier"]],
                     reply=record["reply"], tool_results=record["tool_results"], categories=record["routed"],
-                    decline=all_skills["off_topic"].decline)
+                    decline=all_skills["off_topic"].decline, code_reply=record.get("code_reply", False))
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:      # the judge's runs rows go here
         stack.callback(db.set_db_path, db.db_path())
         db.set_db_path(Path(tmp) / "regrade.db")

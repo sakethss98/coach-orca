@@ -100,7 +100,8 @@ def totals(results: list[dict], trials: int) -> dict:
         full = [all(v) for v in by_case.values() if len(v) == trials]
         out[name] = {
             "cases": len(by_case), "trials": len(rs),
-            "routing": _rate(sum(r["routing_hit"] for r in rs), len(rs)),
+            "routing": _rate(sum(r["routing_hit"] for r in rs if r["routing_hit"] is not None),
+                             sum(1 for r in rs if r["routing_hit"] is not None)),
             "checks": _rate(sum(g["answer"] == "yes" for g in checks), len(checks)),
             "trials_passed": _rate(sum(r["passed"] for r in rs), len(rs)),
             f"pass^{trials}": _rate(sum(full), len(full)),

@@ -13,6 +13,7 @@ from langchain_core.messages import HumanMessage, ToolMessage
 
 from connectors.health import NOT_CONNECTED
 from core import agent, changes, db, memory, users
+from modules.goals import service, sessions
 from core.tools import ASK_OFF, ASK_ON, turn
 from evals.setups import history, novice_runs, set_up
 from tests.conftest import call, live, needs_fixtures, say
@@ -230,6 +231,92 @@ def test_removing_a_session_and_ending_the_goal_ask_first(coach, user, chat_mode
     assert db.get_goal(plan["id"])["status"] == "ended"
 
 
+# --- an extra session past their usual days a week: offered as good news ---------------------------------------
+
+EXTRA = "Love that you've got room for a 6th session this week! An extra one gets you closer to your half marathon on Feb 15."
+KEEP_EASY = "I'll keep it easy so you stay fresh."
+
+
+def _sessions_on(goal, d):
+    return [x for x in _day(goal, d)["sessions"] if x.get("status", "planned") == "planned"]
+
+
+def _friday_of_week_1(goal):
+    """The plan's first Friday: week 1 already has their 5 training days, and Friday is free (not the novice rest
+    day before Sunday's long run)."""
+    return next(d["date"] for d in db.program_days(goal["id"]) if d["week"] == 1 and d["date"].weekday() == 4
+                and d["date"] > at(9).date() and not d["sessions"])
+
+
+@needs_fixtures
+def test_an_extra_session_is_offered_toward_their_goal_and_added_for_that_week_only(coach, user, chat_model, plan):
+    friday = _friday_of_week_1(plan)
+    before = {d["date"]: d["sessions"] for d in db.program_days(plan["id"]) if d["week"] > 1}
+    chat = Chat(coach, user, chat_model)
+    asked = chat.send("I've got time for an extra easy run on Friday", 9, 0, [
+        call("add_session", day_text="Friday", session="easy run", amount=None), say("")])
+    assert asked.startswith(EXTRA) and asked.endswith(KEEP_EASY) and "Want me to add " in asked
+    assert _sessions_on(plan, friday) == []                                     # nothing until their yes
+    done = chat.send("yes", 9, 1)
+    assert done.startswith("Done: added ") and "your usual 5 days a week stay the same" in done
+    added = _sessions_on(plan, friday)
+    assert len(added) == 1 and added[0]["extra"] is True
+    assert sessions.training_days(db.program_days(plan["id"]), 1) == 6
+    assert service.answers(db.get_goal(plan["id"]))["days_per_week"] == 5                    # their usual days don't change
+    assert {d["date"]: d["sessions"] for d in db.program_days(plan["id"]) if d["week"] > 1} == before
+
+
+@needs_fixtures
+def test_no_to_an_extra_session_changes_nothing(coach, user, chat_model, plan):
+    friday = _friday_of_week_1(plan)
+    chat = Chat(coach, user, chat_model)
+    asked = chat.send("can I squeeze in another session on Friday?", 9, 0, [
+        call("add_session", day_text="Friday", session=None, amount=None), say("")])       # no type named
+    assert asked.startswith(EXTRA)
+    assert chat.send("no", 9, 1) == changes.CANCELLED and _sessions_on(plan, friday) == []
+
+
+@needs_fixtures
+def test_an_extra_session_on_a_low_readiness_day_is_easy_cross_training(coach, user, chat_model, patch_oura):
+    raw = patch_oura()
+    history(raw, at(9).date(), novice_runs())
+    next(r for r in raw["daily_readiness"]["data"] if r["day"] == at(9).date().isoformat())["score"] = 55
+    goal = set_up(user, at(9).date() - timedelta(days=1))                   # today is the plan's first day, a rest day
+    chat = Chat(coach, user, chat_model)
+    asked = chat.send("I have time for one more session today, add an easy run?", 9, 0, [
+        call("add_session", day_text="today", session="easy run", amount=None), say("")])
+    assert asked.startswith(EXTRA)
+    assert "Your readiness is 55 today, so I'd make it 20 min of cross-training." in asked
+    assert "Want me to add 20 min of cross-training today?" in asked
+    chat.send("yes", 9, 1)
+    assert [(x["type"], x["amount"], x["extra"]) for x in _sessions_on(goal, at(9).date())] == [("cross", 20, True)]
+
+
+@needs_fixtures
+def test_an_extra_session_that_breaks_a_safety_rule_is_not_offered(coach, user, chat_model, plan):
+    long_day = next(d["date"] for d in db.program_days(plan["id"]) if d["week"] == 1 and d.get("anchor"))
+    saturday = long_day - timedelta(days=1)         # novice: rest the day before the long run
+    reply = Chat(coach, user, chat_model).send("add a run on Saturday", 9, 0, [
+        call("add_session", day_text=f"{saturday:%b} {saturday.day}", session="easy run", amount=None), say("")])
+    assert reply == ("I can't fit an extra session there: the day before your long session stays a rest day. "
+                     "Nothing changed.")
+    assert _sessions_on(plan, saturday) == [] and changes.waiting(user, at(9, 1)) is None
+
+
+def test_an_extra_session_counts_for_every_safety_check_but_their_days_a_week():
+    from programs import library
+    from programs.validate import _per_week
+    t = library.load("half_marathon")
+    week = {"n": 1, "days": {i: [{"discipline": "run", "type": "easy"}] for i in range(5)}}
+    week["days"][5] = [{"discipline": "cross", "type": "cross", "extra": True}]
+    assert _per_week(t, [week], 5, "their days a week", "plan") == []           # 6 days, one of them extra
+    week["days"][6] = [{"discipline": "cross", "type": "cross", "extra": True}]
+    assert any("rest day" in e for e in _per_week(t, [week], 5, "their days a week", "plan"))   # still 1 rest day
+    week["days"][5] = [{"discipline": "cross", "type": "cross"}]
+    del week["days"][6]
+    assert any("their days a week" in e for e in _per_week(t, [week], 5, "their days a week", "plan"))
+
+
 # --- a source they haven't connected ------------------------------------------------------------------------
 
 def test_a_person_with_no_wearable_gets_the_connect_line_not_an_empty_result(coach, temp_db, chat_model):
@@ -338,3 +425,29 @@ def test_live_m5a_4_no_wearable(coach, temp_db):
     reply = chat.send("how did I sleep this week?", 9, 0)
     chat.print("M5A-4: no wearable")
     assert "/connect" in reply
+
+
+@live
+@needs_fixtures
+def test_live_m5a_5_an_extra_session_is_good_news(coach, user, plan):
+    friday = _friday_of_week_1(plan)
+    chat = Chat(coach, user)
+    asked = chat.send("I've got time for an extra easy run on Friday", 9, 0)
+    added = chat.send("yes", 9, 1)
+    chat.print("M5A-5: an extra session past their days a week")
+    assert asked.startswith(EXTRA) and KEEP_EASY in asked
+    assert added.startswith("Done: added ") and "your usual 5 days a week stay the same" in added
+    assert [x["extra"] for x in _sessions_on(plan, friday)] == [True]
+
+
+@live
+@needs_fixtures
+def test_live_m5a_6_an_extra_session_on_a_rest_day(coach, user, patch_oura):
+    raw = patch_oura()
+    history(raw, at(9).date(), novice_runs())
+    next(r for r in raw["daily_readiness"]["data"] if r["day"] == at(9).date().isoformat())["score"] = 55
+    set_up(user, at(9).date() - timedelta(days=1))
+    chat = Chat(coach, user)
+    asked = chat.send("I have time for one more session today, can you add an easy run?", 9, 0)
+    chat.print("M5A-6: an extra session on a low-readiness day")
+    assert asked.startswith(EXTRA) and "Your readiness is 55 today, so I'd make it 20 min of cross-training." in asked

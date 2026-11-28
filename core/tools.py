@@ -372,7 +372,8 @@ def _asked_in_this_turn(messages: list) -> bool:
     """A confirm question went out in reply to their latest message: no answer yet."""
     last_human = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=-1)
     return any(isinstance(m, ToolMessage) and isinstance(m.artifact, dict)
-               and changes.is_question(m.artifact.get("verbatim") or "") for m in messages[last_human + 1:])
+               and (m.artifact.get("asks") or changes.is_question(m.artifact.get("verbatim") or ""))
+               for m in messages[last_human + 1:])
 
 
 CORE_TOOLS = [remember, forget, list_memory, get_today, get_score, refresh_health, health_range, day_summary,

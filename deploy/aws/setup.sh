@@ -4,12 +4,21 @@
 #     curl -fsSL https://raw.githubusercontent.com/<you>/<repo>/main/deploy/aws/setup.sh -o setup.sh
 #     DOMAIN=<domain or 1-2-3-4.sslip.io> REPO=https://github.com/<you>/<repo>.git bash setup.sh
 #
-# It installs Python, Caddy (HTTPS), rclone (backups) and the AWS CLI, makes a `coach` user, clones the repo into
+# It adds a 2 GB swap file (kept across reboots), installs Python, Caddy (HTTPS), rclone (backups) and the AWS CLI, makes a `coach` user, clones the repo into
 # /opt/oura-coach, installs the Python packages and the pinned USDA MCP server, and installs the systemd unit.
 # It does NOT copy the databases or the GSSI index and does not start the coach: README "Host setup (AWS)".
 set -euo pipefail
 : "${DOMAIN:?set DOMAIN}"
 : "${REPO:?set REPO}"
+
+# 2 GB swap file: the t3.small has 2 GB of memory, and pip installs plus the two MCP servers can pass it.
+if ! sudo swapon --show | grep -q '^/swapfile'; then
+    sudo fallocate -l 2G /swapfile
+    sudo chmod 600 /swapfile
+    sudo mkswap /swapfile
+    sudo swapon /swapfile
+fi
+grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
 
 sudo apt-get update
 sudo apt-get install -y python3 python3-venv python3-pip git sqlite3 rclone debian-keyring debian-archive-keyring \

@@ -88,6 +88,16 @@ def _plain_error(error: str) -> str:
     """A validator error in plain words for them (the time per session is the one they can change)."""
     if "min they have" in error:
         return error.split(": ", 1)[1].replace("they have", "you have") + "."
+    if "fewer than" in error or "no rest day" in error:
+        return "it would leave no rest day that week."
+    if "the day before the long" in error:
+        return "the day before your long session stays a rest day."
+    if "the day after the" in error:
+        return "the day after your long session stays light."
+    if "the template's maximum" in error:
+        return "that would be more training days in a week than this plan allows."
+    if "hard sessions" in error:
+        return "that would be too many hard sessions in one week."
     return "it would grow too fast for the time left."
 
 
@@ -246,13 +256,21 @@ def rebuild(user, goal: dict, option: dict, day: date, now: datetime, use_fixtur
                else ", skipping the lighter weeks.") + when)
 
 
+def _only_added(before: list[dict] | None, after: list[dict]) -> bool:
+    """Today may gain a session (an extra one they have room for); what was already on it stays as it was."""
+    before = before or []
+    return after[:len(before)] == before and all(x.get("added") for x in after[len(before):])
+
+
 def save_changed_days(user, goal: dict, t: Template, new_days: list[dict], day: date, now: datetime,
                       use_fixtures: bool, kind: str, reason: str) -> str | None:
     """Save days changed by hand (add / edit / remove a session) once they pass validate_plan; else the first check
     they break, in plain words (nothing saved). Days already past can't change."""
     old = {d["date"]: d for d in db.program_days(goal["id"])}
-    if any(d["date"] <= day and d["sessions"] != old.get(d["date"], {}).get("sessions") for d in new_days):
-        return "days that have already started can't be changed"
+    for d in new_days:
+        before = old.get(d["date"], {}).get("sessions")
+        if d["date"] <= day and d["sessions"] != before and not (d["date"] == day and _only_added(before, d["sessions"])):
+            return "days that have already started can't be changed"
     p, _ = profile_for(user, goal, t, new_days[0]["date"], now, use_fixtures)
     errors = validate_plan(new_days, p, t, goal["variant"])
     if errors:

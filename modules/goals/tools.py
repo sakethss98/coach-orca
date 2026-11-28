@@ -296,7 +296,7 @@ def _apply_program_days(user, args: dict, now, use_fixtures: bool) -> str:
     key = tuple(args["key"]) if args.get("key") else None
     on = date.fromisoformat(args["day"])
     if args["op"] == "add":
-        new_days = sessions.add(days, on, key, args.get("amount"))
+        new_days = sessions.add(days, on, key, args.get("amount"), extra=args.get("extra", False))
     elif args["op"] == "edit":
         new_days = sessions.edit(days, on, key, date.fromisoformat(args["move_to"]) if args.get("move_to") else None,
                                  args.get("amount"))
@@ -320,12 +320,15 @@ def _propose_days(t, op: str, args: dict, description: str, done: str) -> tuple[
                            args.get("amount")) if op == "edit" else sessions.remove(days, on, key))
     if isinstance(trial, str):
         return as_json({"changed": False, "reason": trial}), {}
-    if any(d["date"] <= t.day for d in [{"date": on}] + ([{"date": date.fromisoformat(args["move_to"])}]
-                                                          if args.get("move_to") else [])):
-        return as_json({"changed": False, "reason": "today and earlier days can't be changed"}), {}
+    move_to = date.fromisoformat(args["move_to"]) if args.get("move_to") else None
+    if (on < t.day or (on == t.day and op != "add")) or (move_to and move_to <= t.day):
+        return as_json({"changed": False, "reason": "today and earlier days can't be changed (today can only "
+                                                    "gain a session)"}), {}
     p, _ = service.profile_for(t.user, goal, template, trial[0]["date"], t.now, t.use_fixtures)
     from programs.validate import validate_plan
     errors = validate_plan(trial, p, template, goal["variant"])
+    if op == "add" and any(DAYS_A_WEEK in e for e in errors):
+        return _offer_extra(t, goal, template, days, p, on, key, args.get("amount"))
     if errors:
         return _sent({"changed": False}, f"I can't make that change: {service._plain_error(errors[0])} "
                                          "Nothing changed.")
@@ -334,22 +337,119 @@ def _propose_days(t, op: str, args: dict, description: str, done: str) -> tuple[
     return _sent({"changed": not result["waiting"], "waiting_for_yes": result["waiting"]}, result["text"])
 
 
+# --- an extra session past their usual days a week: good news, offered toward their goal ----------------------
+
+DAYS_A_WEEK = "more than their days a week"      # programs/validate.py's error for their own days a week
+RECOVERY_MIN = {"readiness": 20, "week": 30}       # the easy cross-training an extra becomes when it must
+
+
+def _ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def _extra_words(template, key: tuple[str, str], amount) -> str:
+    """"an easy run (5.0 km)", "20 min of cross-training"."""
+    label = template.session_type(*key).label
+    size = messages.amount(template, {"discipline": key[0], "type": key[1], "amount": amount})
+    if template.disciplines[key[0]].measure == "min" and size:
+        return f"{size} of {label}"
+    article = "an" if label[0] in "aeiou" else "a"
+    return f"{article} {label} ({size})" if size else f"{article} {label}"
+
+
+def _why_lighter(error: str) -> str:
+    """Why the extra became easy cross-training: the check the easy version broke, in plain words."""
+    if " load " in error:
+        return "This week already steps up as much as is safe"
+    if "the day after the" in error:
+        return "The day after your long session stays light"
+    if "min they have" in error:
+        return "That day doesn't have time for more"
+    return "To keep the week safe"
+
+
+def _offer_extra(t, goal, template, days, p, on: date, key: tuple[str, str], amount) -> tuple[str, dict]:
+    """A session that takes the week past their usual days a week: offered as good news toward their goal, for that
+    week only (their days a week don't change), and kept easy. The safety rules pick what it can be: on a
+    low-readiness day (today) or when the easy version breaks a check (the week's load, the day after the long
+    session, their time), it becomes easy cross-training; if that breaks a check too, nothing is offered."""
+    import today as today_
+    from programs.validate import validate_plan
+    reason = None
+    first = sessions.easy_key(template, key)
+    candidates = []
+    if on == t.day:
+        now = today_.band_now(t.user, t.now, t.use_fixtures)
+        if now["band"] == "recover":
+            r = now["readiness"]
+            reason = (f"Your readiness is {r} today" if r is not None and r < now["floor"]
+                      else "Your recovery numbers are down today")
+            first = None
+    if first:
+        candidates.append((first, amount if first == key and amount else
+                           sessions.default_amount(template, days, on, first)))
+    rec = sessions.recovery_key(template)
+    if rec and rec != first:
+        candidates.append((rec, RECOVERY_MIN["readiness" if reason else "week"]))
+    first_errors, errors = None, []
+    for k, amt in candidates:
+        trial = sessions.add(days, on, k, amt, extra=True)
+        errors = validate_plan(trial, p, template, goal["variant"])
+        if not errors:
+            break
+        first_errors = first_errors or errors
+    else:          # even the lightest version breaks a check: that check is the reason
+        error = (errors if candidates else ["it would grow too fast"])[0]
+        return _sent({"changed": False}, f"I can't fit an extra session there: {service._plain_error(error)} "
+                                         "Nothing changed.")
+    words = _extra_words(template, k, amt)
+    if reason is None and first_errors:
+        reason = _why_lighter(first_errors[0])
+    week = next(d for d in trial if d["date"] == on)["week"]
+    # their plan's weeks (programs/validate.py counts days in these); before the plan starts, its first week is "this"
+    this_week = next((d["week"] for d in trial if d["date"] == t.day), trial[0]["week"] if t.day < trial[0]["date"]
+                     else None) == week
+    week_words = "this week" if this_week else \
+        f"the week of {messages.day_label(min(d['date'] for d in trial if d['week'] == week))}"
+    event = date.fromisoformat(goal["event_date"]) if goal.get("event_date") else None
+    target = f"your {template.title.lower()}" + (f" on {event:%b} {event.day}" if event else "")
+    day_words = "today" if on == t.day else messages.day_label(on)
+    usual = p.days_per_week
+    ask = (f"Love that you've got room for a {_ordinal(sessions.training_days(trial, week))} session {week_words}! "
+           f"An extra one gets you closer to {target}. "
+           + (f"{reason}, so I'd make it {words}. " if reason else "")
+           + f"Want me to add {words} {'today' if on == t.day else 'on ' + day_words}? "
+             "I'll keep it easy so you stay fresh.")
+    done = (f"added {words} {'today' if on == t.day else 'on ' + day_words} as an extra session that week; your "
+            f"usual {usual} days a week stay the same")
+    result = changes.propose(t, "program_days", {"day": on.isoformat(), "key": list(k), "amount": amt, "extra": True,
+                                                 "op": "add", "description": f"add {words} as an extra session",
+                                                 "done": done},
+                             f"add {words} on {day_words} as an extra session", ask=ask)
+    facts = {"changed": not result["waiting"], "waiting_for_yes": result["waiting"], "extra_session": True}
+    return as_json({**facts, **SENT}), {"verbatim": result["text"], "asks": result["waiting"]}
+
+
 def _no_plan() -> tuple[str, dict]:
     return as_json({"changed": False, "reason": "no active goal plan"}), {}
 
 
 @access(WRITE, confirm=True)
 @tool(response_format="content_and_artifact")
-def add_session(day_text: str, session: str, amount: float | None, config: RunnableConfig) -> tuple[str, dict]:
-    """Add a session to their goal plan on a coming day. day_text: the day as they said it ("Thu"). session: its
-    type as goal_today / goal_status name it ("easy run", "lower-body strength"). amount: km or minutes they said,
-    or null. Checked against the plan's safety rules; code confirms with them first."""
+def add_session(day_text: str, session: str | None, amount: float | None,
+                config: RunnableConfig) -> tuple[str, dict]:
+    """Add a session to their goal plan today or on a coming day, including an extra one past their usual days a
+    week ("I've got time for another run Thursday"). day_text: the day as they said it ("Thu", "today"). session:
+    its type as goal_today / goal_status name it ("easy run", "lower-body strength"), or null when they named none
+    ("can I fit in another workout?": code picks an easy one). amount: km or minutes they said, or null. Code
+    checks it against the plan's safety rules, keeps an extra session easy, and asks first."""
     t = turn(config)
     found = service.active(t.user)
     if not found:
         return _no_plan()
     _, template, _ = found
-    on, key = _plan_day(day_text, t), sessions.session_key(template, session)
+    on = _plan_day(day_text, t)
+    key = sessions.session_key(template, session) if session else sessions.easy_key(template, sessions.main_key(template))
     if on is None or key is None:
         return as_json({"changed": False, "could_not_read": "the day" if on is None else "the session"}), {}
     words = _session_words(template, *key, amount)

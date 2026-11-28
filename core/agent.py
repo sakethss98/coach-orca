@@ -199,7 +199,7 @@ def _last_coach_text(messages: list) -> str:
 def _change_answer(t, messages: list, message: str) -> str | None:
     """Their bare yes or no, right after the coach asked "I'll <change>. OK?" about the change still waiting."""
     change = changes.waiting(t.user, t.now)
-    if change is None or changes.question(change["description"]) not in _last_coach_text(messages):
+    if change is None or changes.asked(change) not in _last_coach_text(messages):
         return None
     return changes.bare_answer(message)
 
@@ -296,7 +296,7 @@ def classify(state: AgentState, config) -> dict:
         notes.append(f"The coach's last message before this conversation: {previous['question']!r}")
     change = changes.waiting(t.user, t.now)
     if change:
-        notes.append(f"A yes/no answer is awaited to the coach's question: {changes.question(change['description'])!r}")
+        notes.append(f"A yes/no answer is awaited to the coach's question: {changes.asked(change)!r}")
     try:
         route = classifier.classify(message, _conversation_before(state["messages"]), notes, t.user.id,
                                     skill_files.load())

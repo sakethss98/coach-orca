@@ -35,14 +35,71 @@ def _index(d: dict, key: tuple[str, str] | None) -> int | None:
     return next((i for i in planned if (d["sessions"][i]["discipline"], d["sessions"][i]["type"]) == key), None)
 
 
-def add(days: list[dict], day: date, key: tuple[str, str], amount: float | None) -> list[dict] | str:
-    """A new planned session on `day` (a day inside the plan), or why not."""
+def add(days: list[dict], day: date, key: tuple[str, str], amount: float | None,
+        extra: bool = False) -> list[dict] | str:
+    """A new planned session on `day` (a day inside the plan), or why not. `extra`: a session past their usual
+    days a week, for that week only (programs/validate.py doesn't count it against their days a week)."""
     days = copy.deepcopy(days)
     d = _day(days, day)
     if d is None:
         return "that day isn't in your plan"
-    d["sessions"].append({"discipline": key[0], "type": key[1], "amount": amount, "status": "planned", "added": True})
+    session = {"discipline": key[0], "type": key[1], "amount": amount, "status": "planned", "added": True}
+    if extra:
+        session["extra"] = True
+    d["sessions"].append(session)
     return days
+
+
+# --- an extra session: kept easy -------------------------------------------------------------------------
+
+EASY_MAX_INTENSITY = 3      # "I'll keep it easy": the template's easy sessions (easy run 3, short run 2, cross 2)
+
+
+def _is_easy(st) -> bool:
+    return not (st.hard or st.long or st.event or st.pace == "race") and st.intensity <= EASY_MAX_INTENSITY
+
+
+def easy_key(t: Template, key: tuple[str, str]) -> tuple[str, str]:
+    """The session they asked for if it is easy, else the easiest session of the same discipline."""
+    discipline, kind = key
+    if _is_easy(t.session_type(discipline, kind)):
+        return key
+    easy = [(st.intensity, k) for k, st in t.disciplines[discipline].session_types.items() if _is_easy(st)]
+    return (discipline, min(easy)[1]) if easy else recovery_key(t) or key
+
+
+def main_key(t: Template) -> tuple[str, str]:
+    """The template's main session (its first discipline's first type): what "another workout" means."""
+    discipline = next(iter(t.disciplines))
+    return discipline, next(iter(t.disciplines[discipline].session_types))
+
+
+def recovery_key(t: Template) -> tuple[str, str] | None:
+    """The template's easy recovery session (cross-training), timed in minutes: what a low-readiness day or a full
+    week still allows."""
+    for discipline, d in t.disciplines.items():
+        for kind, st in d.session_types.items():
+            if st.recovery and st.intensity <= 2 and d.measure == "min":
+                return discipline, kind
+    return None
+
+
+def default_amount(t: Template, days: list[dict], day: date, key: tuple[str, str]) -> float | None:
+    """An amount when they gave none: the smallest of that session type in that plan week, else in the plan, else
+    the type's own length."""
+    week = next((d["week"] for d in days if d["date"] == day), None)
+    for scope in ([d for d in days if d["week"] == week], days):
+        amounts = [x["amount"] for d in scope for x in d["sessions"]
+                   if (x["discipline"], x["type"]) == key and x.get("amount")]
+        if amounts:
+            return min(amounts)
+    st = t.session_type(*key)
+    return st.default_min or (30 if t.disciplines[key[0]].measure == "min" else None)
+
+
+def training_days(days: list[dict], week: int) -> int:
+    return sum(1 for d in days if d["week"] == week
+               and any(x.get("status", "planned") not in ("skipped", "rescheduled", "removed") for x in d["sessions"]))
 
 
 def edit(days: list[dict], day: date, key: tuple[str, str] | None, move_to: date | None,

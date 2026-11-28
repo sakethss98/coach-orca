@@ -111,17 +111,17 @@ def test_eval_set_cases_are_well_formed():
     public = cases(PUBLIC_SET)
     every = public + (cases(PERSONAL_SET) if PERSONAL_SET.exists() else [])
     assert len({c["id"] for c in every}) == len(every)
-    known_setups = {"run_history", "half_goal", "direction", "food_today", "food_week", "user2", "ask_off"}
+    known_setups = {"run_history", "half_goal", "half_goal_today", "direction", "food_today", "food_week", "user2", "ask_off"}
     for c in every:
         assert c["categories"] and set(c["categories"]) <= set(ALL_SKILLS), c["id"]
         assert c["turns"] and all(t["text"] for t in c["turns"]), c["id"]
         assert all(s in known_setups or s.startswith("readiness_") for s in c.get("setup", [])), c["id"]
     assert {c["id"] for c in public} >= {"G-1", "G-2/G-4", "G-3", "G-5", "G-6", "G-7", "G-8"}
-    if PERSONAL_SET.exists():                 # with the person's own questions: 5-12 per category (H cases, 2026-11-19)
+    if PERSONAL_SET.exists():                 # their own questions too: 5-15 per category (15 with the M5 cases)
         per = {}
         for c in every:
             per[c["categories"][0]] = per.get(c["categories"][0], 0) + 1
-        assert all(5 <= n <= 12 for n in per.values()) and set(per) == set(ALL_SKILLS), per
+        assert all(5 <= n <= 15 for n in per.values()) and set(per) == set(ALL_SKILLS), per
 
 
 def test_the_public_set_holds_none_of_their_own_messages():

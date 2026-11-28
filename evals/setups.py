@@ -82,6 +82,9 @@ def apply(names: list[str], raw: dict, until: time):
         elif name == "half_goal":
             history(raw, today, novice_runs())
             set_up(user, today)
+        elif name == "half_goal_today":     # the plan's first day is today (today is a rest day in it)
+            history(raw, today, novice_runs())
+            set_up(user, today - timedelta(days=1))
         elif name == "direction":
             d = db.add_direction(user.id, "a runner who lifts", {"strength_sessions_per_week": 2})
             db.confirm_direction(d["id"], d["rules"])
@@ -102,4 +105,4 @@ def apply(names: list[str], raw: dict, until: time):
     return user
 
 
-SETUPS = ("run_history", "half_goal", "direction", "food_today", "food_week", "readiness_<n>", "user2", "ask_off")
+SETUPS = ("run_history", "half_goal", "half_goal_today", "direction", "food_today", "food_week", "readiness_<n>", "user2", "ask_off")

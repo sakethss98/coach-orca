@@ -45,14 +45,20 @@ def is_question(text: str) -> bool:
     return text.startswith("I'll ") and text.endswith(". OK?")
 
 
-def propose(t, kind: str, args: dict, description: str) -> dict:
-    """Ask first (the setting on) or apply now (off). Returns {"waiting": bool, "text": what to send as is}."""
+def propose(t, kind: str, args: dict, description: str, ask: str | None = None) -> dict:
+    """Ask first (the setting on) or apply now (off). Returns {"waiting": bool, "text": what to send as is}.
+    `ask`: a code-built question in place of "I'll {description}. OK?" (an offer, like an extra session)."""
     if kind not in APPLY:
         raise KeyError(f"No apply function for change {kind!r}")
     if not t.user.ask_before_changes:
         return {"waiting": False, "text": APPLY[kind](t.user, args, t.now, t.use_fixtures)}
-    db.add_pending_change(t.user.id, t.session_id, kind, args, description, t.now)
-    return {"waiting": True, "text": question(description)}
+    db.add_pending_change(t.user.id, t.session_id, kind, {**args, "asked": ask} if ask else args, description, t.now)
+    return {"waiting": True, "text": ask or question(description)}
+
+
+def asked(change: dict) -> str:
+    """The question the coach sent about this change."""
+    return change["args"].get("asked") or question(change["description"])
 
 
 def waiting(user, now) -> dict | None:

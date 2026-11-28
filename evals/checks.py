@@ -26,6 +26,7 @@ class Turn:
     tool_results: list[dict]           # this turn's tool messages: {name, content, artifact}
     categories: list[str] = field(default_factory=list)   # what the classifier picked
     decline: str | None = None         # the off_topic skill's fixed line
+    code_reply: bool = False           # the whole reply was built by code (a bare yes/no decided, a greeting)
 
     @property
     def tools(self) -> list[str]:
@@ -41,6 +42,8 @@ class Turn:
         return out
 
     def own_words(self) -> str:
+        if self.code_reply:
+            return ""
         text = self.reply
         for built in sorted(self.built_texts(), key=len, reverse=True):
             text = text.replace(built, "\n")

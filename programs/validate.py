@@ -131,13 +131,19 @@ def _per_week(t: Template, weeks: list[dict], max_days: int, max_days_why: str, 
     rest_needed = max(t.shared.min_rest_days, safety()["min_rest_days_per_week"])
     for w in weeks:
         training = [d for d, xs in w["days"].items() if xs]
+        # An extra session they took on for one week (a day they had room for) is a training day for every check
+        # but their usual days a week, which it doesn't change (modules/goals/tools.add_session).
+        usual = [d for d, xs in w["days"].items() if xs and not all(x.get("extra") for x in xs)]
         hard = sum(1 for x in _all(w) if (_type(t, x) and _type(t, x).hard))
         if len(training) > 7 - rest_needed:
             errors.append(f"{where} week {w['n']}: {len(training)} training days leave fewer than "
                           f"{rest_needed} rest day(s)")
-        if len(training) > max_days:
-            errors.append(f"{where} week {w['n']}: {len(training)} training days, more than {max_days_why} "
+        if len(usual) > max_days:
+            errors.append(f"{where} week {w['n']}: {len(usual)} training days, more than {max_days_why} "
                           f"({max_days})")
+        elif len(training) > t.shared.max_sessions_per_week:
+            errors.append(f"{where} week {w['n']}: {len(training)} training days, more than the template's maximum "
+                          f"({t.shared.max_sessions_per_week})")
         if hard > t.shared.max_hard_per_week:
             errors.append(f"{where} week {w['n']}: {hard} hard sessions, more than {t.shared.max_hard_per_week}")
     return errors

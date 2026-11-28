@@ -188,3 +188,10 @@ def snapshot(user, now: datetime, use_fixtures: bool, allow_stale: bool = False)
         "goals": goals,
         **day_context(user, day, now, oura, schedule, band["band"], goals),
     }
+
+
+def band_now(user, now: datetime, use_fixtures: bool) -> dict:
+    """Today's effective band (after the check-in) and readiness, for a write that sizes a session today."""
+    snap = snapshot(user, now, use_fixtures)
+    return {"band": snap["band"]["band"], "readiness": snap["baseline"]["comparison"]["readiness_score"]["today"],
+            "floor": snap["goals"]["schedule"]["readiness_floor"]}

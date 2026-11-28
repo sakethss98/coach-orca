@@ -9,3 +9,5 @@ fixtures/
 *.db-wal
 /data/
 vendor/
+data/secret.key
+planning/

@@ -370,6 +370,12 @@ Telegram webhook, the scheduler (nightly backup at 03:30 Chicago time, weekly ch
 GSSI and USDA MCP servers. The host (picked 2026-11-28) is an **AWS EC2 t3.small** in us-east-1 on the
 free plan (credits for up to 6 months; about $20/mo after). Files: `deploy/aws/`.
 
+> **Upgrade to the Paid plan before month 6.** The free plan ends 6 months after the account opens, or
+> sooner if the credits run out, whichever comes first. AWS then closes the account. After that you have
+> 90 days to upgrade and get the data back, and then the account and everything in it are deleted
+> ([AWS Free Tier FAQs](https://aws.amazon.com/free/faqs/)). Put a calendar reminder for month 5 and upgrade
+> in Billing → "Upgrade plan". Check the Credits page for the real end date.
+
 ### AWS, once
 
 1. **Account and guardrails:** sign up (free plan), then Billing → Budgets → a $5 monthly budget with an email
@@ -389,8 +395,15 @@ free plan (credits for up to 6 months; about $20/mo after). Files: `deploy/aws/`
    a key pair for SSH, a security group with SSH (22) from your IP only and HTTP/HTTPS (80, 443) from
    anywhere. Advanced details → Credit specification: **Standard** (so burst credits never bill extra).
    Then Elastic IPs → Allocate → Associate with the instance.
-6. **Domain:** your own domain's A record → the Elastic IP, or no domain at all: `<ip-with-dashes>.sslip.io`
-   (e.g. `3-15-22-41.sslip.io`) resolves to that IP and gets a normal Let's Encrypt certificate.
+6. **Domain:** HTTPS needs a host name, not a bare IP. Telegram webhooks need HTTPS, and so will the
+   wearable sign-in callbacks in Part C. Two options:
+   - **Your own domain (recommended, about $10–15 a year):** an A record pointing at the Elastic IP. The
+     OAuth apps (Oura, Whoop, Google) register this URL, so a domain that stays the same saves
+     re-registering them later.
+   - **No domain:** `<ip-with-dashes>.sslip.io` (e.g. `3-15-22-41.sslip.io`) resolves to that IP, and Caddy
+     gets a normal Let's Encrypt certificate for it. It depends on the free sslip.io DNS service staying
+     up, and its shared domain may hit Let's Encrypt's rate limits. Fine for the dry run.
+   The 2 GB swap file is added by `setup.sh`.
 7. **Set up:** SSH in, then
    `DOMAIN=<domain> REPO=https://github.com/<you>/<repo>.git bash <(curl -fsSL <raw url of deploy/aws/setup.sh>)`
    (installs Python, Caddy for HTTPS, rclone, the AWS CLI, the code in `/opt/oura-coach`, the USDA server and

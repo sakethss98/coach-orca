@@ -131,3 +131,9 @@
 {"text": "how did I sleep this week?", "categories": ["trends_patterns"], "source": "scenario"}
 {"text": "how much protein this week?", "categories": ["trends_patterns"], "source": "scenario"}
 {"text": "sure, what is it?", "categories": ["training"], "prior_turns": [["coach", "Your plan for today is ready. Want to check in?"]], "context": "Your plan for today is ready", "source": "scenario"}
+{"text": "I've got time for an extra easy run on Friday", "categories": ["goal_program"], "source": "scenario"}
+{"text": "can I squeeze in another session on Friday?", "categories": ["goal_program"], "source": "scenario"}
+{"text": "I have time for one more session today, add an easy run?", "categories": ["goal_program"], "source": "scenario"}
+{"text": "add a run on Saturday", "categories": ["goal_program"], "source": "scenario"}
+{"text": "I have time for one more session today, can you add an easy run?", "categories": ["goal_program"], "source": "scenario"}
+{"text": "could I fit in another workout on Friday this week?", "categories": ["goal_program"], "source": "scenario"}
