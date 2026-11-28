@@ -1,0 +1,83 @@
+"""One confirm step for changes (M5 tool rules): a write that changes a plan, a goal or a setting, or deletes
+anything, first says what it will change and waits for their yes, unless they turned "ask before changing my plan"
+off (user_settings.ask_before_changes). Adding food and simple food edits stay instant (they read back and can be
+undone).
+
+A write tool calls `propose(t, kind, args, description)`. With the setting on, the change waits in pending_changes
+and code sends "I'll {description}. OK?" as is. Their bare yes or no is decided by code at the next message
+(`agent.decide_change`, no model call); a longer answer reaches the agent, which calls the `confirm_change` tool.
+A change waits 2 hours, then expires with nothing changed. With the setting off, the change is applied at once and
+the reply says what changed.
+
+Each kind has one apply function, registered with @applies(kind) by the module that owns the data. It does the
+change and returns the code-built sentence that says what changed.
+"""
+import re
+from datetime import timedelta
+from typing import Callable
+
+from core import db
+
+CHANGE_TTL = timedelta(hours=2)
+YES = re.compile(r"^\s*(yes|yeah|yep|yup|sure|ok|okay|ok sure|do it|go ahead|please do|y)[\s!.]*$", re.I)
+NO = re.compile(r"^\s*(no|nope|nah|n|don'?t|cancel|leave it|never mind|nevermind)[\s!.]*$", re.I)
+CANCELLED = "OK, nothing changed."
+NOTHING_WAITING = "There's no change waiting for a yes."
+EXPIRED = "That question expired, so nothing was changed."
+
+APPLY: dict[str, Callable] = {}
+
+
+def applies(kind: str):
+    """Register the function that applies a change of this kind: (user, args, now, use_fixtures) -> sentence."""
+    def register(func):
+        APPLY[kind] = func
+        return func
+    return register
+
+
+def question(description: str) -> str:
+    return f"I'll {description}. OK?"
+
+
+def is_question(text: str) -> bool:
+    """Text built by question()."""
+    return text.startswith("I'll ") and text.endswith(". OK?")
+
+
+def propose(t, kind: str, args: dict, description: str) -> dict:
+    """Ask first (the setting on) or apply now (off). Returns {"waiting": bool, "text": what to send as is}."""
+    if kind not in APPLY:
+        raise KeyError(f"No apply function for change {kind!r}")
+    if not t.user.ask_before_changes:
+        return {"waiting": False, "text": APPLY[kind](t.user, args, t.now, t.use_fixtures)}
+    db.add_pending_change(t.user.id, t.session_id, kind, args, description, t.now)
+    return {"waiting": True, "text": question(description)}
+
+
+def waiting(user, now) -> dict | None:
+    """The change waiting for their yes (expired ones are closed first)."""
+    db.expire_changes(user.id, now, CHANGE_TTL)
+    return db.waiting_change(user.id)
+
+
+def decide(t, choice: str) -> dict:
+    """Apply (yes) or cancel (no) the waiting change. Returns {"decided": kind or None, "applied": bool, "text"}."""
+    change = waiting(t.user, t.now)
+    if change is None:
+        return {"decided": None, "applied": False, "text": NOTHING_WAITING}
+    if choice != "yes":
+        db.decide_change(change["id"], "cancelled", t.now)
+        return {"decided": change["kind"], "applied": False, "text": CANCELLED}
+    text = APPLY[change["kind"]](t.user, change["args"], t.now, t.use_fixtures)
+    db.decide_change(change["id"], "applied", t.now)
+    return {"decided": change["kind"], "applied": True, "text": text}
+
+
+def bare_answer(message: str) -> str | None:
+    """"yes" / "no" when the whole message is a bare yes or no, else None."""
+    if YES.match(message):
+        return "yes"
+    if NO.match(message):
+        return "no"
+    return None

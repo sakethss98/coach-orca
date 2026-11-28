@@ -137,12 +137,11 @@ def started(user):
 
 
 @needs_fixtures
-def test_get_score_stores_a_provisional_score_and_the_same_data_gives_the_same_score(user):
+def test_get_score_reads_only_and_the_same_data_gives_the_same_score(user):
     first = score.get_score(user, at(12).date(), at(12), True)
     second = score.get_score(user, at(12).date(), at(12, 5), True)
     assert first == second and not first["final"]
-    stored = db.get_daily_score(1, at(12).date())
-    assert (stored["final"], stored["score"]) == (False, first["score"])
+    assert db.get_daily_score(1, at(12).date()) is None       # reading never writes (M5): only finalize stores
 
 
 @needs_fixtures

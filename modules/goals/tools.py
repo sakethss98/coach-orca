@@ -11,11 +11,11 @@ from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
-from core import db
+from core import changes, db
 from core.timeparse import resolve_dates
-from core.tools import Messages, as_json, turn
+from core.tools import READ, WRITE, Messages, access, as_json, turn
 from programs import library
-from modules.goals import direction, messages, paces, profile as profiles, service
+from modules.goals import direction, messages, paces, profile as profiles, service, sessions
 
 Movement = Literal["running_impact", "jumping", "deep_knee_bend", "downhill", "overhead", "spinal_load", "grip",
                    "rotation", "swimming_shoulder"]
@@ -81,6 +81,7 @@ def _next_step(t, goal: dict) -> tuple[str, dict]:
     return _sent({"goal_id": goal["id"], "status": status, "feasible": preview.get("feasible")}, text)
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def create_goal(goal_text: str, date_text: str | None, config: RunnableConfig) -> tuple[str, dict]:
     """They want to work toward a goal ("I want to run a 10k in the spring"). goal_text: their goal in
@@ -105,6 +106,7 @@ def create_goal(goal_text: str, date_text: str | None, config: RunnableConfig) -
     return _next_step(t, goal)
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def answer_goal(messages_: Messages, config: RunnableConfig, date_text: str | None = None,
                 days_per_week: int | None = None,
@@ -173,6 +175,7 @@ def answer_goal(messages_: Messages, config: RunnableConfig, date_text: str | No
     return _next_step(t, db.get_goal(goal["id"]))
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def confirm_goal(choice: Literal["yes", "no"], messages_: Messages, config: RunnableConfig) -> tuple[str, dict]:
     """Their yes or no to "Set it up?" after the plan was shown."""
@@ -189,6 +192,7 @@ def confirm_goal(choice: Literal["yes", "no"], messages_: Messages, config: Runn
     return _sent({"set_up": db.get_goal(goal["id"])["status"] == "active"}, text)
 
 
+@access(READ)
 @tool(response_format="content_and_artifact")
 def goal_today(config: RunnableConfig) -> tuple[str, dict]:
     """Today's session from their goal plan ("what's today's run?", "what's on my plan today?")."""
@@ -202,6 +206,7 @@ def goal_today(config: RunnableConfig) -> tuple[str, dict]:
     return _sent({"date": t.day.isoformat()}, messages.today_text(template, today, days[-1]["week"], p))
 
 
+@access(READ)
 @tool(response_format="content_and_artifact")
 def goal_status(config: RunnableConfig) -> tuple[str, dict]:
     """How their goal plan is going ("am I on track?"): sessions done, the longest session, weeks left."""
@@ -217,6 +222,7 @@ def goal_status(config: RunnableConfig) -> tuple[str, dict]:
     return _sent({"weeks": days[-1]["week"]}, text)
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def save_limit(body_area: str, kind: Literal["pain", "injury", "condition"], avoid: list[Movement],
                intensity_cap: int | None, start_text: str | None, end_text: str | None,
@@ -245,17 +251,228 @@ def save_limit(body_area: str, kind: Literal["pain", "injury", "condition"], avo
                  messages.limit_saved(body_area.strip().lower(), avoid, cap, end))
 
 
+@changes.applies("end_limit")
+def _apply_end_limit(user, args: dict, now, use_fixtures: bool) -> str:
+    db.end_limits(user.id, args["limit_ids"])
+    return messages.limit_ended(args["body_area"])
+
+
+@access(WRITE, confirm=True)
 @tool(response_format="content_and_artifact")
 def end_limit(body_area: str, config: RunnableConfig) -> tuple[str, dict]:
-    """They say an injury or limit is better ("my knee is fine now"): the limit for that body area ends."""
+    """They say an injury or limit is better ("my knee is fine now"): the limit for that body area ends.
+    Code asks them to confirm first (or ends it at once if they turned that off)."""
     t = turn(config)
     matching = [x for x in db.active_limits(t.user.id) if body_area.strip().lower() in x["body_area"]]
     if not matching:
         return as_json({"ended": False, "reason": "no saved limit for that"}), {}
-    db.end_limits(t.user.id, [x["id"] for x in matching])
-    return _sent({"ended": True}, messages.limit_ended(matching[0]["body_area"]))
+    area = matching[0]["body_area"]
+    result = changes.propose(t, "end_limit", {"limit_ids": [x["id"] for x in matching], "body_area": area},
+                             f"stop planning around your {area} and go back to your normal sessions")
+    return _sent({"ended": not result["waiting"], "waiting_for_yes": result["waiting"]}, result["text"])
 
 
+# --- changing the plan by hand: add / edit / remove a session, edit or end the goal -----------------
+
+def _plan_day(text: str | None, t) -> date | None:
+    found = resolve_dates(text, None, t.day) if text else None
+    return found[0] if found else None
+
+
+def _session_words(template, discipline: str, kind: str, amount) -> str:
+    return messages.session(template, {"discipline": discipline, "type": kind, "amount": amount})
+
+
+@changes.applies("program_days")
+def _apply_program_days(user, args: dict, now, use_fixtures: bool) -> str:
+    """Redo the change on the plan as it is now (it may have moved since the question) and save it if it still
+    passes every check."""
+    from core.day import day_of
+    found = service.active(user)
+    if not found:
+        return "There's no active plan to change anymore, so nothing changed."
+    goal, template, days = found
+    day = day_of(user, now)
+    key = tuple(args["key"]) if args.get("key") else None
+    on = date.fromisoformat(args["day"])
+    if args["op"] == "add":
+        new_days = sessions.add(days, on, key, args.get("amount"))
+    elif args["op"] == "edit":
+        new_days = sessions.edit(days, on, key, date.fromisoformat(args["move_to"]) if args.get("move_to") else None,
+                                 args.get("amount"))
+    else:
+        new_days = sessions.remove(days, on, key)
+    if isinstance(new_days, str):
+        return f"Nothing changed: {new_days}."
+    problem = service.save_changed_days(user, goal, template, new_days, day, now, use_fixtures, args["op"],
+                                        args["description"])
+    return f"Nothing changed: {problem}." if problem else f"Done: {args['done']}."
+
+
+def _propose_days(t, op: str, args: dict, description: str, done: str) -> tuple[str, dict]:
+    """Check the change against the plan now (refused at once if it breaks a check), then ask or apply."""
+    found = service.active(t.user)
+    goal, template, days = found
+    key = tuple(args["key"]) if args.get("key") else None
+    on = date.fromisoformat(args["day"])
+    trial = (sessions.add(days, on, key, args.get("amount")) if op == "add" else
+             sessions.edit(days, on, key, date.fromisoformat(args["move_to"]) if args.get("move_to") else None,
+                           args.get("amount")) if op == "edit" else sessions.remove(days, on, key))
+    if isinstance(trial, str):
+        return as_json({"changed": False, "reason": trial}), {}
+    if any(d["date"] <= t.day for d in [{"date": on}] + ([{"date": date.fromisoformat(args["move_to"])}]
+                                                          if args.get("move_to") else [])):
+        return as_json({"changed": False, "reason": "today and earlier days can't be changed"}), {}
+    p, _ = service.profile_for(t.user, goal, template, trial[0]["date"], t.now, t.use_fixtures)
+    from programs.validate import validate_plan
+    errors = validate_plan(trial, p, template, goal["variant"])
+    if errors:
+        return _sent({"changed": False}, f"I can't make that change: {service._plain_error(errors[0])} "
+                                         "Nothing changed.")
+    result = changes.propose(t, "program_days", {**args, "op": op, "description": description, "done": done},
+                             description)
+    return _sent({"changed": not result["waiting"], "waiting_for_yes": result["waiting"]}, result["text"])
+
+
+def _no_plan() -> tuple[str, dict]:
+    return as_json({"changed": False, "reason": "no active goal plan"}), {}
+
+
+@access(WRITE, confirm=True)
+@tool(response_format="content_and_artifact")
+def add_session(day_text: str, session: str, amount: float | None, config: RunnableConfig) -> tuple[str, dict]:
+    """Add a session to their goal plan on a coming day. day_text: the day as they said it ("Thu"). session: its
+    type as goal_today / goal_status name it ("easy run", "lower-body strength"). amount: km or minutes they said,
+    or null. Checked against the plan's safety rules; code confirms with them first."""
+    t = turn(config)
+    found = service.active(t.user)
+    if not found:
+        return _no_plan()
+    _, template, _ = found
+    on, key = _plan_day(day_text, t), sessions.session_key(template, session)
+    if on is None or key is None:
+        return as_json({"changed": False, "could_not_read": "the day" if on is None else "the session"}), {}
+    words = _session_words(template, *key, amount)
+    return _propose_days(t, "add", {"day": on.isoformat(), "key": list(key), "amount": amount},
+                         f"add {words} on {messages.day_label(on)}", f"added {words} on {messages.day_label(on)}")
+
+
+@access(WRITE, confirm=True)
+@tool(response_format="content_and_artifact")
+def edit_session(day_text: str, session: str | None, move_to_text: str | None, amount: float | None,
+                 config: RunnableConfig) -> tuple[str, dict]:
+    """Move a planned session of their goal plan to another day and/or change its size. day_text: the day it is on
+    now, as they said it. session: its type ("long run"), or null for that day's only session. move_to_text: the
+    new day, or null. amount: the new km or minutes, or null. Checked against the safety rules; confirmed first."""
+    t = turn(config)
+    found = service.active(t.user)
+    if not found:
+        return _no_plan()
+    _, template, days = found
+    on = _plan_day(day_text, t)
+    key = sessions.session_key(template, session) if session else None
+    move_to = _plan_day(move_to_text, t) if move_to_text else None
+    if on is None or (session and key is None) or (move_to_text and move_to is None) or (not move_to and amount is None):
+        return as_json({"changed": False, "could_not_read": "the day, the session or the change"}), {}
+    day = next((d for d in days if d["date"] == on), None)
+    picked = next((x for x in (day or {}).get("sessions", []) if key is None or (x["discipline"], x["type"]) == key),
+                  None)
+    if picked is None:
+        return as_json({"changed": False, "reason": "no planned session like that on that day"}), {}
+    words = _session_words(template, picked["discipline"], picked["type"], picked.get("amount"))
+    resized = _session_words(template, picked["discipline"], picked["type"], amount) if amount is not None else None
+    this = f"{messages.day_label(on)}'s {words}"
+    if move_to and resized:
+        ask, done = f"move {this} to {messages.day_label(move_to)} as {resized}", \
+            f"{resized} on {messages.day_label(move_to)} instead of {this}"
+    elif move_to:
+        ask, done = f"move {this} to {messages.day_label(move_to)}", f"{this} is now on {messages.day_label(move_to)}"
+    else:
+        ask, done = f"change {this} to {resized}", f"{this} is now {resized}"
+    return _propose_days(t, "edit", {"day": on.isoformat(), "key": [picked["discipline"], picked["type"]],
+                                     "move_to": move_to.isoformat() if move_to else None, "amount": amount},
+                         ask, done)
+
+
+@access(WRITE, confirm=True)
+@tool(response_format="content_and_artifact")
+def remove_session(day_text: str, session: str | None, config: RunnableConfig) -> tuple[str, dict]:
+    """Take a planned session off their goal plan (a coming day). session: its type, or null for that day's only
+    session. Checked against the safety rules; confirmed first."""
+    t = turn(config)
+    found = service.active(t.user)
+    if not found:
+        return _no_plan()
+    _, template, days = found
+    on = _plan_day(day_text, t)
+    key = sessions.session_key(template, session) if session else None
+    if on is None or (session and key is None):
+        return as_json({"changed": False, "could_not_read": "the day or the session"}), {}
+    day = next((d for d in days if d["date"] == on), None)
+    picked = next((x for x in (day or {}).get("sessions", []) if key is None or (x["discipline"], x["type"]) == key),
+                  None)
+    if picked is None:
+        return as_json({"changed": False, "reason": "no planned session like that on that day"}), {}
+    words = _session_words(template, picked["discipline"], picked["type"], picked.get("amount"))
+    return _propose_days(t, "remove", {"day": on.isoformat(), "key": [picked["discipline"], picked["type"]]},
+                         f"take {messages.day_label(on)}'s {words} off your plan",
+                         f"{messages.day_label(on)}'s {words} is off your plan")
+
+
+@changes.applies("goal_date")
+def _apply_goal_date(user, args: dict, now, use_fixtures: bool) -> str:
+    from core.day import day_of
+    goal = db.current_goal(user.id)
+    if not goal or goal["status"] != "active":
+        return "There's no active plan to change anymore, so nothing changed."
+    days = db.program_days(goal["id"])
+    day = day_of(user, now)
+    done = [d for d in days if d["date"] <= day]
+    resume = max((d["tweek"] for d in done), default=1)
+    return service.rebuild(user, goal, {"kind": "later_date", "event": args["event"], "resume_week": resume},
+                           day, now, use_fixtures)
+
+
+@access(WRITE, confirm=True)
+@tool(response_format="content_and_artifact")
+def edit_goal(date_text: str, config: RunnableConfig) -> tuple[str, dict]:
+    """Move their goal's date ("my race moved to March 8"): the rest of the plan is rebuilt for the new date (days
+    already past stay). date_text exactly as written. Confirmed first; if the plan can't fit safely, nothing
+    changes."""
+    t = turn(config)
+    goal = db.current_goal(t.user.id)
+    if not goal or goal["status"] != "active":
+        return as_json({"changed": False, "reason": "no active goal plan"}), {}
+    event = _future_day(date_text, t.day)
+    if event is None:
+        return as_json({"changed": False, "could_not_read": date_text}), {}
+    result = changes.propose(t, "goal_date", {"event": event.isoformat()},
+                             f"move your goal date to {messages.day_label(event)} and rebuild the rest of the plan")
+    return _sent({"changed": not result["waiting"], "waiting_for_yes": result["waiting"]}, result["text"])
+
+
+@changes.applies("end_goal")
+def _apply_end_goal(user, args: dict, now, use_fixtures: bool) -> str:
+    goal = db.current_goal(user.id)
+    if not goal or goal["id"] != args["goal_id"]:
+        return "That plan has already ended."
+    return service.end_goal(user, goal, now)
+
+
+@access(WRITE, confirm=True)
+@tool(response_format="content_and_artifact")
+def end_goal(config: RunnableConfig) -> tuple[str, dict]:
+    """End their goal plan ("stop my half marathon plan", "I'm not doing the race anymore"). Confirmed first."""
+    t = turn(config)
+    goal = db.current_goal(t.user.id)
+    if not goal or goal["status"] in ("ended",):
+        return as_json({"changed": False, "reason": "no goal plan to end"}), {}
+    result = changes.propose(t, "end_goal", {"goal_id": goal["id"]}, f"end your “{goal['text']}” plan")
+    return _sent({"changed": not result["waiting"], "waiting_for_yes": result["waiting"]}, result["text"])
+
+
+
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def choose_plan_option(option: Literal["later_date", "skip_lighter"], messages_: Messages,
                        config: RunnableConfig) -> tuple[str, dict]:
@@ -273,6 +490,7 @@ def choose_plan_option(option: Literal["later_date", "skip_lighter"], messages_:
     return _sent({"changed": True}, service.rebuild(t.user, found[0], chosen, t.day, t.now, t.use_fixtures))
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def set_direction_goal(text: str, messages_: Messages, config: RunnableConfig) -> tuple[str, dict]:
     """Their long-term direction for training, in their words ("I want to be a runner who also lifts"): code
@@ -288,6 +506,7 @@ def set_direction_goal(text: str, messages_: Messages, config: RunnableConfig) -
     return _sent({"proposed": len(rules)}, messages.direction_proposed(rules, direction.catalog()))
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def confirm_direction_rules(choice: Literal["yes", "change"], messages_: Messages, config: RunnableConfig,
                             strength_sessions_per_week: float | None = None, min_strength_in_taper: float | None = None,
@@ -309,6 +528,7 @@ def confirm_direction_rules(choice: Literal["yes", "change"], messages_: Message
     return _sent({"saved": True, "rules": rules}, messages.direction_confirmed(rules, direction.catalog()))
 
 
+@access(READ)
 @tool
 def direction_check(config: RunnableConfig) -> str:
     """How they're doing against their confirmed direction rules over the last 4 weeks (facts for your answer to
@@ -325,4 +545,5 @@ def direction_check(config: RunnableConfig) -> str:
 
 
 TOOLS = [create_goal, answer_goal, confirm_goal, goal_today, goal_status, save_limit, end_limit, choose_plan_option,
-         set_direction_goal, confirm_direction_rules, direction_check]
+         set_direction_goal, confirm_direction_rules, direction_check, add_session, edit_session, remove_session,
+         edit_goal, end_goal]

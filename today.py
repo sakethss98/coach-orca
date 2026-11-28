@@ -4,12 +4,14 @@ Shared by the planner graph and chat, so they all see the same numbers. Device d
 the connector layer (connectors.health, cached 10 min); the database is read fresh.
 "Today" is core.day.day_of(user, now): Oura's main sleep decides where a day starts.
 
-The one write: `sync_oura_completions` marks a plan done when Oura recorded it (idempotent).
-(Legacy view used by the M3 chat flow; Phase 2 splits it into module contexts.)
+Reading never writes (M5 tool rules). `sync_oura_completions` marks a plan done when Oura recorded it
+(idempotent); it runs in the write paths only: each message's ingest (`sync_quietly`), the planner, mark_done
+and the final daily scores.
 """
+import logging
 from datetime import date, datetime, time, timedelta
 
-from connectors.calendar_feed import fetch_calendar, fixture_calendar, plan_window, schedule_for
+from connectors.calendar_feed import calendar_for, fixture_calendar, plan_window, schedule_for
 from connectors.health import Health
 from connectors.oura import latest_day, load_fixtures
 from core import db, memory
@@ -40,8 +42,8 @@ def fetch_oura(user, day: date, use_fixtures: bool, now: datetime | None = None,
 
 
 def fetch_schedule(user, day: date, use_fixtures: bool) -> dict:
-    calendar, source = fixture_calendar() if use_fixtures else (fetch_calendar(), "live")
-    sched = schedule_for(calendar, day)
+    calendar, source = fixture_calendar() if use_fixtures else calendar_for(user)
+    sched = schedule_for(calendar, day, user.tz)
     return {
         "busy": [[_hm(s), _hm(e), title] for s, e, title in sched["busy"]],
         "all_day": sched["all_day"],
@@ -91,7 +93,7 @@ def sync_oura_completions(user, day: date, oura_workouts_by_day: dict, rules: di
     block's planned time, with Oura's times. Returns the (plan id, block index) pairs it marked."""
     from_oura = activity.oura_items(oura_workouts_by_day.get(day.isoformat(), []), rules)
     done = []
-    for plan, index, workout in activity.match_open_plans(db.open_plans(user.id, day), from_oura):
+    for plan, index, workout in activity.match_open_plans(db.open_plans(user.id, day), from_oura, user.tz):
         db.mark_block_done(plan["id"], index, workout["start"], workout["end"], workout["minutes"], "oura",
                            workout["end"])
         done.append((plan["id"], index))
@@ -110,10 +112,20 @@ def food_on(user, day: date) -> list[dict]:
     return db.food_between(user.id, *day_bounds(user, day))
 
 
+def sync_quietly(user, now: datetime, use_fixtures: bool) -> None:
+    """At each message (before any tool reads): mark plan blocks the device already recorded, from cached device
+    data (a fetch only when nothing is cached). A failure never blocks the message."""
+    try:
+        day = day_of(user, now)
+        oura = fetch_oura(user, day, use_fixtures, now, allow_stale=True)
+        sync_oura_completions(user, day, oura["workouts_by_day"], user.goals()["activity"])
+    except Exception as e:
+        logging.getLogger(__name__).warning("Syncing device completions failed: %s", type(e).__name__)
+
+
 def day_context(user, day: date, now: datetime, oura: dict, schedule: dict, band: str, goals: dict) -> dict:
-    """`band` is today's effective band (after the check-in); the walk rule uses it."""
+    """`band` is today's effective band (after the check-in); the walk rule uses it. Reads only."""
     rules = goals["activity"]
-    sync_oura_completions(user, day, oura["workouts_by_day"], rules)
     items = day_activity(user, day, oura, rules)
     today_items = items[day.isoformat()]
     yesterday_items = items[(day - timedelta(days=1)).isoformat()]

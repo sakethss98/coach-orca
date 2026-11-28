@@ -43,6 +43,7 @@ def env_optional(name: str) -> str | None:
 SECRET_ENV_VARS = [
     "OPENAI_API_KEY", "OURA_CLIENT_ID", "OURA_CLIENT_SECRET", "OURA_ACCESS_TOKEN",
     "OURA_REFRESH_TOKEN", "TELEGRAM_BOT_TOKEN", "GCAL_ICAL_URL", "USDA_API_KEY", "LANGSMITH_API_KEY",
+    "COACH_SECRET_KEY",       # M5: encrypts stored wearable tokens and calendar links (core/crypto.py)
 ]
 # Keys the app expects in .env. check_keys() reports which are present, never their values.
 EXPECTED_ENV_VARS = SECRET_ENV_VARS + ["TELEGRAM_CHAT_ID", "LANGSMITH_TRACING", "LANGSMITH_PROJECT"]

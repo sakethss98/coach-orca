@@ -7,7 +7,7 @@ examples:
   - "Plan me a run and then a gym session after it."
   - "After three straight run days, should I lift legs tomorrow?"
 tools: [start_checkin, submit_checkin, plan_workout, confirm_override, explain_plan, get_today, refresh_health, workouts,
-        mark_done, add_manual_workout, goal_today]
+        mark_done, add_manual_workout, goal_today, training_load]
 sources: [oura, calendar, plans, check-in]
 rubric:
   - {check: "If they ask for a workout to do now, it asks the check-in question or sends a plan from a tool, rather than writing the workout itself (a suggestion while pushing back on their idea is fine)", by: judge}

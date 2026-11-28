@@ -1,6 +1,7 @@
 """Who is talking: a user and their settings (time zone, enabled modules, goal template, cutoffs).
 
-Every channel resolves its sender to a `User` first; everything below works on that user.
+Every channel resolves its sender to a `User` first; everything below works on that user. The user's id always
+comes from the run config (the chat they wrote from), never from a tool argument.
 """
 import json
 from dataclasses import dataclass
@@ -13,7 +14,15 @@ import yaml
 from core import db
 from core.config import ROOT
 
-DEFAULT_USER_ID = 1   # the only user today: the Telegram chat in .env
+DEFAULT_USER_ID = 1   # the first user: the Telegram chat in .env (the admin)
+
+
+def merged(base: dict, extra: dict) -> dict:
+    """`extra` on top of `base`, nested dicts merged key by key (lists and values replaced)."""
+    out = dict(base)
+    for key, value in extra.items():
+        out[key] = merged(out[key], value) if isinstance(value, dict) and isinstance(out.get(key), dict) else value
+    return out
 
 
 @dataclass(frozen=True)
@@ -27,10 +36,13 @@ class User:
     score_cutoff: time
     goals_path: Path
     session_gap: timedelta
+    ask_before_changes: bool = True
+    wearable: str | None = None          # oura / whoop / apple / google / none; None = not asked yet
 
     def goals(self) -> dict:
-        """The person's goals file (goals.yaml for user 1), read fresh each time."""
-        return yaml.safe_load(self.goals_path.read_text())
+        """Their coaching rules: their rules file (goals.yaml for user 1, config/coaching_defaults.yaml for everyone
+        else), read fresh each time, with their own saved rules (user_rules) on top."""
+        return merged(yaml.safe_load(self.goals_path.read_text()), db.get_user_rules(self.id))
 
 
 def get(user_id: int) -> User:
@@ -47,7 +59,14 @@ def get(user_id: int) -> User:
         score_cutoff=time.fromisoformat(row["score_cutoff"]),
         goals_path=ROOT / row["goals_path"],
         session_gap=timedelta(minutes=row["session_gap_min"]),
+        ask_before_changes=bool(row.get("ask_before_changes", 1)),
+        wearable=row.get("wearable"),
     )
+
+
+def update_rules(user: User, changes: dict) -> None:
+    """Merge `changes` into their saved rules ({"nutrition": {"diet": "vegan"}})."""
+    db.set_user_rules(user.id, merged(db.get_user_rules(user.id), changes))
 
 
 def for_telegram_chat(chat_id) -> User | None:

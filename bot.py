@@ -1,5 +1,5 @@
-"""Run the Telegram coach: python bot.py [--fixtures]. The code lives in channels/telegram.py."""
-from channels.telegram import main
+"""Run the coach: python bot.py [--fixtures]. Same as server.py (Telegram + scheduled jobs + HTTP endpoint)."""
+from server import main
 
 if __name__ == "__main__":
     main()

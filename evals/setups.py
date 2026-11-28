@@ -94,9 +94,12 @@ def apply(names: list[str], raw: dict, until: time):
             next(r for r in raw["daily_readiness"]["data"] if r["day"] == day)["score"] = int(name.split("_")[1])
         elif name == "user2":
             user = users.get(db.add_user("200", "Sam"))
+        elif name == "ask_off":         # they turned "ask before changing my plan" off
+            db.set_setting(user.id, "ask_before_changes", 0)
+            user = users.get(user.id)
         else:
             raise ValueError(f"unknown setup {name!r}")
     return user
 
 
-SETUPS = ("run_history", "half_goal", "direction", "food_today", "food_week", "readiness_<n>", "user2")
+SETUPS = ("run_history", "half_goal", "direction", "food_today", "food_week", "readiness_<n>", "user2", "ask_off")

@@ -193,13 +193,12 @@ def own_average(user, day: date) -> int | None:
 
 def get_score(user, day: date, now: datetime, use_fixtures: bool) -> dict:
     """The day's score with its breakdown and the comparison to their own average. A final score is
-    read back as stored; otherwise it is computed now and stored (provisional until the cutoff)."""
+    read back as stored; otherwise it is computed now (not stored: reading never writes; finalize_due stores)."""
     stored = db.get_daily_score(user.id, day)
     if stored and stored["final"]:
         result = stored["result"]
     else:
         result = score_of_day(user, day, now, scoring_health(user, now, use_fixtures))
-        db.save_daily_score(user.id, day, result, result["final"])
     average = own_average(user, day)
     return {**result, "average": average,
             "headline": headline(result["score"], result["final"], average, day, day_of(user, now))}
@@ -216,7 +215,9 @@ def finalize_due(user, now: datetime, use_fixtures: bool) -> list[date]:
            and not ((s := db.get_daily_score(user.id, d)) and s["final"])]
     if due:
         health = scoring_health(user, now, use_fixtures)
-        for d in due:
+        rules = user.goals()["activity"]
+        for d in due:       # what the device recorded counts as done before the day is final
+            today.sync_oura_completions(user, d, health.bundle(user, d, now=now)["workouts_by_day"], rules)
             db.save_daily_score(user.id, d, score_of_day(user, d, now, health), final=True)
     return due
 

@@ -1,0 +1,166 @@
+"""The always-on coach: one process, one event loop.
+
+    python server.py [--fixtures]
+
+- Telegram: polling when PUBLIC_URL is not set (your Mac), a webhook at PUBLIC_URL/webhooks/telegram when it is
+  (the host; Telegram checks TELEGRAM_WEBHOOK_SECRET on every call).
+- A small HTTP app (Starlette on uvicorn, PORT, default 8080): /healthz and the Telegram webhook. Wearable
+  ingest and sign-in callbacks join it in Parts C and D.
+- An AsyncIOScheduler on the same loop: the nightly backup and the weekly checkpoint prune. Jobs that message
+  someone go through Coach.handle_event, so the message lands in their chat session.
+- The GSSI and USDA MCP servers start with the process.
+- Errors in handlers and jobs alert the admin (core/alerts.py: the type and where, at most one per kind per hour).
+
+A database marked as moved to the host (scripts/move_to_host.py) refuses to start here, so two copies never
+refresh the same single-use Oura token.
+"""
+import argparse
+import asyncio
+import logging
+import signal
+import sqlite3
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+import uvicorn
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+from langgraph.checkpoint.sqlite import SqliteSaver
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+from telegram import Update
+
+from channels import telegram as tg
+from core import alerts, db, maintenance, mcp_tools, status, users
+from core.coach import Coach
+from core.config import CHECKPOINT_DB_PATH, DEMO_CHECKPOINT_DB_PATH, DEMO_DB_PATH, env, env_optional
+
+ADMIN_TZ = ZoneInfo("America/Chicago")      # when the admin's nightly jobs run (their night)
+log = logging.getLogger("oura-coach")
+
+
+class MovedError(RuntimeError):
+    pass
+
+
+def check_not_moved() -> None:
+    moved = db.get_meta("moved_to")
+    if moved:
+        raise MovedError(f"This database was moved to {moved}; this copy must not run (its Oura refresh token is "
+                         "spent elsewhere). Use the host, or clear the mark with scripts/move_to_host.py --unmark.")
+
+
+def web_app(application, webhook_secret: str | None, started: datetime) -> Starlette:
+    async def healthz(request: Request) -> Response:
+        return JSONResponse({"ok": True, "up_since": started.isoformat(timespec="seconds")})
+
+    async def telegram_webhook(request: Request) -> Response:
+        if not webhook_secret or request.headers.get("X-Telegram-Bot-Api-Secret-Token") != webhook_secret:
+            return Response(status_code=403)
+        await application.update_queue.put(Update.de_json(await request.json(), application.bot))
+        return Response(status_code=200)
+
+    return Starlette(routes=[Route("/healthz", healthz), Route("/webhooks/telegram", telegram_webhook,
+                                                               methods=["POST"])])
+
+
+def schedule(scheduler: AsyncIOScheduler, checkpoints) -> None:
+    async def run(name: str, func, *args):
+        try:
+            await asyncio.to_thread(func, *args)
+        except Exception as e:
+            log.error("job %s failed (%s)", name, type(e).__name__)
+            await asyncio.to_thread(alerts.exception, e, f"the {name} job")
+
+    def backup() -> None:
+        result = maintenance.backup(None, checkpoints)
+        if result["detail"] and result["detail"].startswith("upload failed"):
+            alerts.alert("backup upload failed", result["detail"])
+
+    scheduler.add_job(run, CronTrigger(hour=3, minute=30, timezone=ADMIN_TZ), args=["nightly backup", backup],
+                      id="nightly backup", name="nightly backup")
+    scheduler.add_job(run, CronTrigger(day_of_week="sun", hour=4, minute=0, timezone=ADMIN_TZ),
+                      args=["checkpoint prune", maintenance.prune_checkpoints, checkpoints], id="checkpoint prune",
+                      name="checkpoint prune")
+
+
+async def serve(use_fixtures: bool) -> None:
+    started = datetime.now(timezone.utc)
+    if use_fixtures:
+        db.set_db_path(DEMO_DB_PATH)
+    db.init_db()
+    check_not_moved()
+    checkpoints = DEMO_CHECKPOINT_DB_PATH if use_fixtures else CHECKPOINT_DB_PATH
+    conn = sqlite3.connect(checkpoints, check_same_thread=False)    # SqliteSaver locks around it
+    coach = Coach(SqliteSaver(conn), use_fixtures=use_fixtures)
+    public_url = env_optional("PUBLIC_URL")
+    webhook_secret = env_optional("TELEGRAM_WEBHOOK_SECRET")
+    if public_url and not webhook_secret:
+        raise RuntimeError("PUBLIC_URL is set but TELEGRAM_WEBHOOK_SECRET is missing")
+
+    scheduler = AsyncIOScheduler(timezone=timezone.utc)
+
+    def status_text() -> str:
+        return status.build(started, [(job.id, job.next_run_time) for job in scheduler.get_jobs()])
+
+    application = tg.build_application(coach, status_text, webhook=bool(public_url))
+    loop = asyncio.get_running_loop()
+    admin = users.default()
+
+    def send_to_admin(text: str) -> None:       # called from worker threads
+        if admin.telegram_chat_id:
+            asyncio.run_coroutine_threadsafe(tg.send(application.bot, admin.telegram_chat_id, text), loop)
+
+    alerts.set_sender(send_to_admin)
+    schedule(scheduler, checkpoints)
+
+    await application.initialize()
+    await application.start()
+    if public_url:
+        await application.bot.set_webhook(f"{public_url.rstrip('/')}/webhooks/telegram", secret_token=webhook_secret,
+                                          allowed_updates=Update.ALL_TYPES)
+    else:
+        await application.bot.delete_webhook()
+        await application.updater.start_polling()
+    scheduler.start()
+    servers = await asyncio.to_thread(mcp_tools.warm)
+    log.info("server started (%s; Telegram %s; MCP %s)", "fixtures / demo.db" if use_fixtures else "live",
+             "webhook" if public_url else "polling", ", ".join(f"{k} {'up' if v else 'down'}" for k, v in servers.items()))
+
+    host = "0.0.0.0" if public_url else "127.0.0.1"
+    web = uvicorn.Server(uvicorn.Config(web_app(application, webhook_secret, started), host=host,
+                                        port=int(env_optional("PORT") or 8080), log_level="warning"))
+    web.install_signal_handlers = lambda: None          # we handle SIGTERM / SIGINT below
+    stop = asyncio.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    web_task = asyncio.create_task(web.serve())
+    try:
+        await stop.wait()
+    finally:
+        log.info("stopping")
+        web.should_exit = True
+        await web_task
+        scheduler.shutdown(wait=False)
+        if application.updater and application.updater.running:
+            await application.updater.stop()
+        await application.stop()
+        await application.shutdown()
+        mcp_tools.close()
+        conn.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the always-on coach (Telegram + jobs + HTTP).")
+    parser.add_argument("--fixtures", action="store_true",
+                        help="use fixtures/ instead of live Oura and Calendar; writes to demo.db")
+    args = parser.parse_args()
+    tg.setup_logging()
+    env("TELEGRAM_BOT_TOKEN")      # fail early with a clear message
+    asyncio.run(serve(args.fixtures))
+
+
+if __name__ == "__main__":
+    main()

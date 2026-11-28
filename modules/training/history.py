@@ -151,3 +151,25 @@ def by_week(days: list[date], by_day: dict) -> list[dict]:
                      "run_km": round(sum(i["km"] for i in items if is_run(i) and i.get("km") is not None), 1),
                      "hard_days": sum(1 for d in mine if any(i["hard"] for i in by_day[d]))})
     return rows
+
+
+def load(items_by_day: dict[str, list[dict]], rules: dict, today: date) -> dict:
+    """Training load by week (Mon-Sun), computed here so the model never does the math: minutes, run km, hard
+    days and the longest session each week, and this week so far against the highest of the 3 weeks before
+    (the growth rule the goal plans use: +25% at most). The current week is "so far"."""
+    days = sorted(date.fromisoformat(k) for k in items_by_day)
+    by_day = {d: [i for i in items_by_day[d.isoformat()] if counts(i, rules)] for d in days}
+    weeks = by_week(days, by_day)
+    for row, monday in zip(weeks, sorted({d - timedelta(days=d.weekday()) for d in days})):
+        items = [i for d in days if d - timedelta(days=d.weekday()) == monday for i in by_day[d]]
+        row["longest_minutes"] = max((i["minutes"] or 0 for i in items), default=0)
+        if monday == today - timedelta(days=today.weekday()):
+            row["status"] = "this week, so far"
+    result = {"weeks": weeks}
+    if len(weeks) >= 2:
+        before = [w["minutes"] for w in weeks[-4:-1]]
+        highest = max(before) if before else 0
+        result["this_week_minutes_vs_highest_of_3_before"] = (
+            {"this_week": weeks[-1]["minutes"], "highest_before": highest,
+             "change_pct": round((weeks[-1]["minutes"] - highest) / highest * 100) if highest else None})
+    return result

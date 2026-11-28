@@ -332,18 +332,29 @@ LANGSMITH_TRACING=    # optional: true sends traces (secrets redacted in code fi
 LANGSMITH_API_KEY=
 LANGSMITH_PROJECT=
 OPENAI_MODEL=         # optional: overrides config/models.yaml for the classifier, agent and structured jobs
+# M5, on the host (in its secret store, not a file):
+COACH_SECRET_KEY=     # encrypts stored tokens and calendar links; locally data/secret.key is made instead
+PUBLIC_URL=           # https://… of the host: Telegram then uses a webhook instead of polling
+TELEGRAM_WEBHOOK_SECRET=  # any long random string; Telegram sends it with every webhook call
+BACKUP_REMOTE=        # an rclone remote for the nightly backups, e.g. "backups:coach" (optional)
+PORT=                 # the HTTP port (default 8080)
 ```
 
-Oura refresh tokens are single-use: the `.env` pair only seeds the database, which then keeps the
-current pair. For Telegram, create a bot with [@BotFather](https://t.me/BotFather), message it, and put
-your chat id (from `https://api.telegram.org/bot<token>/getUpdates`) in `TELEGRAM_CHAT_ID`.
+Oura refresh tokens are single-use: the `.env` pair only seeds the database for user 1, which then keeps
+the current pair, encrypted, per user (`wearable_connections`). For Telegram, create a bot with
+[@BotFather](https://t.me/BotFather), message it, and put your chat id (from
+`https://api.telegram.org/bot<token>/getUpdates`) in `TELEGRAM_CHAT_ID`: that chat is user 1, the admin.
+
+**Testers** join by invite only: `python scripts/invite.py --note "Alex"` prints a code; they send
+`/start <code>` to the bot. Any other chat gets no reply at all.
 
 ## Run
 
 ```bash
 python scripts/smoke_test.py         # pull 7 days of Oura into fixtures/ (gitignored), print a summary
-python bot.py                        # the Telegram coach (live Oura + calendar, oura_coach.db)
-python bot.py --fixtures             # same, on fixtures/ and demo.db
+python server.py                     # the always-on coach: Telegram + scheduled jobs + HTTP (oura_coach.db)
+python server.py --fixtures          # same, on fixtures/ and demo.db (bot.py is the same command)
+python scripts/invite.py --note "who"   # an invite code for a tester (--list shows them all)
 python run.py --fixtures --at 07:00 --energy 4 --soreness 2      # one planner run in the terminal
 python run.py --fixtures --at 07:00 --simulate-hard-yesterday --request "45 min HIIT" --choose yes
 python log_food.py "2 eggs, toast and chai"                     # log food from the terminal
@@ -351,6 +362,71 @@ python scripts/show_runs.py --last 3 # the last LLM calls: prompt, input, output
 python scripts/check_models.py       # one call per configured model
 langgraph dev                        # LangGraph Studio on fixtures
 ```
+
+## Host setup
+
+One process (`server.py`) on a small host with a persistent disk and a public HTTPS URL. It holds the
+Telegram webhook, the scheduler (nightly backup at 03:30 Chicago time, weekly checkpoint prune) and the
+GSSI and USDA MCP servers. The host (picked 2026-11-28) is an **AWS EC2 t3.small** in us-east-1 on the
+free plan (credits for up to 6 months; about $20/mo after). Files: `deploy/aws/`.
+
+### AWS, once
+
+1. **Account and guardrails:** sign up (free plan), then Billing → Budgets → a $5 monthly budget with an email
+   alert. Sign the DPA: it is part of the AWS Service Terms (AWS Artifact → Agreements shows it).
+2. **Backup bucket:** S3 → Create bucket `oura-coach-backups-<something unique>` in us-east-1, Block all public
+   access on, default encryption SSE-S3, a lifecycle rule that expires objects after 30 days.
+3. **Instance role:** IAM → Policies → Create, paste `deploy/aws/iam-policy.json` with your account id and the
+   bucket name filled in; IAM → Roles → Create (trusted entity EC2) with that policy; name it `oura-coach`.
+4. **Secrets:** Systems Manager → Parameter Store → one **SecureString** per variable, named
+   `/oura-coach/<NAME>`: every `.env` variable above, plus `COACH_SECRET_KEY` (the contents of `data/secret.key` on the Mac),
+   `PUBLIC_URL=https://<domain>`, `TELEGRAM_WEBHOOK_SECRET` (a long random string),
+   `LANGSMITH_TRACING=false`, and for backups `BACKUP_REMOTE=backups:<bucket>/nightly`,
+   `RCLONE_CONFIG_BACKUPS_TYPE=s3`, `RCLONE_CONFIG_BACKUPS_PROVIDER=AWS`, `RCLONE_CONFIG_BACKUPS_ENV_AUTH=true`,
+   `RCLONE_CONFIG_BACKUPS_REGION=us-east-1`. Standard parameters are free. Nothing is written to the disk:
+   `load_secrets.sh` reads them into `/run` (memory) at every start.
+5. **Instance:** EC2 → Launch: Ubuntu Server 24.04 LTS, **t3.small**, 20 GB gp3, the `oura-coach` role,
+   a key pair for SSH, a security group with SSH (22) from your IP only and HTTP/HTTPS (80, 443) from
+   anywhere. Advanced details → Credit specification: **Standard** (so burst credits never bill extra).
+   Then Elastic IPs → Allocate → Associate with the instance.
+6. **Domain:** your own domain's A record → the Elastic IP, or no domain at all: `<ip-with-dashes>.sslip.io`
+   (e.g. `3-15-22-41.sslip.io`) resolves to that IP and gets a normal Let's Encrypt certificate.
+7. **Set up:** SSH in, then
+   `DOMAIN=<domain> REPO=https://github.com/<you>/<repo>.git bash <(curl -fsSL <raw url of deploy/aws/setup.sh>)`
+   (installs Python, Caddy for HTTPS, rclone, the AWS CLI, the code in `/opt/oura-coach`, the USDA server and
+   the systemd unit; it starts nothing yet). When the repo is private, use a read-only deploy key instead.
+
+Updates later: `sudo -u coach bash /opt/oura-coach/deploy/aws/update.sh && sudo systemctl restart oura-coach`
+(the databases and `data/` are not in git, so a redeploy never touches them). Logs:
+`journalctl -u oura-coach -f` (secrets are redacted in code before anything is logged).
+
+**Secrets** go in the host's secret store: everything in `.env` above plus `COACH_SECRET_KEY`,
+`PUBLIC_URL`, `TELEGRAM_WEBHOOK_SECRET` and (for backups off the host) `BACKUP_REMOTE` with rclone's own
+`RCLONE_CONFIG_*` variables. Nothing secret is in the repo or the image.
+
+**Moving from the Mac** (Oura refresh tokens are single-use, so two copies must never run):
+
+1. Stop the bot on the Mac (and any launchd job that starts it).
+2. `python scripts/move_to_host.py --copy-to ~/coach-move --host "<host name>"`: a consistent copy of
+   `oura_coach.db` and `checkpoints.db`, and this Mac's copy is marked as moved, so `server.py` refuses
+   to start here from now on.
+3. Copy them and the index to the instance:
+   `scp ~/coach-move/*.db ubuntu@<ip>:/tmp/ && rsync -a data/gssi_index ubuntu@<ip>:/tmp/`, then on the
+   instance `sudo mv /tmp/*.db /opt/oura-coach/ && sudo mkdir -p /opt/oura-coach/data && sudo mv /tmp/gssi_index
+   /opt/oura-coach/data/ && sudo chown -R coach:coach /opt/oura-coach`.
+4. `COACH_SECRET_KEY` in Parameter Store must be the contents of `data/secret.key` (without it the host
+   can't read the stored tokens; they would have to be connected again).
+5. `sudo systemctl start oura-coach`, then `journalctl -u oura-coach -n 30`: "server started (live; Telegram
+   webhook; MCP gssi up, usda up)". The tokenizer for the GSSI index ships in
+   `mcp_servers/gssi/tiktoken_cache/`, so nothing is downloaded on first start.
+6. Check: send `/status` from the admin chat (uptime, last Oura sync, next jobs, MCP up), then `/crash`
+   (a forced error: an alert arrives in the same chat), then `sudo systemctl restart oura-coach` and
+   `/status` again (uptime back to 0, nothing lost).
+
+**Backups:** every night `core/maintenance.backup` copies both databases with SQLite's backup API into
+`data/backups/<date>/` (newest 7 kept) and, with `BACKUP_REMOTE`, uploads them with `rclone` (newest 7 kept
+there too; use an rclone `crypt` remote so the copy is encrypted). Restore: stop the process, copy a
+night's `oura_coach.db` and `checkpoints.db` over the live ones, start it.
 
 ## Tests
 

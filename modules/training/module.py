@@ -60,12 +60,12 @@ class TrainingModule:
                           "Nice work, I saw your workout. How did it feel?")]
 
     def score(self, user, day: date, now: datetime | None = None) -> ScoreComponent:
-        """Did the day's plan happen (modules/training/score.py)? Marks what Oura recorded first."""
+        """Did the day's plan happen (modules/training/score.py)? Reads only: what Oura recorded is marked done
+        before scoring by the write paths (ingest, core/score.finalize_due)."""
         import today   # the shared day view (root module); imported here so loading the module stays light
         goals = user.goals()
         rules = goals["activity"]
         bundle = (self.health or Health()).bundle(user, day, now=now)
-        today.sync_oura_completions(user, day, bundle["workouts_by_day"], rules)
         week_items = today.day_activity(user, day, bundle, rules)
         items = week_items[day.isoformat()]
         plans = db.plans_between(user.id, day, day)

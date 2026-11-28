@@ -6,7 +6,12 @@ training logic and lives in modules/training/activity.py.
 from datetime import date, datetime, timedelta
 
 from connectors.manual import ManualSource
-from connectors.oura import HISTORY_DAYS, OuraSource, body_metrics, daily_metrics
+from connectors.oura import HISTORY_DAYS, OuraSource, body_metrics, daily_metrics, has_oura
+
+# What a tool says when the person has no wearable connected: fixed text with the way to connect, never an empty
+# result (M5 tool rules). Sent as is.
+NOT_CONNECTED = ("No wearable is connected yet, so I don't have your sleep, readiness or steps. Send /connect to "
+                 "link one, or tell me how you slept and how you feel.")
 
 
 def neutral_day(day: date, metrics: dict | None, manual: list[dict]) -> dict:
@@ -26,6 +31,10 @@ class Health:
     def __init__(self, use_fixtures: bool = False, pinned: dict | None = None):
         self.oura = OuraSource(use_fixtures, pinned)
         self.manual = ManualSource()
+
+    def connected(self, user) -> bool:
+        """They have a wearable connected (today: Oura; fixtures mode: anyone who didn't say "no wearable")."""
+        return has_oura(user, self.oura.use_fixtures)
 
     # --- HealthSource, combined ---------------------------------------------
 

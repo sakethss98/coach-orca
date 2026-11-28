@@ -179,7 +179,7 @@ def hard_reason(items: list[dict]) -> str | None:
     return ", ".join(describe(i) for i in hard) or None
 
 
-def match_open_plans(open_sessions: list[dict], oura: list[dict]) -> list[tuple[dict, int, dict]]:
+def match_open_plans(open_sessions: list[dict], oura: list[dict], tz=TZ) -> list[tuple[dict, int, dict]]:
     """(session, block index, Oura item) where Oura recorded a planned block that isn't done yet.
 
     Match = an Oura activity compatible with that block, overlapping the block's own planned time
@@ -193,7 +193,7 @@ def match_open_plans(open_sessions: list[dict], oura: list[dict]) -> list[tuple[
         if s["completed"] == 1:
             continue
         plan, done = s["plan_json"] or {}, s.get("blocks_done") or {}
-        slots = block_slots(plan, date.fromisoformat(s["date"]), TZ)
+        slots = block_slots(plan, date.fromisoformat(s["date"]), tz)
         for index, (block, (start, end)) in enumerate(zip(blocks_of(plan), slots)):
             if index in done or block["workout_type"] not in OURA_MATCHES:
                 continue

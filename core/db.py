@@ -3,7 +3,7 @@
 Every function opens its own short-lived connection, so the module is safe to call
 from any thread (the Telegram bot runs slow calls in asyncio.to_thread workers).
 Every user-owned row has a `user_id`; functions take it as their first argument.
-The Oura `tokens` table is the one exception: it is a single row (user 1) and is never migrated.
+Wearable tokens and calendar links are stored encrypted (core/crypto.py); only connectors/tokens.py reads them.
 """
 import json
 import sqlite3
@@ -28,14 +28,6 @@ def db_path() -> Path:
 
 # No ";" inside comments: init_db splits this on ";" to run it inside one transaction.
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS tokens (
-    id            INTEGER PRIMARY KEY CHECK (id = 1),  -- single row, user 1
-    access_token  TEXT NOT NULL,
-    refresh_token TEXT NOT NULL,
-    expires_at    TEXT,
-    updated_at    TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS users (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     telegram_chat_id TEXT UNIQUE,
@@ -51,7 +43,10 @@ CREATE TABLE IF NOT EXISTS user_settings (
     goal_rigor       TEXT NOT NULL,      -- light / moderate / intense
     score_cutoff     TEXT NOT NULL,      -- HH:MM local, the day's score is final after this
     goals_path       TEXT NOT NULL,      -- the person's goals file, relative to the repo root
-    session_gap_min  INTEGER NOT NULL    -- a new chat session starts after this many quiet minutes
+    session_gap_min  INTEGER NOT NULL,   -- a new chat session starts after this many quiet minutes
+    ask_before_changes INTEGER NOT NULL DEFAULT 1,  -- 1: changes to plans, goals, settings and deletes wait for a yes
+    wearable         TEXT,               -- oura / whoop / apple / google / none (NULL: not asked yet)
+    ical_url_enc     TEXT                -- their calendar feed, encrypted (core/crypto.py), NULL = no calendar
 );
 
 CREATE TABLE IF NOT EXISTS daily_log (
@@ -298,6 +293,73 @@ CREATE TABLE IF NOT EXISTS runs (
     input_tokens  INTEGER,
     output_tokens INTEGER,
     latency_ms    INTEGER
+);
+
+-- M5: one row per user and wearable. Tokens are encrypted (core/crypto.py). Oura refresh tokens are single-use,
+-- so every new pair is saved in one statement right after a refresh (connectors/tokens.py, under a lock).
+CREATE TABLE IF NOT EXISTS wearable_connections (
+    user_id       INTEGER NOT NULL,
+    source        TEXT NOT NULL,         -- oura / whoop / google / apple
+    access_enc    TEXT,
+    refresh_enc   TEXT,
+    expires_at    TEXT,
+    scopes        TEXT,
+    status        TEXT NOT NULL,         -- connected / failed / revoked
+    last_sync_at  TEXT,
+    last_error    TEXT,                  -- the error type only, never a message with a url in it
+    updated_at    TEXT NOT NULL,
+    PRIMARY KEY (user_id, source)
+);
+
+-- Their own coaching rules on top of their rules file (user_settings.goals_path): diet, rest days, caps.
+CREATE TABLE IF NOT EXISTS user_rules (
+    user_id     INTEGER PRIMARY KEY,
+    rules_json  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+-- A new chat becomes a user only with an unused invite code (scripts/invite.py).
+CREATE TABLE IF NOT EXISTS invites (
+    code        TEXT PRIMARY KEY,
+    note        TEXT,                    -- who it is for, in the admin's words
+    created_at  TEXT NOT NULL,
+    used_by     INTEGER,
+    used_at     TEXT
+);
+
+-- A change waiting for their yes (core/changes.py): what it is in plain words, and how code applies it.
+CREATE TABLE IF NOT EXISTS pending_changes (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id          INTEGER NOT NULL,
+    chat_session_id  INTEGER,
+    kind             TEXT NOT NULL,      -- a key in core/changes.APPLY
+    args_json        TEXT NOT NULL,
+    description      TEXT NOT NULL,      -- "remove 2 eggs (8:10am) from today's log"
+    created_at       TEXT NOT NULL,
+    status           TEXT NOT NULL,      -- waiting / applied / cancelled / expired
+    decided_at       TEXT
+);
+
+-- Error alerts sent to the admin: at most one per kind per hour (core/alerts.py).
+CREATE TABLE IF NOT EXISTS alerts_sent (
+    kind      TEXT PRIMARY KEY,
+    sent_at   TEXT NOT NULL,
+    held      INTEGER NOT NULL DEFAULT 0  -- alerts of this kind held back since the last one sent
+);
+
+-- Facts about this database file itself ("moved_to": it was copied to the host, so this copy must not run).
+CREATE TABLE IF NOT EXISTS meta (
+    key    TEXT PRIMARY KEY,
+    value  TEXT NOT NULL
+);
+
+-- Nightly database backups (core/maintenance.py).
+CREATE TABLE IF NOT EXISTS backups (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at  TEXT NOT NULL,
+    file        TEXT NOT NULL,
+    uploaded    INTEGER NOT NULL,        -- 1 once it is off the host
+    detail      TEXT
 )
 """
 
@@ -330,6 +392,8 @@ DEFAULT_SETTINGS = {
     "session_gap_min": 15,
 }
 SEED_MEMORY = [("Vegetarian, eats eggs", "diet"), ("Prefers Indian food", "preference")]
+# Everyone after user 1 starts from the shared coaching rules; their answers go in user_rules.
+NEW_USER_SETTINGS = {**DEFAULT_SETTINGS, "goals_path": "config/coaching_defaults.yaml"}
 
 
 @contextmanager
@@ -394,11 +458,11 @@ def _needs_migration() -> bool:
 
 
 def _needs_m4() -> bool:
-    """True for a database that still needs an M4 step (see _m4_steps)."""
+    """True for a database that still needs an M4 or M5 step (see _m4_steps, _m5_steps)."""
     if not _db_path.exists():
         return False
     with connect() as conn:
-        return bool(_m4_steps(conn))
+        return bool(_m4_steps(conn) or _m5_steps(conn))
 
 
 def _legacy_to_m31(conn) -> None:
@@ -482,12 +546,13 @@ def _seed_first_user(conn) -> None:
         return
     conn.execute("INSERT INTO users (id, telegram_chat_id, name, created_at) VALUES (1, ?, NULL, ?)",
                  (env_optional("TELEGRAM_CHAT_ID"), _now()))
-    s = DEFAULT_SETTINGS
+    from core import crypto
+    s, url = DEFAULT_SETTINGS, env_optional("GCAL_ICAL_URL")
     conn.execute(
         "INSERT INTO user_settings (user_id, timezone, enabled_modules, goal_template, goal_rigor, score_cutoff, "
-        "goals_path, session_gap_min) VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
+        "goals_path, session_gap_min, wearable, ical_url_enc) VALUES (1, ?, ?, ?, ?, ?, ?, ?, 'oura', ?)",
         (s["timezone"], json.dumps(s["enabled_modules"]), s["goal_template"], s["goal_rigor"],
-         s["score_cutoff"], s["goals_path"], s["session_gap_min"]))
+         s["score_cutoff"], s["goals_path"], s["session_gap_min"], crypto.encrypt(url) if url else None))
     for text, kind in SEED_MEMORY:
         conn.execute("INSERT INTO memory (user_id, text, kind, created_at) VALUES (1, ?, ?, ?)",
                      (text, kind, _stamp()))
@@ -542,6 +607,47 @@ def _m4_migrate(conn, steps: list[str]) -> None:
                              (json.dumps(modules + ["goals"]),))
 
 
+SETTINGS_M5_COLUMNS = {"ask_before_changes": "INTEGER NOT NULL DEFAULT 1", "wearable": "TEXT", "ical_url_enc": "TEXT"}
+
+
+def _m5_steps(conn) -> list[str]:
+    """M4 -> M5 changes this database still needs (empty when it is current)."""
+    tables, steps = _tables(conn), []
+    if "user_settings" in tables and set(SETTINGS_M5_COLUMNS) - _columns(conn, "user_settings"):
+        steps.append("user_settings.ask_before_changes/wearable/ical_url_enc")
+    if "tokens" in tables:
+        steps.append("tokens -> wearable_connections")
+    return steps
+
+
+def _m5_migrate(conn, steps: list[str]) -> None:
+    """M4 -> M5: user_settings gains the ask-before-changes setting, the wearable and an encrypted calendar link
+    (user 1's from GCAL_ICAL_URL, once); user 1's Oura token pair moves into wearable_connections, encrypted, and
+    the old single-row tokens table is dropped (the backup taken before this still has it). Runs after SCHEMA."""
+    from core import crypto
+    settings = _columns(conn, "user_settings")
+    for column, kind in SETTINGS_M5_COLUMNS.items():
+        if column not in settings:
+            conn.execute(f"ALTER TABLE user_settings ADD COLUMN {column} {kind}")
+    if "user_settings.ask_before_changes/wearable/ical_url_enc" in steps:
+        url = env_optional("GCAL_ICAL_URL")
+        conn.execute("UPDATE user_settings SET wearable = 'oura', ical_url_enc = ? WHERE user_id = 1",
+                     (crypto.encrypt(url) if url else None,))
+    if "tokens" in _tables(conn):
+        row = conn.execute("SELECT * FROM tokens WHERE id = 1").fetchone()
+        if row:
+            conn.execute(
+                "INSERT INTO wearable_connections (user_id, source, access_enc, refresh_enc, expires_at, status, "
+                "updated_at) VALUES (1, 'oura', ?, ?, ?, 'connected', ?) ON CONFLICT(user_id, source) DO NOTHING",
+                (crypto.encrypt(row["access_token"]), crypto.encrypt(row["refresh_token"]), row["expires_at"],
+                 row["updated_at"]))
+            moved = conn.execute("SELECT access_enc FROM wearable_connections WHERE user_id = 1 AND source = 'oura'"
+                                 ).fetchone()
+            if moved is None:
+                raise RuntimeError("The Oura tokens were not copied; the tokens table was not dropped.")
+        conn.execute("DROP TABLE tokens")
+
+
 def _run_schema(conn) -> None:
     for statement in SCHEMA.split(";"):
         if statement.strip():
@@ -562,6 +668,7 @@ def init_db() -> None:
         conn.execute("BEGIN")
         try:
             m4_steps = _m4_steps(conn)          # before the schema creates the new tables
+            m5_steps = _m5_steps(conn)
             if migrate:
                 food_before = _count(conn, "food_log")
                 _legacy_to_m31(conn)
@@ -571,6 +678,7 @@ def init_db() -> None:
             if migrate:
                 _m31_copy_rows(conn)
             _m4_migrate(conn, m4_steps)
+            _m5_migrate(conn, m5_steps)
             _seed_first_user(conn)
             if migrate:
                 food_after = _count(conn, "food_log")
@@ -595,9 +703,9 @@ def get_user_row(user_id: int) -> dict | None:
     return dict(row) if row else None
 
 
-def add_user(telegram_chat_id: str | None, name: str | None = None) -> int:
-    """A new person with the default settings (no saved facts). Returns their id."""
-    s = DEFAULT_SETTINGS
+def add_user(telegram_chat_id: str | None, name: str | None = None, timezone: str | None = None) -> int:
+    """A new person with the shared coaching rules (no saved facts, no wearable yet). Returns their id."""
+    s = {**NEW_USER_SETTINGS, **({"timezone": timezone} if timezone else {})}
     with connect() as conn:
         user_id = conn.execute("INSERT INTO users (telegram_chat_id, name, created_at) VALUES (?, ?, ?)",
                                (telegram_chat_id, name, _now())).lastrowid
@@ -615,28 +723,123 @@ def user_id_for_telegram_chat(chat_id: str) -> int | None:
     return row["id"] if row else None
 
 
-# --- tokens (user 1, single row) ---------------------------------------------
-
-def get_tokens() -> sqlite3.Row | None:
+def all_user_ids() -> list[int]:
     with connect() as conn:
-        return conn.execute("SELECT * FROM tokens WHERE id = 1").fetchone()
+        return [r["id"] for r in conn.execute("SELECT id FROM users ORDER BY id")]
 
 
-def save_tokens(access_token: str, refresh_token: str, expires_at: str | None = None) -> None:
-    """Store the token pair in a single transaction (both or neither)."""
+def set_setting(user_id: int, column: str, value) -> None:
+    """One user_settings value. Only the columns a person can change themselves."""
+    if column not in ("ask_before_changes", "wearable", "timezone"):
+        raise ValueError(f"Not a setting a person changes: {column}")
+    with connect() as conn:
+        conn.execute(f"UPDATE user_settings SET {column} = ? WHERE user_id = ?", (value, user_id))
+
+
+def get_user_rules(user_id: int) -> dict:
+    with connect() as conn:
+        row = conn.execute("SELECT rules_json FROM user_rules WHERE user_id = ?", (user_id,)).fetchone()
+    return json.loads(row["rules_json"]) if row else {}
+
+
+def set_user_rules(user_id: int, rules: dict) -> None:
+    """Replace their rules (callers merge first: core/users.update_rules)."""
+    with connect() as conn:
+        conn.execute("INSERT INTO user_rules (user_id, rules_json, updated_at) VALUES (?, ?, ?) "
+                     "ON CONFLICT(user_id) DO UPDATE SET rules_json = excluded.rules_json, "
+                     "updated_at = excluded.updated_at", (user_id, json.dumps(rules), _now()))
+
+
+# --- invites ----------------------------------------------------------------
+
+def add_invite(code: str, note: str | None = None) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO invites (code, note, created_at) VALUES (?, ?, ?)", (code, note, _now()))
+
+
+def use_invite(code: str, telegram_chat_id: str, name: str | None = None, timezone: str | None = None) -> int | None:
+    """A new user for this chat if the code exists and is unused (in one transaction), else None."""
+    with connect() as conn:
+        row = conn.execute("SELECT used_by FROM invites WHERE code = ?", (code,)).fetchone()
+        if row is None or row["used_by"] is not None:
+            return None
+        if conn.execute("SELECT 1 FROM users WHERE telegram_chat_id = ?", (str(telegram_chat_id),)).fetchone():
+            return None
+        s = {**NEW_USER_SETTINGS, **({"timezone": timezone} if timezone else {})}
+        user_id = conn.execute("INSERT INTO users (telegram_chat_id, name, created_at) VALUES (?, ?, ?)",
+                               (str(telegram_chat_id), name, _now())).lastrowid
+        conn.execute(
+            "INSERT INTO user_settings (user_id, timezone, enabled_modules, goal_template, goal_rigor, score_cutoff, "
+            "goals_path, session_gap_min) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, s["timezone"], json.dumps(s["enabled_modules"]), s["goal_template"], s["goal_rigor"],
+             s["score_cutoff"], s["goals_path"], s["session_gap_min"]))
+        conn.execute("UPDATE invites SET used_by = ?, used_at = ? WHERE code = ?", (user_id, _now(), code))
+    return user_id
+
+
+def invites() -> list[dict]:
+    with connect() as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM invites ORDER BY created_at")]
+
+
+# --- wearable connections (encrypted tokens; read and written only by connectors/tokens.py) -----
+
+def get_connection(user_id: int, source: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM wearable_connections WHERE user_id = ? AND source = ?",
+                           (user_id, source)).fetchone()
+    return dict(row) if row else None
+
+
+def connections(user_id: int | None = None) -> list[dict]:
+    """Every connection (or one user's), tokens left out: what /status and the sync jobs need."""
+    sql = ("SELECT user_id, source, status, expires_at, scopes, last_sync_at, last_error, updated_at "
+           "FROM wearable_connections")
+    with connect() as conn:
+        rows = (conn.execute(sql + " WHERE user_id = ? ORDER BY source", (user_id,)) if user_id is not None
+                else conn.execute(sql + " ORDER BY user_id, source")).fetchall()
+    return [dict(r) for r in rows]
+
+
+def save_connection(user_id: int, source: str, access_enc: str | None, refresh_enc: str | None,
+                    expires_at: str | None, scopes: str | None = None, status: str = "connected") -> None:
+    """Store a token pair (already encrypted) in one statement: both or neither."""
     with connect() as conn:
         conn.execute(
-            """
-            INSERT INTO tokens (id, access_token, refresh_token, expires_at, updated_at)
-            VALUES (1, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                access_token  = excluded.access_token,
-                refresh_token = excluded.refresh_token,
-                expires_at    = excluded.expires_at,
-                updated_at    = excluded.updated_at
-            """,
-            (access_token, refresh_token, expires_at, _now()),
-        )
+            "INSERT INTO wearable_connections (user_id, source, access_enc, refresh_enc, expires_at, scopes, status, "
+            "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, source) DO UPDATE SET "
+            "access_enc = excluded.access_enc, refresh_enc = excluded.refresh_enc, expires_at = excluded.expires_at, "
+            "scopes = COALESCE(excluded.scopes, scopes), status = excluded.status, last_error = NULL, "
+            "updated_at = excluded.updated_at",
+            (user_id, source, access_enc, refresh_enc, expires_at, scopes, status, _now()))
+
+
+def mark_sync(user_id: int, source: str, error: str | None = None, at: datetime | None = None) -> None:
+    """A sync finished (error None) or failed (error = the exception type only)."""
+    when = _iso(at) if at else _now()
+    with connect() as conn:
+        if error is None:
+            conn.execute("UPDATE wearable_connections SET last_sync_at = ?, last_error = NULL, status = 'connected' "
+                         "WHERE user_id = ? AND source = ?", (when, user_id, source))
+        else:
+            conn.execute("UPDATE wearable_connections SET last_error = ?, status = 'failed', updated_at = ? "
+                         "WHERE user_id = ? AND source = ?", (error, when, user_id, source))
+
+
+def delete_connection(user_id: int, source: str) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM wearable_connections WHERE user_id = ? AND source = ?", (user_id, source))
+
+
+def calendar_url_enc(user_id: int) -> str | None:
+    with connect() as conn:
+        row = conn.execute("SELECT ical_url_enc FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+    return row["ical_url_enc"] if row else None
+
+
+def set_calendar_url_enc(user_id: int, value: str | None) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE user_settings SET ical_url_enc = ? WHERE user_id = ?", (value, user_id))
 
 
 # --- daily log --------------------------------------------------------------
@@ -995,6 +1198,17 @@ def update_food(user_id: int, entry_id: int, fields: dict) -> dict | None:
         conn.execute(f"UPDATE food_log SET {', '.join(f'{k} = ?' for k in values)} WHERE user_id = ? AND id = ?",
                      (*values.values(), user_id, entry_id))
     return get_food(user_id, entry_id)
+
+
+def food_by_ids(user_id: int, entry_ids: list[int]) -> list[dict]:
+    """These entries (only the user's own), oldest first."""
+    if not entry_ids:
+        return []
+    with connect() as conn:
+        marks = ", ".join("?" * len(entry_ids))
+        rows = conn.execute(f"SELECT * FROM food_log WHERE user_id = ? AND id IN ({marks}) ORDER BY timestamp",
+                            (user_id, *entry_ids)).fetchall()
+    return [dict(r) for r in rows]
 
 
 def delete_food(user_id: int, entry_ids: list[int]) -> list[dict]:
@@ -1390,3 +1604,96 @@ def confirm_direction(direction_id: int, rules: dict) -> None:
 def confirmed_direction_rules(user_id: int) -> dict:
     d = current_direction(user_id)
     return d["rules"] if d and d["confirmed"] else {}
+
+
+# --- pending changes (core/changes.py: one confirm step for changes and deletes) -----------------
+
+def add_pending_change(user_id: int, chat_session_id: int | None, kind: str, args: dict, description: str,
+                       now: datetime) -> int:
+    """A change waiting for their yes. An earlier waiting change is cancelled: one question at a time."""
+    with connect() as conn:
+        conn.execute("UPDATE pending_changes SET status = 'cancelled', decided_at = ? "
+                     "WHERE user_id = ? AND status = 'waiting'", (_iso(now), user_id))
+        return conn.execute(
+            "INSERT INTO pending_changes (user_id, chat_session_id, kind, args_json, description, created_at, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'waiting')",
+            (user_id, chat_session_id, kind, json.dumps(args, default=str), description, _iso(now))).lastrowid
+
+
+def waiting_change(user_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM pending_changes WHERE user_id = ? AND status = 'waiting' "
+                           "ORDER BY id DESC LIMIT 1", (user_id,)).fetchone()
+    if row is None:
+        return None
+    out = dict(row)
+    out["args"] = json.loads(out.pop("args_json"))
+    return out
+
+
+def decide_change(change_id: int, status: str, now: datetime) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE pending_changes SET status = ?, decided_at = ? WHERE id = ?", (status, _iso(now), change_id))
+
+
+def expire_changes(user_id: int, now: datetime, ttl: timedelta) -> int:
+    """Changes left unanswered for `ttl` expire: nothing is changed. Returns how many."""
+    with connect() as conn:
+        rows = conn.execute("SELECT id, created_at FROM pending_changes WHERE user_id = ? AND status = 'waiting'",
+                            (user_id,)).fetchall()
+        old = [r["id"] for r in rows if now - datetime.fromisoformat(r["created_at"]) >= ttl]
+        for change_id in old:
+            conn.execute("UPDATE pending_changes SET status = 'expired', decided_at = ? WHERE id = ?",
+                         (_iso(now), change_id))
+    return len(old)
+
+
+# --- alerts and backups (core/alerts.py, core/maintenance.py) ----------------
+
+def alert_due(kind: str, now: datetime, every: timedelta) -> int | None:
+    """None when an alert of this kind went out less than `every` ago (it is counted as held back); else how many
+    were held back since the last one, and the kind's clock restarts now."""
+    with connect() as conn:
+        row = conn.execute("SELECT sent_at, held FROM alerts_sent WHERE kind = ?", (kind,)).fetchone()
+        if row and now - datetime.fromisoformat(row["sent_at"]) < every:
+            conn.execute("UPDATE alerts_sent SET held = held + 1 WHERE kind = ?", (kind,))
+            return None
+        held = row["held"] if row else 0
+        conn.execute("INSERT INTO alerts_sent (kind, sent_at, held) VALUES (?, ?, 0) ON CONFLICT(kind) DO UPDATE "
+                     "SET sent_at = excluded.sent_at, held = 0", (kind, _iso(now)))
+    return held
+
+
+def add_backup(file: str, uploaded: bool, detail: str | None, now: datetime) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO backups (created_at, file, uploaded, detail) VALUES (?, ?, ?, ?)",
+                     (_iso(now), file, int(uploaded), detail))
+
+
+def last_backup() -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM backups ORDER BY id DESC LIMIT 1").fetchone()
+    return dict(row) if row else None
+
+
+def chat_threads_idle_since(cutoff: datetime) -> list[str]:
+    """Thread ids of chat sessions whose last message is older than `cutoff` (checkpoints to prune)."""
+    with connect() as conn:
+        rows = conn.execute("SELECT thread_id, last_user_at FROM chat_sessions").fetchall()
+    return [r["thread_id"] for r in rows if datetime.fromisoformat(r["last_user_at"]) < cutoff]
+
+
+
+def get_meta(key: str) -> str | None:
+    with connect() as conn:
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_meta(key: str, value: str | None) -> None:
+    with connect() as conn:
+        if value is None:
+            conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+        else:
+            conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = "
+                         "excluded.value", (key, value))

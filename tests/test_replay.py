@@ -167,10 +167,15 @@ def test_9_remember_list_forget(coach, user, chat_model):
     assert_rules(known)
 
     egg_id = next(f["id"] for f in memory.facts(user) if f["text"] == "I eat eggs")
-    gone = chat.send("forget the eggs thing", 9, 31, [call("forget", memory_ids=[egg_id]),
-                                                      say('I removed "I eat eggs".')])
+    asked = chat.send("forget the eggs thing", 9, 31, [call("forget", memory_ids=[egg_id]),
+                                                       say('I removed "I eat eggs".')])
+    assert asked == "I'll forget “I eat eggs”. OK?"           # M5: a delete waits for their yes (code text)
+    assert "I eat eggs" in facts(user)
+    calls = len(chat_model.seen)
+    gone = chat.send("yes", 9, 32)                                      # a bare yes: code applies it, no model call
+    assert len(chat_model.seen) == calls
     assert facts(user) == ["Vegetarian, eats eggs", "Prefers Indian food"]
-    assert "I eat eggs" in gone
+    assert gone == "Forgot “I eat eggs”."
     assert_rules(gone)
 
 
@@ -213,7 +218,9 @@ def test_remove_food_asks_when_several_entries_match(coach, user, chat_model):
     assert len(food_today(user)) == 2
     assert "Which one" in reply
 
-    chat.send("the 3pm one", 16, 1, [call("remove_food", entry_ids=[second]), say("Removed the 3pm pizza.")])
+    asked = chat.send("the 3pm one", 16, 1, [call("remove_food", entry_ids=[second]), say("Removed the 3pm pizza.")])
+    assert asked == "I'll remove 2 slices of pizza (3:00pm) from your log. OK?" and len(food_today(user)) == 2
+    assert chat.send("yes", 16, 2) == "Removed 2 slices of pizza (3:00pm) from your log."
     assert [f["id"] for f in food_today(user)] == [first]
 
 
@@ -267,12 +274,16 @@ def test_3_a_new_description_re_estimates_the_same_row(coach, user, chat_model, 
 def test_4_remove_the_pizza_names_it_and_updates_totals(coach, user, chat_model):
     db.add_food(1, "chai", {"est_calories": 90, "est_protein_g": 3}, at(8))
     pizza = db.add_food(1, "2 slices of pizza", {"est_calories": 500, "est_protein_g": 20}, at(13))
-    reply = Chat(coach, user, chat_model).send("remove the pizza", 16, 0, [
+    chat = Chat(coach, user, chat_model)
+    asked = chat.send("remove the pizza", 16, 0, [
         call("list_food", day="today"), call("remove_food", entry_ids=[pizza["id"]]),
         say("Removed 2 slices of pizza (about 500 kcal).")])
+    assert asked == "I'll remove 2 slices of pizza (1:00pm) from your log. OK?"      # M5: a delete waits for a yes
+    assert last_tool_result(chat_model, "remove_food")["waiting_for_yes"] is True and len(food_today(user)) == 2
+    reply = chat.send("yes", 16, 1)
     assert [f["raw_text"] for f in food_today(user)] == ["chai"]
     assert food_totals(food_today(user))["calories"] == 90
-    assert "pizza" in reply and last_tool_result(chat_model, "remove_food")["removed"][0]["text"] == "2 slices of pizza"
+    assert reply == "Removed 2 slices of pizza (1:00pm) from your log."
     assert_rules(reply, {"remove_food"})
 
 
@@ -286,7 +297,9 @@ def test_4b_two_pizzas_and_the_model_guesses_nothing_is_removed(coach, user, cha
         say("You have two pizza entries, at 1pm and 3pm. Which one should I remove?")])
     assert len(food_today(user)) == 2 and "Which one" in reply
     assert "doesn't say which" in last_tool_result(chat_model, "remove_food")["reason"]
-    chat.send("both", 16, 1, [call("remove_food", entry_ids=[first, second]), say("Removed both pizza entries.")])
+    asked = chat.send("both", 16, 1, [call("remove_food", entry_ids=[first, second]), say("Removed both pizza entries.")])
+    assert asked == "I'll remove 2 slices of pizza (1:00pm) and 2 slices of pizza (3:00pm) from your log. OK?"
+    chat.send("yes", 16, 2)
     assert food_today(user) == []
 
 
@@ -380,9 +393,11 @@ def test_19_food_at_0050_before_the_nights_sleep_counts_for_the_day_before(coach
 def test_20_delete_the_last_two_removes_only_the_two_newest(coach, user, chat_model):
     oldest, middle, newest = (db.add_food(1, t, {"est_calories": 100}, at(h)) for t, h in
                               (("poha", 8), ("chai", 11), ("biscuits", 15)))
-    Chat(coach, user, chat_model).send("delete the last two", 16, 0, [
+    chat = Chat(coach, user, chat_model)
+    chat.send("delete the last two", 16, 0, [
         call("list_food", day="today"), call("remove_food", entry_ids=[middle["id"], newest["id"]]),
         say("Removed chai and biscuits.")])
+    assert chat.send("yes", 16, 1) == "Removed chai (11:00am) and biscuits (3:00pm) from your log."
     assert [f["id"] for f in food_today(user)] == [oldest["id"]]
 
 
@@ -423,7 +438,7 @@ def test_14_hows_my_day_twice_gives_the_same_score_and_breakdown(coach, user, ch
     chat.send("how's my day", 12, 1, [call("get_score", day=None), say("25 so far.")])
     assert score_result(chat_model) == first
     assert first["headline"].endswith(" so far") and first["headline"].split()[0].isdigit()   # no average yet
-    assert db.get_daily_score(1, at(12).date())["final"] is False
+    assert db.get_daily_score(1, at(12).date()) is None      # reading never writes (M5): only finalize stores
 
 
 def test_29_no_food_logged_scores_nutrition_zero_and_says_not_logged(coach, user, chat_model):
@@ -823,7 +838,9 @@ def test_28_forget_my_diet_stuff_asks_before_removing_anything(coach, user, chat
         call("forget", memory_ids=ids),                                           # the model guesses: refused
         say('You have two diet facts: "Vegetarian, eats eggs" and "No mushrooms". Which one, or both?')])
     assert len(facts(user)) == 3 and "Which one" in reply
-    chat.send("both", 9, 1, [call("forget", memory_ids=ids), say("Removed both diet facts.")])
+    asked = chat.send("both", 9, 1, [call("forget", memory_ids=ids), say("Removed both diet facts.")])
+    assert asked == "I'll forget “Vegetarian, eats eggs” and “No mushrooms”. OK?"
+    chat.send("yes", 9, 2)
     assert facts(user) == ["Prefers Indian food"]
 
 
@@ -934,7 +951,9 @@ def test_live_9_memory(coach, user):
     chat.send("remember I eat eggs", 9, 0)
     saved = [f for f in facts(user) if f not in ("Vegetarian, eats eggs", "Prefers Indian food")]
     known = chat.send("what do you know about me", 9, 30)
-    chat.send("forget the eggs thing", 9, 31)
+    asked = chat.send("forget the eggs thing", 9, 31)
+    assert asked.endswith(". OK?") and "egg" in asked.lower()             # M5: a delete waits for their yes
+    chat.send("yes", 9, 32)
     chat.print("scenario 9: remember / what do you know / forget")
     assert len(saved) == 1 and "egg" in saved[0].lower()
     assert "egg" in known.lower()
@@ -1018,8 +1037,10 @@ def test_live_4_remove_the_pizza(coach, user):
     db.add_food(1, "chai", {"est_calories": 90, "est_protein_g": 3}, at(8))
     db.add_food(1, "2 slices of pizza", {"est_calories": 500, "est_protein_g": 20}, at(13))
     chat = Chat(coach, user)
-    reply = chat.send("remove the pizza", 16, 0)
+    asked = chat.send("remove the pizza", 16, 0)
+    reply = chat.send("yes", 16, 1)
     chat.print("scenario 4: remove the pizza")
+    assert asked.endswith(". OK?") and "pizza" in asked.lower()
     assert [f["raw_text"] for f in food_today(user)] == ["chai"] and "pizza" in reply.lower()
     assert_food_replies(chat)
 
@@ -1106,6 +1127,7 @@ def test_live_20_delete_the_last_two(coach, user):
         db.add_food(1, text, {"est_calories": 100}, at(hour))
     chat = Chat(coach, user)
     chat.send("delete the last two", 16, 0)
+    chat.send("yes", 16, 1)
     chat.print("scenario 20: delete the last two")
     assert [f["raw_text"] for f in food_today(user)] == ["poha"]
 
@@ -2149,6 +2171,11 @@ def test_live_m4_14_asks_for_weight_once(coach, user, knowledge, patch_oura):
 
 
 COVERAGE = {
+    "M5A-1": ("test_a_bare_no_cancels_and_nothing_changes", "test_live_m5a_1_a_delete_waits_for_yes"),
+    "M5A-2": ("test_turning_asking_off_is_itself_confirmed", "test_live_m5a_2_ask_before_changes_both_ways"),
+    "M5A-3": ("test_moving_a_session_asks_first_then_saves_it", "test_live_m5a_3_change_the_plan_by_hand"),
+    "M5A-4": ("test_a_person_with_no_wearable_gets_the_connect_line_not_an_empty_result",
+              "test_live_m5a_4_no_wearable"),
     "1": ("test_1_hi_is_one_line_with_readiness_and_no_llm", "test_live_1_greetings"),
     "1b": ("test_1_greeting_with_more_goes_to_the_agent", "test_live_1_greetings"),
     "11": ("test_11_voice_gets_the_fixed_reply_without_llm", "test_live_11_voice"),
@@ -2265,13 +2292,13 @@ def _marks(test) -> set[str]:
 
 def test_every_scenario_in_the_doc_has_a_scripted_and_a_live_test():
     text = SCENARIOS_DOC.read_text()
-    ids = re.findall(r"^- \*\*([0-9]+[a-z]?|M4-\d+[a-z]?|[EFH]-\d+[a-z]?)\b", text, re.M)
+    ids = re.findall(r"^- \*\*([0-9]+[a-z]?|M4-\d+[a-z]?|[EFH]-\d+[a-z]?|M5[A-F]-\d+[a-z]?)\b", text, re.M)
     assert sorted(ids) == sorted(COVERAGE), set(ids) ^ set(COVERAGE)
     code_only = set(re.findall(r"^- \*\*(E-\d+[a-z]?)\*\* \(code only\)", text, re.M))
     from tests import (test_finish_scenarios, test_food_scenarios, test_generator, test_goal_scenarios,
-                       test_program_validate)
+                       test_program_validate, test_tool_rules)
     tests = {**vars(test_generator), **vars(test_program_validate), **vars(test_goal_scenarios),
-             **vars(test_food_scenarios), **vars(test_finish_scenarios), **globals()}
+             **vars(test_food_scenarios), **vars(test_finish_scenarios), **vars(test_tool_rules), **globals()}
     for scenario, (scripted, live_name) in COVERAGE.items():
         assert scripted in tests and "live_llm" not in _marks(tests[scripted]), scenario
         if scenario in code_only:                   # an engine test: no model involved, so no live run

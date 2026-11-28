@@ -1,7 +1,7 @@
 """Oura connector: API v2 client with token refresh, parsers, and `OuraSource` (read-only, cached).
 
-Oura refresh tokens are single-use, so the current token pair lives in SQLite
-and every refresh saves the new pair before doing anything else.
+Oura refresh tokens are single-use, so each person's pair lives in SQLite (encrypted, connectors/tokens.py)
+and every refresh saves the new pair, under a per-user lock, before doing anything else.
 Nothing here writes to Oura: Oura data can be read, never edited or deleted.
 """
 import json
@@ -9,6 +9,7 @@ from datetime import date, datetime, time, timedelta
 
 import httpx
 
+from connectors import tokens
 from core import db
 from core.config import FIXTURES_DIR, TZ, env
 
@@ -30,49 +31,48 @@ class OuraAuthError(RuntimeError):
 
 
 class OuraClient:
-    def __init__(self):
-        db.init_db()
-        if db.get_tokens() is None:
-            # First run: seed tokens from .env. After this, SQLite is the source of truth.
-            db.save_tokens(env("OURA_ACCESS_TOKEN"), env("OURA_REFRESH_TOKEN"))
+    """One person's Oura account (their own tokens)."""
+
+    def __init__(self, user_id: int, tz=TZ):
+        self.user_id, self.tz = user_id, tz
         self.http = httpx.Client(timeout=30)
 
     # --- auth ---------------------------------------------------------------
 
-    def _refresh(self) -> None:
-        tokens = db.get_tokens()
-        resp = self.http.post(
-            TOKEN_URL,
-            data={
-                "grant_type": "refresh_token",
-                "refresh_token": tokens["refresh_token"],
-                "client_id": env("OURA_CLIENT_ID"),
-                "client_secret": env("OURA_CLIENT_SECRET"),
-            },
-        )
-        if resp.status_code != 200:
-            raise OuraAuthError(
-                f"Oura token refresh failed (HTTP {resp.status_code}). "
-                "Re-authorize the app and put fresh tokens in .env, then delete the tokens row."
+    def _refresh(self, stale_access: str) -> None:
+        with tokens.refreshing(self.user_id, "oura", stale_access) as newer:
+            if newer is not None:
+                return                       # another thread refreshed already: retry with its pair
+            current = tokens.get(self.user_id, "oura")
+            resp = self.http.post(
+                TOKEN_URL,
+                data={
+                    "grant_type": "refresh_token",
+                    "refresh_token": current.refresh,
+                    "client_id": env("OURA_CLIENT_ID"),
+                    "client_secret": env("OURA_CLIENT_SECRET"),
+                },
             )
-        body = resp.json()
-        expires_at = None
-        if "expires_in" in body:
-            expires_at = (datetime.now() + timedelta(seconds=body["expires_in"])).isoformat(timespec="seconds")
-        # Save immediately: the old refresh token is now dead.
-        db.save_tokens(body["access_token"], body["refresh_token"], expires_at)
+            if resp.status_code != 200:
+                raise OuraAuthError(f"Oura token refresh failed (HTTP {resp.status_code}); they need to connect again.")
+            body = resp.json()
+            expires_at = None
+            if "expires_in" in body:
+                expires_at = (datetime.now() + timedelta(seconds=body["expires_in"])).isoformat(timespec="seconds")
+            # Save immediately: the old refresh token is now dead.
+            tokens.save(self.user_id, "oura", body["access_token"], body["refresh_token"], expires_at)
 
     def _get(self, path: str, params: dict | None = None) -> dict:
         """GET with bearer auth; on 401 refresh once and retry."""
         for attempt in range(2):
-            token = db.get_tokens()["access_token"]
+            token = tokens.get(self.user_id, "oura").access
             resp = self.http.get(
                 f"{API_BASE}/{path}",
                 params=params,
                 headers={"Authorization": f"Bearer {token}"},
             )
             if resp.status_code == 401 and attempt == 0:
-                self._refresh()
+                self._refresh(token)
                 continue
             resp.raise_for_status()
             return resp.json()
@@ -96,8 +96,8 @@ class OuraClient:
 
     def heartrate(self, start: date, end: date) -> dict:
         """Intraday heart rate; this endpoint takes datetimes, not dates."""
-        start_dt = datetime.combine(start, time.min, TZ)
-        end_dt = datetime.combine(end, time.min, TZ)
+        start_dt = datetime.combine(start, time.min, self.tz)
+        end_dt = datetime.combine(end, time.min, self.tz)
         return self.get_collection(
             "heartrate",
             {"start_datetime": start_dt.isoformat(), "end_datetime": end_dt.isoformat()},
@@ -112,6 +112,18 @@ class OuraClient:
         raw["heartrate"] = self.heartrate(start, end)
         raw["personal_info"] = self.personal_info()
         return raw
+
+
+def empty_raw() -> dict:
+    """What a person with no Oura connection has: every collection empty (all metrics come out None)."""
+    return {**{name: {"data": []} for name in [*DAILY_ENDPOINTS, "heartrate"]}, "personal_info": {}}
+
+
+def has_oura(user, use_fixtures: bool) -> bool:
+    """Their data comes from Oura: a live connection, or (fixtures mode) anyone who didn't say "no wearable"."""
+    if use_fixtures:
+        return user.wearable in (None, "oura")
+    return tokens.connected(user.id, "oura")
 
 
 def load_fixtures() -> dict:
@@ -222,6 +234,17 @@ def daily_metrics(raw: dict, day: date, tz=TZ) -> dict:
 
 # --- OuraSource: the HealthSource the rest of the app uses --------------------
 
+def _synced(user, fetch, now: datetime) -> dict:
+    """Run a fetch and record how it went (the last sync time, or the error type) for /status and alerts."""
+    try:
+        raw = fetch()
+    except Exception as e:
+        db.mark_sync(user.id, "oura", type(e).__name__, now)
+        raise
+    db.mark_sync(user.id, "oura", None, now)
+    return raw
+
+
 CACHE_TTL = timedelta(minutes=10)
 HISTORY_DAYS = 7    # the baseline window: fetch day-7 .. day
 
@@ -231,7 +254,8 @@ class OuraSource:
     the raw responses per user for 10 minutes (`oura_cache`), so several questions in a row cost one fetch.
 
     `use_fixtures` reads fixtures/ instead of the API (written to the same cache, so code that only
-    reads the cache, like core.day, sees the fixtures too). User 1 is the only user with Oura tokens today.
+    reads the cache, like core.day, sees the fixtures too). A person without an Oura connection gets empty
+    collections (never another person's data); tools say "not connected" (connectors/health.not_connected).
     """
 
     def __init__(self, use_fixtures: bool = False, pinned: dict | None = None):
@@ -251,12 +275,12 @@ class OuraSource:
         covers = cache is not None and cache["start_date"] <= start and cache["end_date"] >= end
         if not refresh and covers and (allow_stale or now - cache["fetched_at"] < CACHE_TTL):
             return cache["raw"]
-        if self.use_fixtures:
+        if not has_oura(user, self.use_fixtures):
+            raw = empty_raw()
+        elif self.use_fixtures:
             raw = load_fixtures()
         else:
-            if user.id != 1:
-                raise OuraAuthError("Only user 1 has Oura tokens (per-user Oura login comes with onboarding).")
-            raw = OuraClient().fetch_range(start, end)
+            raw = _synced(user, lambda: OuraClient(user.id, user.tz).fetch_range(start, end), now)
         db.save_oura_cache(user.id, start, end, raw, now)
         return raw
 
@@ -270,13 +294,13 @@ class OuraSource:
             if (cache is not None and cache["start_date"] <= start and cache["end_date"] >= stop
                     and now - cache["fetched_at"] < CACHE_TTL):
                 return cache["raw"]
-        if self.use_fixtures:
+        if not has_oura(user, self.use_fixtures):
+            raw = empty_raw()
+        elif self.use_fixtures:
             raw = load_fixtures()
         else:
-            if user.id != 1:
-                raise OuraAuthError("Only user 1 has Oura tokens (per-user Oura login comes with onboarding).")
-            client = OuraClient()
-            raw = {name: client.daily(name, start, stop) for name in DAILY_ENDPOINTS}
+            client = OuraClient(user.id, user.tz)
+            raw = _synced(user, lambda: {name: client.daily(name, start, stop) for name in DAILY_ENDPOINTS}, now)
             raw["heartrate"] = {"data": []}
         db.save_oura_history(user.id, start, stop, raw, now)
         return raw

@@ -1,0 +1,44 @@
+# The coaching rules every new person starts with (user_settings.goals_path). Their own answers (diet, rest days,
+# a deficit if their goal asks for one) are saved in user_rules and merged on top (core/users.User.goals).
+# User 1 keeps goals.yaml as their rules file. No personal values here (tests/test_no_personal_values.py).
+
+schedule:
+  preferred_time: morning     # not used for planning (plans are for now)
+  days_available: 7
+  max_hard_days_per_week: 2   # HIIT or tempo
+  rest_days_per_week: 1
+  readiness_floor: 70         # below this: walk or rest only (enforced in code)
+
+rules:
+  - "Low readiness (<70): walk or rest only"
+  - "Never two hard days back to back"
+  - "Long run on weekends"
+
+nutrition:                    # targets computed in code from the wearable's body data (age, weight, height, sex)
+  diet: null                  # set from their answers (onboarding); meal fallbacks then use config/meals.yaml
+  cuisine: null
+  weight_kg: null             # optional override if the device's weight is stale
+  activity_factor: 1.55       # x BMR (Mifflin-St Jeor); fixed, not from active calories
+  deficit_kcal: 0             # maintenance unless their goal asks for a deficit
+  protein_g_per_kg: 1.6
+  fat_pct: 25                 # % of calories; carbs = the rest
+  fiber_g_per_1000kcal: 14
+
+recent_food_caps:             # enforced in code; strictest match wins
+  - {within_min: 60,  min_calories: 400, max_intensity: 2}   # real meal in the last hour
+  - {within_min: 120, min_calories: 400, max_intensity: 3}   # real meal in the last 2 h
+  - {within_min: 30,  min_calories: 150, max_intensity: 3}   # snack in the last 30 min
+
+activity:
+  hard_oura:                  # device runs that count as a hard day
+    running: {min_minutes: 60}
+  walk_counts:                # walk of 20+ min = light workout, never hard
+    min_minutes: 20
+    not_on_bands: [PUSH]      # on PUSH days walks don't count toward "worked out today"
+
+checkin:                      # how energy/soreness adjust today's band (enforced in code)
+  recover_if:  {energy_at_most: 2, soreness_at_least: 4}   # either one -> recover
+  down_one_if: {energy_at_most: 3, soreness_at_least: 3}   # either one -> one level down
+
+strength:
+  split: [Push, Pull, Legs]   # next day rotates from the last done strength session

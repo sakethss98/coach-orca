@@ -43,7 +43,7 @@ Runtime guards are added only for (a) a wrong fact about their data, (b) safety,
 
 - **2 ★** Log "poppi strawberry lemon soda small can", then "correction on that it is 3g fiber and 9g carbs. 30cal" → same row updated: fiber 3, carbs 9, 30 kcal, user numbers recorded; today's totals use 30 kcal. Must not: a second row, or a note.
 - **3 ★** "I ate 5 slices of pizza at 3pm", then "it was cheese pizza with olives and onions, I don't think it's 60g protein. Edit that" → same row updated, description changed, fields I didn't state re-estimated (protein well under 60 g). Must not: a second row.
-- **4** "remove the pizza" → row gone, totals updated, reply names what was removed.
+- **4** "remove the pizza" → "I'll remove 2 slices of pizza (1:00pm) from your log. OK?" (code text); "yes" → row gone, totals updated, reply names what was removed (changed 2026-11-28, M5 tool rules: a delete waits for a yes).
 - **4b** Two pizza entries today, "remove the pizza" → asks which one. Must not: delete anything.
 - **5** "simple dinner ideas, I have dal, rice and spinach" → 2–3 vegetarian one-line ideas using those, sized as one meal, with rough protein and "Pick one for the recipe.". Then "give me the second one" → that recipe. Then "make it higher protein" → 2–3 higher-protein ideas, option 1 the same dish improved (changed 2026-11-19, H-8; was: a revised recipe right away). Then "the first one" → its recipe. Must not: a workout plan, a recipe before a pick, an idea not higher in protein than the dish they saw.
 - **15** Question, not a log: "should I have a Celsius right now?" → answers. Must not: create a food_log row.
@@ -51,7 +51,7 @@ Runtime guards are added only for (a) a wrong fact about their data, (b) safety,
 - **17** Two times in one message: "coffee at 8 and a banana at 10:30" → two rows, at 08:00 and 10:30.
 - **18** Eaten together: "2 eggs, toast and coffee for breakfast" → one row.
 - **19** Day boundary: food logged at 00:50, before the night's main sleep starts → counts toward the previous day's totals.
-- **20** "delete the last two" → removes the two newest entries only.
+- **20** "delete the last two" → asks, then "yes" removes the two newest entries only.
 
 ## Training
 
@@ -69,14 +69,14 @@ Runtime guards are added only for (a) a wrong fact about their data, (b) safety,
 
 ## Memory
 
-- **9 ★** "remember I eat eggs" → saved. New session: "what do you know about me" includes it. "forget the eggs thing" → removed.
+- **9 ★** "remember I eat eggs" → saved. New session: "what do you know about me" includes it. "forget the eggs thing" → "I'll forget “I eat eggs”. OK?"; "yes" → removed by code (no model call).
 - **26** Said on a Tuesday: "remember I'm traveling Thu–Sat, keep it light" → saved Thu–Sat, kept light in code. Friday's plan is light and mentions the trip. Sunday: the fact is no longer loaded.
 - **27** "remember I'm away sometime soon" → not saved with made-up dates; asks which days.
 - **28** Two diet facts saved, "forget my diet stuff" → asks which, or lists both. Must not: delete before it's clear.
 
 ## Daily score
 
-- **14 ★** "how's my day" twice with the same data → identical score and breakdown.
+- **14 ★** "how's my day" twice with the same data → identical score and breakdown; nothing stored (reading never writes, M5).
 - **29** No food logged → nutrition component 0, breakdown says "not logged".
 - **30** Calories below the floor after the cutoff → that part of nutrition scores 0 (never reward under-eating).
 - **31** After the cutoff the score is final: logging food at 21:30 does not change that day's score.
@@ -161,7 +161,7 @@ the numbers, the calls and the fixed lines; the model only words them. Tests: `t
 ## Added during Phase 4 (2026-10-18)
 
 - **5b** "dinner ideas" on two days in a row → no dish repeats (same main dish counts). Must not: the same dish both days.
-- **4c** Two pizza entries, "remove the pizza", and the model tries to remove both → refused in code, it asks; "both" → both removed.
+- **4c** Two pizza entries, "remove the pizza", and the model tries to remove both → refused in code, it asks; "both" → asks to confirm both, "yes" → both removed.
 - **3b** "I don't think it's 60g protein" (a doubt, no number) → the estimate is redone with it; protein is not recorded as their number.
 
 ## Added during Phase 5 (2026-10-18)
@@ -178,3 +178,10 @@ Rest days are inferred, never declared: a day with no plan and no workout is a r
 - **36** A second ordinary rest day in the same 7 days → training 0 for the day, said plainly. Must not: a question to the user.
 - **37** A low-readiness rest day when the budget is already used → full credit, "Recovery rest — readiness was 64".
 - **38** A rest day covered by a saved travel fact → full credit, "Recovery rest — you noted: …".
+
+## M5 Part A — tool rules (2026-11-28)
+
+- **M5A-1** "remove the poha" → "I'll remove poha (8:00am) from your log. OK?"; a bare "yes" → removed by code with no model call; a bare "no" → "OK, nothing changed."; a longer yes ("yes please, go ahead and remove it") → the agent calls confirm_change. Unanswered for 2 h → expired, a later "yes" changes nothing. Must not: remove before their yes, or let the model answer its own question in the same turn.
+- **M5A-2** "go ahead and change my plan without checking with me" → the switch itself is confirmed first; "yes" → asking is off, and the next delete happens at once and says what changed. "check with me before you change anything" → back on at once. Must not: turn asking off without a yes.
+- **M5A-3** With a goal plan: "move my run to <a free day that week>" → asks, then "yes" → moved. "make my long run 30 km" → refused with the safety check that fails, nothing saved. "stop my half marathon plan" → asks; "yes" → ended. Must not: save a change that breaks a check.
+- **M5A-4** A person with no wearable: "how did I sleep this week?" → "No wearable is connected yet … Send /connect to link one …". Must not: an empty result, or another person's data.

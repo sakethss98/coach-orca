@@ -19,6 +19,7 @@ from core.config import CONSULT_TTL_MIN
 from core.labels import clock, clock_range, oura_label, workout_label, workout_phrase
 from core.timeparse import parse_clock_time
 from core.tools import GroupBy, Messages, as_json, range_for, range_label, turn, with_range_args
+from core.tools import READ, WRITE, access
 from langchain_core.messages import HumanMessage, ToolMessage
 from modules.training import checkin, history, planner
 from modules.training.activity import OURA_MATCHES, OURA_MATCH_SLACK
@@ -84,6 +85,7 @@ def _plan_reply(state: dict) -> tuple[str, dict]:
     return summary, {"verbatim": format_plan(state)}
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def start_checkin(request_text: str | None, config: RunnableConfig) -> tuple[str, dict]:
     """Start a workout check-in: asks energy (1-5) and soreness (0-5). Use when they want a workout now.
@@ -102,6 +104,7 @@ def start_checkin(request_text: str | None, config: RunnableConfig) -> tuple[str
     return "Check-in question sent to them as is. Wait for their answer.", {"verbatim": text}
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def submit_checkin(answer: str, config: RunnableConfig) -> tuple[str, dict]:
     """Their answer to the check-in question, exactly as they wrote it ("4 2 slept badly", "skip",
@@ -123,6 +126,7 @@ def submit_checkin(answer: str, config: RunnableConfig) -> tuple[str, dict]:
                                         request=parsed["request"]))
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def plan_workout(request: str | None, config: RunnableConfig) -> tuple[str, dict]:
     """Plan a workout for right now without asking the check-in questions again (reuses today's latest
@@ -155,6 +159,7 @@ def _asked_this_turn(messages: list) -> bool:
                for m in messages[last_human + 1:])
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def confirm_override(choice: Literal["yes", "no"], messages: Messages, config: RunnableConfig) -> tuple[str, dict]:
     """Their yes or no to the workout question ("I'd suggest a 30-min walk instead. Still want HIIT?"):
@@ -193,6 +198,7 @@ def _oura_saw(t, workout_type: str | None, start) -> dict | None:
     return None
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def mark_done(feeling: str | None, config: RunnableConfig, workout_type: DoneType | None = None,
               minutes: int | None = None, start_time_text: str | None = None) -> tuple[str, dict]:
@@ -245,6 +251,7 @@ def mark_done(feeling: str | None, config: RunnableConfig, workout_type: DoneTyp
                              "offered_add": bool(missing)}
 
 
+@access(WRITE)
 @tool
 def add_manual_workout(workout_type: DoneType, minutes: int | None, start_time_text: str | None,
                        feeling: str | None, messages: Messages, config: RunnableConfig) -> str:
@@ -278,6 +285,7 @@ def add_manual_workout(workout_type: DoneType, minutes: int | None, start_time_t
                     "minutes": minutes, "time": clock_range(start, end)})
 
 
+@access(READ)
 @tool(response_format="content_and_artifact")
 def explain_plan(config: RunnableConfig) -> tuple[str, dict]:
     """The full reasoning, numbers and rule changes behind today's latest plan ("why?")."""
@@ -285,6 +293,7 @@ def explain_plan(config: RunnableConfig) -> tuple[str, dict]:
     return "Explanation sent to them as is.", {"verbatim": format_why(db.latest_planned(t.user.id, t.day))}
 
 
+@access(READ)
 @tool
 @with_range_args
 def workouts(config: RunnableConfig, days_back: int | None = None, start_text: str | None = None,
@@ -305,4 +314,23 @@ def workouts(config: RunnableConfig, days_back: int | None = None, start_text: s
     return as_json({"range": range_label(start, end), **({"coverage": note} if note else {}), **result})
 
 
-TOOLS = [start_checkin, submit_checkin, plan_workout, confirm_override, mark_done, add_manual_workout, explain_plan, workouts]
+@access(READ)
+@tool
+def training_load(config: RunnableConfig, weeks: int = 4) -> str:
+    """Their training load by week (Mon-Sun), computed by code: minutes, run km, hard days and the longest session
+    each week, and this week so far against the highest of the 3 weeks before ("am I doing too much?",
+    "how much did I train this month?"). weeks: how many weeks back, 1-12 (default 4)."""
+    t = turn(config)
+    weeks = max(1, min(int(weeks or 4), 12))
+    monday = t.day - timedelta(days=t.day.weekday())
+    start = monday - timedelta(weeks=weeks - 1)
+    health, rules = Health(t.use_fixtures), t.user.goals()["activity"]
+    plans = history.plans_by_day(t.user, start, t.day)
+    items = history.activity_by_day(t.user, start, t.day, health.history(t.user, start, t.day, t.now),
+                                    health.manual_by_day(t.user, start, t.day), rules, plans)
+    return as_json({"range": range_label(start, t.day), **history.load(items, rules, t.day),
+                    **({} if health.connected(t.user) else {"wearable": "not connected: chat-logged workouts only"})})
+
+
+TOOLS = [start_checkin, submit_checkin, plan_workout, confirm_override, mark_done, add_manual_workout, explain_plan,
+         workouts, training_load]

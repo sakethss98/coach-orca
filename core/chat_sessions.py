@@ -42,6 +42,11 @@ def touch(user, now: datetime) -> tuple[dict, bool]:
     return {**session, "last_user_at": now.isoformat(timespec="seconds")}, False
 
 
+def start_by_coach(user, now: datetime) -> dict:
+    """A new session opened by a message the coach sends first; their answer within the gap continues it."""
+    return db.add_chat_session(user.id, now, _thread_id(user.id, now))
+
+
 def log(user, session: dict, ts: datetime, role: str, text: str) -> None:
     db.add_message(user.id, session["id"], ts, role, text)
 

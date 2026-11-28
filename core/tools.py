@@ -1,8 +1,12 @@
 """Core agent tools (saved memory, today's data, Oura refresh) and the helpers every tool uses.
 
 Tools get who/when from the run config (`configurable`: user_id, now, session_id, use_fixtures),
-never from globals, so one process can serve several users. Tool results are short JSON for the
-model; text the person should see exactly as built goes in the artifact as {"verbatim": text}.
+never from globals or a tool argument, so one process can serve several users. Tool results are short JSON for
+the model; text the person should see exactly as built goes in the artifact as {"verbatim": text}.
+
+Every agent tool is labelled read or write (`@access`, M5 tool rules; the table is in CLAUDE.md). A read tool
+changes nothing the person sees (caches and the coach's own bookkeeping aside); a write tool's result is what it
+changed. Writes that change a plan, a goal or a setting, or delete anything, go through core/changes.propose.
 """
 import json
 import re
@@ -15,8 +19,8 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 
-from connectors.health import Health
-from core import db, history, memory, reply_rules, score, users
+from connectors.health import NOT_CONNECTED, Health
+from core import changes, db, history, memory, reply_rules, score, users
 from core.day import day_of
 from core.labels import clock
 from core.timeparse import resolve_dates, resolve_past_day, resolve_range
@@ -24,6 +28,23 @@ from modules.registry import enabled_modules
 from modules.training.baseline import today_call
 from modules.training.blocks import DEFAULT_MINUTES
 import today   # the shared day view (root module, also used by the training planner)
+
+
+READ, WRITE = "read", "write"
+
+
+def access(kind: str, confirm: bool = False):
+    """Label a tool read or write (put it above @tool). `confirm`: the write goes through core/changes.propose."""
+    if kind not in (READ, WRITE):
+        raise ValueError(kind)
+
+    def label(t):
+        t.metadata = {**(t.metadata or {}), "access": kind, "confirm": confirm}
+        return t
+    return label
+
+
+SENT = {"sent_as_is": True}
 
 
 @dataclass(frozen=True)
@@ -86,6 +107,7 @@ def range_label(start: date, end: date) -> str:
 
 # --- saved memory -------------------------------------------------------------
 
+@access(WRITE)
 @tool
 def remember(fact: str, kind: str, start_text: str | None, end_text: str | None, config: RunnableConfig,
              keep_light: Literal["light", "very_light"] | None = None) -> str:
@@ -113,19 +135,38 @@ def remember(fact: str, kind: str, start_text: str | None, end_text: str | None,
 FORGET_SEVERAL = re.compile(r"\b(both|all|every|everything|them)\b", re.I)
 
 
-@tool
-def forget(memory_ids: list[int], state: Messages, config: RunnableConfig) -> str:
-    """Remove saved facts by id (ids are listed with the saved facts). Returns exactly what was removed.
+def _quoted(texts: list[str]) -> str:
+    quoted = [f"“{x}”" for x in texts]
+    return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
+
+
+@changes.applies("forget")
+def _apply_forget(user, args: dict, now, use_fixtures: bool) -> str:
+    removed = memory.forget(user, args["memory_ids"])
+    return f"Forgot {_quoted([memory.describe(f) for f in removed])}." if removed else "Nothing was saved there anymore."
+
+
+@access(WRITE, confirm=True)
+@tool(response_format="content_and_artifact")
+def forget(memory_ids: list[int], state: Messages, config: RunnableConfig) -> tuple[str, dict]:
+    """Remove saved facts by id (ids are listed with the saved facts). Code asks them to confirm first (or removes
+    at once if they turned that off) and sends the text as is.
     If several facts could match what they said, list them and ask which instead of calling this."""
+    t = turn(config)
     last = next((str(m.content) for m in reversed(state) if isinstance(m, HumanMessage)), "")
     if len(set(memory_ids)) > 1 and not FORGET_SEVERAL.search(last):
         return as_json({"removed": [], "reason": "several facts match and the message doesn't say all of them; "
-                                                 "nothing was removed"})
-    removed = memory.forget(turn(config).user, memory_ids)
-    return as_json({"removed": [memory.describe(f) for f in removed]} if removed
-                   else {"removed": [], "reason": "No saved fact with those ids."})
+                                                 "nothing was removed"}), {}
+    found = [f for f in memory.facts(t.user) if f["id"] in set(memory_ids)]
+    if not found:
+        return as_json({"removed": [], "reason": "No saved fact with those ids."}), {}
+    ids = [f["id"] for f in found]
+    result = changes.propose(t, "forget", {"memory_ids": ids}, f"forget {_quoted([memory.describe(f) for f in found])}")
+    return as_json({"waiting_for_yes": result["waiting"], "removed": [] if result["waiting"] else
+                    [memory.describe(f) for f in found], **SENT}), {"verbatim": result["text"]}
 
 
+@access(READ)
 @tool
 def list_memory(config: RunnableConfig) -> str:
     """What is saved about the person: undated facts and dated ones that haven't ended (upcoming included).
@@ -136,6 +177,7 @@ def list_memory(config: RunnableConfig) -> str:
 
 # --- today's data -------------------------------------------------------------
 
+@access(READ)
 @tool
 def get_today(include_health: bool, state: Messages, config: RunnableConfig) -> str:
     """Today so far: food eaten (with ids), totals, daily targets and what is left, today's plans and
@@ -152,7 +194,9 @@ def get_today(include_health: bool, state: Messages, config: RunnableConfig) -> 
                          "done": p["completed"] == 1} for p in snap["plans_today"]],
         "activity_today": snap["activity_today"],
     }
-    if include_health:
+    if include_health and not Health(t.use_fixtures).connected(t.user):
+        data["health"] = {"connected": False, "connect_with": "/connect"}
+    elif include_health:
         o = snap["oura"]["today"]
         data["health"] = {
             "readiness": o["readiness_score"], "sleep_score": o["sleep_score"], "sleep_hours": o["sleep_hours"],
@@ -185,11 +229,14 @@ def _today_call(t, snap: dict, messages: list) -> dict:
                       DEFAULT_MINUTES)
 
 
-@tool
-def refresh_health(config: RunnableConfig) -> str:
+@access(READ)
+@tool(response_format="content_and_artifact")
+def refresh_health(config: RunnableConfig) -> tuple[str, dict]:
     """Fetch Oura again right now. Says whether anything new came in, and today's readiness and workouts."""
     t = turn(config)
     health = Health(t.use_fixtures)
+    if not health.connected(t.user):
+        return as_json({"connected": False, **SENT}), {"verbatim": NOT_CONNECTED}
     changed = health.refresh(t.user, t.day, t.now)
     workouts = health.oura.workouts(t.user, t.day)
     result = {"anything_new": changed, "readiness": health.readiness(t.user, t.day)["score"],
@@ -198,9 +245,10 @@ def refresh_health(config: RunnableConfig) -> str:
     if not workouts:
         result["ring_only"] = ("Oura only shares workouts the ring recorded (Apple Watch sessions don't come "
                                "through).")
-    return as_json(result)
+    return as_json(result), {}
 
 
+@access(READ)
 @tool
 def get_score(day: str | None, config: RunnableConfig) -> str:
     """Their daily score ("how's my day?", "how did yesterday go?"): 0-100, the breakdown, and how it
@@ -221,21 +269,24 @@ def get_score(day: str | None, config: RunnableConfig) -> str:
 HealthMetric = Literal["readiness", "sleep_score", "sleep_hours", "hrv", "resting_hr", "steps"]
 
 
-@tool
+@access(READ)
+@tool(response_format="content_and_artifact")
 @with_range_args
 def health_range(config: RunnableConfig, metrics: list[HealthMetric] | None = None, days_back: int | None = None,
                  start_text: str | None = None, end_text: str | None = None, group_by: GroupBy = None,
-                 compare_days: bool = False) -> str:
+                 compare_days: bool = False) -> tuple[str, dict]:
     """Readiness, sleep, HRV, resting heart rate and steps over a range of days, with averages ("how did I sleep
     this week?"). compare_days: true to get the best and worst day and what was different about each ("which
     night this month was my best sleep, and what was different?"). metrics: which ones, or null for readiness and
     sleep. At most the last 90 days."""
     t = turn(config)
+    health = Health(t.use_fixtures)
+    if not health.connected(t.user):
+        return as_json({"connected": False, **SENT}), {"verbatim": NOT_CONNECTED}
     found = range_for(t, days_back, start_text, end_text)
     if isinstance(found, dict):
-        return as_json(found)
+        return as_json(found), {}
     start, end, note = found
-    health = Health(t.use_fixtures)
     first = start - timedelta(days=1)           # the day before the range: what led into its first night
     by_day = health.history(t.user, first, end, t.now)
     features = None
@@ -245,9 +296,10 @@ def health_range(config: RunnableConfig, metrics: list[HealthMetric] | None = No
         features = {d.isoformat(): history.features(d, by_day, summaries.get("training"), summaries.get("nutrition"))
                     for d in days[1:]}
     result = history.summarize(by_day, start, end, list(metrics or []), group_by, features)
-    return as_json({"range": range_label(start, end), **({"coverage": note} if note else {}), **result})
+    return as_json({"range": range_label(start, end), **({"coverage": note} if note else {}), **result}), {}
 
 
+@access(READ)
 @tool
 def day_summary(day_text: str, config: RunnableConfig) -> str:
     """What happened on one day: food totals, workouts and plans, readiness and sleep, and the final score
@@ -275,7 +327,57 @@ def day_summary(day_text: str, config: RunnableConfig) -> str:
     return as_json(data)
 
 
-CORE_TOOLS = [remember, forget, list_memory, get_today, get_score, refresh_health, health_range, day_summary]
+# --- the confirm step and the setting behind it (core/changes.py) ---------------
+
+@access(WRITE)
+@tool(response_format="content_and_artifact")
+def confirm_change(choice: Literal["yes", "no"], state: Messages, config: RunnableConfig) -> tuple[str, dict]:
+    """Their answer to the coach's "I'll <change>. OK?" when it is more than a bare yes or no ("yes go ahead",
+    "no keep it"). Applies or cancels the waiting change; code sends the result as is."""
+    if _asked_in_this_turn(state):
+        return as_json({"changed": False, "reason": "the question was asked in this same turn: no answer yet"}), {}
+    result = changes.decide(turn(config), choice)
+    return as_json({"changed": result["applied"], **SENT}), {"verbatim": result["text"]}
+
+
+ASK_ON = "Done: I'll ask before changing your plan, goals or settings, or deleting anything."
+ASK_OFF = "Done: I'll make changes to your plan right away and tell you what I changed."
+ALREADY = {True: "I already ask before changing your plan.", False: "I already make changes right away and tell you."}
+
+
+@changes.applies("ask_before_changes_off")
+def _apply_ask_off(user, args: dict, now, use_fixtures: bool) -> str:
+    db.set_setting(user.id, "ask_before_changes", 0)
+    return ASK_OFF
+
+
+@access(WRITE, confirm=True)
+@tool(response_format="content_and_artifact")
+def set_ask_before_changes(ask: bool, config: RunnableConfig) -> tuple[str, dict]:
+    """Their setting for changes to their plan: ask=true when they want to be asked first ("ask me first from now
+    on"), ask=false when they want changes made and told after ("just make the changes, don't ask me").
+    Turning asking back on is instant; turning it off is itself confirmed first."""
+    t = turn(config)
+    if ask == t.user.ask_before_changes:
+        return as_json({"changed": False, **SENT}), {"verbatim": ALREADY[ask]}
+    if ask:
+        db.set_setting(t.user.id, "ask_before_changes", 1)
+        return as_json({"changed": True, **SENT}), {"verbatim": ASK_ON}
+    result = changes.propose(t, "ask_before_changes_off", {},
+                             "stop asking first and make changes to your plan right away, then tell you")
+    return as_json({"waiting_for_yes": result["waiting"], **SENT}), {"verbatim": result["text"]}
+
+
+def _asked_in_this_turn(messages: list) -> bool:
+    """A confirm question went out in reply to their latest message: no answer yet."""
+    last_human = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=-1)
+    return any(isinstance(m, ToolMessage) and isinstance(m.artifact, dict)
+               and changes.is_question(m.artifact.get("verbatim") or "") for m in messages[last_human + 1:])
+
+
+CORE_TOOLS = [remember, forget, list_memory, get_today, get_score, refresh_health, health_range, day_summary,
+              set_ask_before_changes]
+CONFIRM_TOOL = confirm_change      # offered only while a change waits for their yes (agent.turn_setup)
 CORE_HELP = ['"remember I eat eggs", "forget that", "what do you know about me?"',
              '"how\'s my day?": your score so far, against your own recent average',
              '"what\'s left to eat today?", "update from Oura"']

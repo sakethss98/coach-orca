@@ -1,0 +1,29 @@
+# systemd unit for the always-on coach (installed by deploy/aws/setup.sh to /etc/systemd/system/).
+# Secrets come from SSM Parameter Store at every start (load_secrets.sh) into /run/oura-coach/env (tmpfs).
+[Unit]
+Description=oura-coach (Telegram + scheduled jobs + HTTP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=coach
+Group=coach
+WorkingDirectory=/opt/oura-coach
+RuntimeDirectory=oura-coach
+RuntimeDirectoryMode=0700
+Environment=AWS_REGION=us-east-1
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/opt/oura-coach/deploy/aws/load_secrets.sh
+EnvironmentFile=/run/oura-coach/env
+ExecStart=/opt/oura-coach/.venv/bin/python server.py
+Restart=always
+RestartSec=5
+# server.py stops cleanly on SIGTERM (webhook, scheduler, MCP servers)
+KillSignal=SIGTERM
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

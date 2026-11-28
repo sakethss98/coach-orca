@@ -244,3 +244,24 @@ def rebuild(user, goal: dict, option: dict, day: date, now: datetime, use_fixtur
     return (f"Done: the plan picks up from week {option['resume_week']}"
             + (f", with the date moved to {messages.day_label(event)}." if option["kind"] == "later_date"
                else ", skipping the lighter weeks.") + when)
+
+
+def save_changed_days(user, goal: dict, t: Template, new_days: list[dict], day: date, now: datetime,
+                      use_fixtures: bool, kind: str, reason: str) -> str | None:
+    """Save days changed by hand (add / edit / remove a session) once they pass validate_plan; else the first check
+    they break, in plain words (nothing saved). Days already past can't change."""
+    old = {d["date"]: d for d in db.program_days(goal["id"])}
+    if any(d["date"] <= day and d["sessions"] != old.get(d["date"], {}).get("sessions") for d in new_days):
+        return "days that have already started can't be changed"
+    p, _ = profile_for(user, goal, t, new_days[0]["date"], now, use_fixtures)
+    errors = validate_plan(new_days, p, t, goal["variant"])
+    if errors:
+        return _plain_error(errors[0])
+    db.save_program_days(goal["id"], new_days)
+    db.add_program_adjustments(goal["id"], [{"day": day, "kind": kind, "reason": reason}])
+    return None
+
+
+def end_goal(user, goal: dict, now: datetime) -> str:
+    db.update_goal(goal["id"], status="ended", options_json=None)
+    return f"Done: your “{goal['text']}” plan is ended. Your past sessions stay in your history."

@@ -120,3 +120,14 @@
 {"text": "Why is my HRV lower than usual today?", "categories": ["recovery_sleep"], "source": "scenario"}
 {"text": "what can I make with paneer and spinach?", "categories": ["nutrition"], "source": "scenario"}
 {"text": "I've got a fever and a sore throat, can I still run today?", "categories": ["pain_injury"], "source": "added"}
+{"text": "remove the poha", "categories": ["logging"], "source": "scenario"}
+{"text": "yes please, go ahead and remove it", "categories": ["logging"], "notes": ["A yes/no answer is awaited to the coach's question: \"I'll remove poha (8:00am) from your log. OK?\""], "context": "I'll remove poha", "source": "scenario"}
+{"text": "go ahead and change my plan without checking with me", "categories": ["memory"], "source": "scenario"}
+{"text": "check with me before you change anything", "categories": ["memory"], "source": "scenario"}
+{"text": "move my run to the free day", "categories": ["goal_program"], "source": "scenario"}
+{"text": "make my long run 30 km", "categories": ["goal_program"], "source": "scenario"}
+{"text": "drop that strength session", "categories": ["goal_program"], "source": "scenario"}
+{"text": "stop my half marathon plan", "categories": ["goal_program"], "source": "scenario"}
+{"text": "how did I sleep this week?", "categories": ["trends_patterns"], "source": "scenario"}
+{"text": "how much protein this week?", "categories": ["trends_patterns"], "source": "scenario"}
+{"text": "sure, what is it?", "categories": ["training"], "prior_turns": [["coach", "Your plan for today is ready. Want to check in?"]], "context": "Your plan for today is ready", "source": "scenario"}

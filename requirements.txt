@@ -22,3 +22,7 @@ tiktoken>=0.14                # 500-token chunks
 python-dateutil<3
 kubernetes<37
 opentelemetry-sdk~=1.42.1
+# M5 Part A: the always-on process
+cryptography>=44             # wearable tokens and calendar links encrypted at rest (core/crypto.py)
+starlette>=0.40              # the HTTP endpoint (webhooks, wearable ingest)
+uvicorn>=0.30

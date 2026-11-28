@@ -111,7 +111,7 @@ def test_eval_set_cases_are_well_formed():
     public = cases(PUBLIC_SET)
     every = public + (cases(PERSONAL_SET) if PERSONAL_SET.exists() else [])
     assert len({c["id"] for c in every}) == len(every)
-    known_setups = {"run_history", "half_goal", "direction", "food_today", "food_week", "user2"}
+    known_setups = {"run_history", "half_goal", "direction", "food_today", "food_week", "user2", "ask_off"}
     for c in every:
         assert c["categories"] and set(c["categories"]) <= set(ALL_SKILLS), c["id"]
         assert c["turns"] and all(t["text"] for t in c["turns"]), c["id"]

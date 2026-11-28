@@ -1,0 +1,7 @@
+# Caddy terminates HTTPS (a Let's Encrypt certificate, renewed by Caddy) and forwards to server.py on 8080.
+# setup.sh writes DOMAIN in place of {$DOMAIN}: your own domain, or <elastic-ip-with-dashes>.sslip.io.
+# No `log` directive: Caddy writes no access log, so no url (which can carry an OAuth code) is ever logged.
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy 127.0.0.1:8080
+}

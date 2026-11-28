@@ -26,15 +26,16 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from connectors.health import Health
-from core import chat_sessions, citations, classifier, db, memory, models, reply_rules, score
+from core import changes, chat_sessions, citations, classifier, db, memory, models, reply_rules, score
 from core import skills as skill_files
 from core.config import CONSULT_TTL_MIN
 from core.day import day_of
 from core.labels import clock
 from core.llm import load_prompt
 from core.mcp_tools import MCP_TOOLS
-from core.tools import CORE_TOOLS, turn
+from core.tools import CONFIRM_TOOL, CORE_TOOLS, turn
 from modules.registry import AVAILABLE, enabled_modules, load
+import today
 
 GREETING = re.compile(r"^\s*(hi+|hey+|hello+|hiya|yo|good\s+(morning|afternoon|evening))[\s!.]*$", re.I)
 GREETING_TAIL = "Tell me what you ate, ask for a workout, or ask how your day is going."
@@ -95,11 +96,12 @@ class AgentState(MessagesState):
     expired_checkin: bool   # a check-in question from an earlier session was left unanswered today
     code_reply: bool        # this turn's reply was built by code (greeting, confirmation): no reply rules
     categories: list[str]   # this turn's skills (core/classifier.py), or ["other"]
+    decide_change: str | None  # "yes" / "no": a bare answer to the coach's "I'll <change>. OK?" (code applies it)
 
 
 def all_tools() -> list:
     """Every tool of every module (the ToolNode can run any; the model is only shown the enabled ones)."""
-    return CORE_TOOLS + MCP_TOOLS + [t for name in AVAILABLE for t in load(name).tools()]
+    return CORE_TOOLS + [CONFIRM_TOOL] + MCP_TOOLS + [t for name in AVAILABLE for t in load(name).tools()]
 
 
 def _text(content) -> str:
@@ -166,6 +168,8 @@ def ingest(state: AgentState, config) -> dict:
     t = turn(config)
     # A "still want HIIT?" question lasts 2 hours, across sessions; unanswered, it expires with no plan.
     db.expire_consults(t.user.id, t.now, timedelta(minutes=CONSULT_TTL_MIN))
+    # Plan blocks the device already recorded are done before any tool reads them (reading never writes).
+    today.sync_quietly(t.user, t.now, t.use_fixtures)
     # Days whose cutoff has passed get their final score now, before this message can change them.
     score.finalize_quietly(t.user, t.now, t.use_fixtures)
     if "goals" in t.user.enabled_modules:      # a goal plan keeps going: missed, moved, held, paused (pure rules)
@@ -181,7 +185,29 @@ def ingest(state: AgentState, config) -> dict:
     first_message = sum(isinstance(m, HumanMessage) for m in state["messages"]) == 1
     previous = chat_sessions.previous_question(t.user, t.session_id, t.now) if t.session_id and first_message else None
     return {"greeting": bool(GREETING.match(message)), "expired_checkin": expired, "code_reply": False,
-            "confirm_previous": chat_sessions.needs_confirming(previous, message, t.now)}
+            "confirm_previous": chat_sessions.needs_confirming(previous, message, t.now),
+            "decide_change": _change_answer(t, state["messages"], message)}
+
+
+def _last_coach_text(messages: list) -> str:
+    """The coach's last reply before their latest message."""
+    before = messages[:max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))]
+    last = next((m for m in reversed(before) if isinstance(m, AIMessage) and not m.tool_calls), None)
+    return _text(last.content) if last else ""
+
+
+def _change_answer(t, messages: list, message: str) -> str | None:
+    """Their bare yes or no, right after the coach asked "I'll <change>. OK?" about the change still waiting."""
+    change = changes.waiting(t.user, t.now)
+    if change is None or changes.question(change["description"]) not in _last_coach_text(messages):
+        return None
+    return changes.bare_answer(message)
+
+
+def decide_change(state: AgentState, config) -> dict:
+    """Apply or cancel the waiting change: code only, no model call."""
+    result = changes.decide(turn(config), state["decide_change"])
+    return {"messages": [AIMessage(result["text"])], "code_reply": True}
 
 
 def greet(state: AgentState, config) -> dict:
@@ -268,6 +294,9 @@ def classify(state: AgentState, config) -> dict:
     previous = chat_sessions.previous_question(t.user, t.session_id, t.now) if t.session_id else None
     if previous:
         notes.append(f"The coach's last message before this conversation: {previous['question']!r}")
+    change = changes.waiting(t.user, t.now)
+    if change:
+        notes.append(f"A yes/no answer is awaited to the coach's question: {changes.question(change['description'])!r}")
     try:
         route = classifier.classify(message, _conversation_before(state["messages"]), notes, t.user.id,
                                     skill_files.load())
@@ -304,12 +333,14 @@ def turn_setup(t, categories: list[str]) -> tuple[list, list[tuple[str, str]], s
     are ever offered; "other" gets all of them (but no knowledge search) and every skill's guidance."""
     skills = skill_files.load()
     enabled = CORE_TOOLS + MCP_TOOLS + [tool for m in enabled_modules(t.user) for tool in m.tools()]
+    # While a change waits for their yes, its answer tool is offered whatever the route (core/changes.py).
+    confirm = [CONFIRM_TOOL] if changes.waiting(t.user, t.now) else []
     picked = skill_files.chosen(skills, categories)
     if not picked:
-        return ([tool for tool in enabled if tool.name not in KNOWLEDGE_TOOLS],
+        return ([tool for tool in enabled if tool.name not in KNOWLEDGE_TOOLS] + confirm,
                 [(s.name, s.body) for s in skills.values() if not s.decline], None)
     names = {name for s in picked for name in s.tools}
-    return ([tool for tool in enabled if tool.name in names], [(s.name, s.body) for s in picked],
+    return ([tool for tool in enabled if tool.name in names] + confirm, [(s.name, s.body) for s in picked],
             next((s.model for s in picked if s.model), None))
 
 
@@ -412,7 +443,8 @@ def _with_call(own: str, verdict: dict, t) -> str:
 LOG_TOOLS = {"log_food", "add_manual_workout", "mark_done", "save_body_weight"}
 # Write tools whose code-built text is itself the confirmation ("Marked done: HIIT 12:12–1:03pm (from Oura).").
 # save_body_weight's text is the redone plan, so the agent still confirms the weight in a few words.
-CONFIRMED_BY_TEXT = {"mark_done"}
+# Writes whose code-built text already says what they did (or asks "I'll <change>. OK?"): no own line after it.
+CONFIRMED_BY_TEXT = {"mark_done", "forget", "remove_food", "confirm_change"}
 
 
 def _turn_facts(turn_messages: list, messages: list) -> reply_rules.TurnFacts:
@@ -598,6 +630,8 @@ def respond(state: AgentState, config) -> dict:
 
 
 def after_ingest(state: AgentState) -> str:
+    if state.get("decide_change"):
+        return "change answer"
     if state["greeting"]:
         return "greeting"
     return "stale yes" if state["confirm_previous"] else "anything else"
@@ -614,6 +648,7 @@ def build_agent(checkpointer=None):
     graph.add_node("ingest", ingest)
     graph.add_node("greet", greet)
     graph.add_node("confirm_previous", confirm_previous)
+    graph.add_node("decide_change", decide_change)
     graph.add_node("classify", classify)
     graph.add_node("decline", decline)
     graph.add_node("agent", agent)
@@ -621,10 +656,12 @@ def build_agent(checkpointer=None):
     graph.add_node("respond", respond)
     graph.add_edge(START, "ingest")
     graph.add_conditional_edges("ingest", after_ingest, {"greeting": "greet", "stale yes": "confirm_previous",
+                                                         "change answer": "decide_change",
                                                          "anything else": "classify"})
     graph.add_conditional_edges("classify", after_classify, {"fixed reply": "decline", "agent": "agent"})
     graph.add_edge("greet", "respond")
     graph.add_edge("confirm_previous", "respond")
+    graph.add_edge("decide_change", "respond")
     graph.add_edge("decline", "respond")
     graph.add_conditional_edges("agent", tools_condition, {"tools": "tools", END: "respond"})
     graph.add_edge("tools", "agent")

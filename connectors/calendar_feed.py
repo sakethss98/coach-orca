@@ -1,8 +1,9 @@
-"""Today's busy blocks and free slots from a Google Calendar iCal feed.
+"""Today's busy blocks and free slots from a person's calendar feed (an iCal link, optional).
 
-All times are returned in local time (config.TZ). Recurring events are
+All times are returned in the person's local time (their tz; config.TZ by default). Recurring events are
 expanded by `recurring-ical-events`. All-day events are reported separately
 and do not block time. Events marked "free" (TRANSP:TRANSPARENT) are ignored.
+The link is a secret (it gives read access to the calendar): stored encrypted, never logged.
 """
 from datetime import date, datetime, time, timedelta
 
@@ -15,14 +16,23 @@ from core.config import DAY_END_HOUR, DAY_START_HOUR, FIXTURES_DIR, MIN_SLOT_MIN
 CALENDAR_FIXTURE = FIXTURES_DIR / "calendar.ics"
 
 
-def fetch_calendar_bytes() -> bytes:
-    resp = httpx.get(env("GCAL_ICAL_URL"), timeout=30, follow_redirects=True)
+def fetch_calendar_bytes(url: str | None = None) -> bytes:
+    resp = httpx.get(url or env("GCAL_ICAL_URL"), timeout=30, follow_redirects=True)
     resp.raise_for_status()
     return resp.content
 
 
-def fetch_calendar() -> icalendar.Calendar:
-    return icalendar.Calendar.from_ical(fetch_calendar_bytes())
+def fetch_calendar(url: str | None = None) -> icalendar.Calendar:
+    return icalendar.Calendar.from_ical(fetch_calendar_bytes(url))
+
+
+def calendar_for(user) -> tuple[icalendar.Calendar, str]:
+    """Their calendar and where it came from; no link saved = an empty calendar (the whole day is free)."""
+    from core import crypto, db
+    url = crypto.decrypt(db.calendar_url_enc(user.id))
+    if not url:
+        return icalendar.Calendar(), "none (no calendar connected, whole day treated as free)"
+    return fetch_calendar(url), "live"
 
 
 def fixture_calendar() -> tuple[icalendar.Calendar, str]:
@@ -32,11 +42,11 @@ def fixture_calendar() -> tuple[icalendar.Calendar, str]:
     return icalendar.Calendar(), "none (no fixtures/calendar.ics, whole day treated as free)"
 
 
-def _to_local(value: datetime) -> datetime:
+def _to_local(value: datetime, tz=TZ) -> datetime:
     """Naive datetimes are floating times: treat them as local."""
     if value.tzinfo is None:
-        return value.replace(tzinfo=TZ)
-    return value.astimezone(TZ)
+        return value.replace(tzinfo=tz)
+    return value.astimezone(tz)
 
 
 def free_slots(busy: list[tuple[datetime, datetime]], window_start: datetime, window_end: datetime,
@@ -75,14 +85,14 @@ def plan_window(busy: list[tuple[datetime, datetime]], now: datetime, day_start:
     return None
 
 
-def schedule_for(cal: icalendar.Calendar, day: date) -> dict:
-    """Busy blocks, all-day events, and free slots for `day`."""
-    window_start = datetime.combine(day, time(DAY_START_HOUR), TZ)
-    window_end = datetime.combine(day, time(DAY_END_HOUR), TZ)
+def schedule_for(cal: icalendar.Calendar, day: date, tz=TZ) -> dict:
+    """Busy blocks, all-day events, and free slots for `day` in time zone `tz`."""
+    window_start = datetime.combine(day, time(DAY_START_HOUR), tz)
+    window_end = datetime.combine(day, time(DAY_END_HOUR), tz)
 
     # Query the full local day with aware datetimes so events that started
     # the night before (and overlap this morning) are included.
-    day_start = datetime.combine(day, time.min, TZ)
+    day_start = datetime.combine(day, time.min, tz)
     events = recurring_ical_events.of(cal).between(day_start, day_start + timedelta(days=1))
 
     busy, all_day = [], []
@@ -93,7 +103,7 @@ def schedule_for(cal: icalendar.Calendar, day: date) -> dict:
         if not isinstance(event.start, datetime):  # a plain date means all-day
             all_day.append(summary)
             continue
-        start, end = _to_local(event.start), _to_local(event.end)
+        start, end = _to_local(event.start, tz), _to_local(event.end, tz)
         # Clip to the planning window; skip events entirely outside it.
         start, end = max(start, window_start), min(end, window_end)
         if start < end:

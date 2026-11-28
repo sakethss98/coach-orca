@@ -108,10 +108,14 @@ def test_m31_database_is_backed_up_then_migrated(m31_db):
     assert {"users", "user_settings", "plans", "manual_workouts", "memory", "messages", "chat_sessions",
             "oura_cache", "daily_scores", "meal_suggestions"} <= tables(m31_db)
 
-    # Oura tokens: byte for byte the same row
+    # Oura tokens: the same pair, now encrypted per user (M5); the old single-row table is gone, the backup has it
+    from connectors import tokens
+    pair = tokens.get(1, "oura")
+    assert (pair.access, pair.refresh, pair.expires_at) == TOKENS[:3]
+    assert "tokens" not in tables(m31_db) and "tokens" in tables(backup)
     with sqlite3.connect(m31_db) as conn:
-        assert conn.execute("SELECT access_token, refresh_token, expires_at, updated_at FROM tokens").fetchall() \
-            == [TOKENS]
+        stored = conn.execute("SELECT access_enc, refresh_enc FROM wearable_connections").fetchone()
+    assert TOKENS[0] not in stored and TOKENS[1] not in stored
 
     # plans: the two planned rows stay, the unplanned walk becomes a manual workout
     [planned] = db.plans_between(1, date(2026, 10, 7), date(2026, 10, 7))

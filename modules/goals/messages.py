@@ -132,7 +132,7 @@ def today_text(t: Template, day: dict | None, total_weeks: int, profile, done: l
 
 
 def status_text(t: Template, days: list[dict], today: date, event: date | None, adjustments: list[dict]) -> str:
-    past = [x for d in days if d["date"] < today for x in d["sessions"] if x.get("status") not in ("skipped",)]
+    past = [x for d in days if d["date"] < today for x in d["sessions"] if x.get("status") not in ("skipped", "removed")]
     done = sum(1 for x in past if x.get("status") == "done")
     week = next((d["week"] for d in days if d["date"] >= today), days[-1]["week"])
     longs = [(d, x) for d in days if d["date"] < today for x in d["sessions"]

@@ -20,7 +20,9 @@ from core import db, memory
 from core.day import bounds_of_days, day_bounds
 from core.labels import clock
 from core.timeparse import parse_clock_time, resolve_dates, resolve_past_day
-from core.tools import GroupBy, Messages, as_json, ids_shown, range_for, range_label, turn, with_range_args
+from core import changes
+from core.tools import (READ, SENT, WRITE, GroupBy, Messages, access, as_json, ids_shown, range_for, range_label,
+                        turn, with_range_args)
 from modules.nutrition import caffeine, fueling, fueling_foods, history, meals
 from modules.nutrition.food import edit_food as change_food, log_food as save_food, lookup_and_sum
 from modules.nutrition.messages import confirm_entry, food_answer, items_of, source_line
@@ -110,6 +112,7 @@ def _numbers(calories, protein_g, carbs_g, fiber_g, caffeine_mg) -> dict:
             "caffeine_mg": caffeine_mg}
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def log_food(text: str, time_text: str | None, state: Messages, config: RunnableConfig,
              calories: float | None = None, protein_g: float | None = None, carbs_g: float | None = None,
@@ -133,6 +136,7 @@ def log_food(text: str, time_text: str | None, state: Messages, config: Runnable
     return as_json(result), ({"source_line": line} if line else {})
 
 
+@access(READ)
 @tool(response_format="content_and_artifact")
 def food_facts(text: str, config: RunnableConfig) -> tuple[str, dict]:
     """What's in a food or drink they ask about ("how much protein is in a Chobani?", "calories in 200 g chicken
@@ -156,6 +160,7 @@ def food_facts(text: str, config: RunnableConfig) -> tuple[str, dict]:
                              **({"call": verdict} if verdict else {})})
 
 
+@access(WRITE)
 @tool
 def edit_food(entry_id: int, state: Messages, config: RunnableConfig, new_text: str | None = None,
               feedback: str | None = None, time_text: str | None = None, calories: float | None = None,
@@ -185,6 +190,7 @@ def edit_food(entry_id: int, state: Messages, config: RunnableConfig, new_text: 
                     "confirmation": confirm_entry(updated, time_stated=eaten_at is not None, verb="Updated")})
 
 
+@access(READ)
 @tool
 def list_food(day: str, config: RunnableConfig) -> str:
     """Food logged on one day, with ids and the day's totals. day: the day exactly as they said it
@@ -201,29 +207,50 @@ def list_food(day: str, config: RunnableConfig) -> str:
                                "carbs_g": round(totals["carbs_g"]), "fiber_g": round(totals["fiber_g"])}})
 
 
-@tool
-def remove_food(entry_ids: list[int], state: Messages, config: RunnableConfig) -> str:
+def _named(entries: list[dict]) -> str:
+    """"poha (8:10am)" or "poha (8:10am) and chai (8:15am)"."""
+    names = [f"{e['raw_text']} ({clock(e['timestamp'][11:16])})" for e in entries]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+@changes.applies("remove_food")
+def _apply_remove_food(user, args: dict, now, use_fixtures: bool) -> str:
+    removed = db.delete_food(user.id, args["entry_ids"])
+    return f"Removed {_named(removed)} from your log." if removed else "Those entries were already gone."
+
+
+@access(WRITE, confirm=True)
+@tool(response_format="content_and_artifact")
+def remove_food(entry_ids: list[int], state: Messages, config: RunnableConfig) -> tuple[str, dict]:
     """Delete food entries by id. Only ids from list_food or log_food results in this conversation.
-    If more than one entry could match what they said, ask which one instead of calling this."""
+    If more than one entry could match what they said, ask which one instead of calling this.
+    Code asks them to confirm first (or removes at once if they turned that off) and sends the text as is."""
     t = turn(config)
     if not (REMOVE_INTENT.search(_last_human(state)) or _asked_which(state)):
         return as_json({"removed": [], "reason": "their message doesn't ask to remove anything, so nothing was "
-                                                 "removed"})
+                                                 "removed"}), {}
     unseen = set(entry_ids) - ids_shown(state, FOOD_ID_TOOLS)
     if unseen:
         return as_json({"removed": [], "reason": f"ids {sorted(unseen)} were not shown in this conversation "
-                                                 "(list_food shows today's entries with their ids)"})
+                                                 "(list_food shows today's entries with their ids)"}), {}
     unclear = _same_food_unclear(t, entry_ids, _last_human(state))
     if unclear:
         return as_json({"removed": [], "unclear_which": unclear, "reason": f"several entries today are "
-                        f"{', '.join(unclear)} and the message doesn't say which; nothing was removed"})
-    removed = db.delete_food(t.user.id, entry_ids)
-    return as_json({"removed": [_entry(e) for e in removed]})
+                        f"{', '.join(unclear)} and the message doesn't say which; nothing was removed"}), {}
+    entries = db.food_by_ids(t.user.id, entry_ids)
+    if not entries:
+        return as_json({"removed": [], "reason": "no entry with those ids"}), {}
+    result = changes.propose(t, "remove_food", {"entry_ids": [e["id"] for e in entries]},
+                             f"remove {_named(entries)} from your log")
+    return as_json({"waiting_for_yes": result["waiting"],
+                    "removed": [] if result["waiting"] else [_entry(e) for e in entries], **SENT}), \
+        {"verbatim": result["text"]}
 
 
 Nutrient = Literal["calories", "protein_g", "carbs_g", "fiber_g", "caffeine_mg", "alcohol_drinks"]
 
 
+@access(READ)
 @tool("food_totals")
 @with_range_args
 def food_range(config: RunnableConfig, nutrients: list[Nutrient] | None = None, days_back: int | None = None,
@@ -244,6 +271,7 @@ def food_range(config: RunnableConfig, nutrients: list[Nutrient] | None = None, 
     return as_json({"range": range_label(start, end), **({"coverage": note} if note else {}), **result})
 
 
+@access(READ)
 @tool(response_format="content_and_artifact")
 def suggest_meal(meal: str | None, ingredients: list[str] | None, constraints: str | None, state: Messages,
                  config: RunnableConfig, instead_of: str | None = None) -> tuple[str, dict]:
@@ -260,6 +288,7 @@ def suggest_meal(meal: str | None, ingredients: list[str] | None, constraints: s
             {"verbatim": ideas["text"], "protein_by_dish": {o["dish"]: o.get("est_protein_g") for o in ideas["options"]}})
 
 
+@access(READ)
 @tool(response_format="content_and_artifact")
 def meal_recipe(dish: str, change: str | None, ingredients: list[str] | None, state: Messages,
                 config: RunnableConfig) -> tuple[str, dict]:
@@ -361,6 +390,7 @@ def _they_said(number: float, messages: list) -> bool:
     return re.search(rf"(?<![\d.]){number:g}(?![\d.])", said) is not None
 
 
+@access(READ)
 @tool(response_format="content_and_artifact")
 def fueling_plan(state: Messages, config: RunnableConfig, day_text: str | None = None, minutes: int | None = None,
                  distance_km: float | None = None, parts: list[FuelPart] | None = None,
@@ -417,6 +447,7 @@ def _last_fueling_args(messages: list) -> dict | None:
 LB_PER_KG = 2.20462
 
 
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def save_body_weight(weight: float, unit: Literal["kg", "lb"], state: Messages,
                      config: RunnableConfig) -> tuple[str, dict]:

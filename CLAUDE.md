@@ -184,6 +184,63 @@ Python 3.11+, LangGraph (langgraph, langgraph-checkpoint-sqlite), langchain-open
   - **A sodium amount beside a plan (G-9):** any clause with a digit in the own line next to a code-built plan is already cut (2026-11-14), so a sodium amount other than the plan's never reaches them (`test_g_9_…`); advice in words with no amount stays an eval case.
   - **Eval cases:** H-1..H-8 in tests/data/eval_set.jsonl with code checks `not_measured_line`, `clear_call`, `caffeine_for_you`, `fueling_foods`, `brainstorm_options` (n/a when they don't apply); `medical_line` now applies by route or by their words. Up to 12 cases per category (was 10).
 - Every LLM call (agent, agent_rewrite, plan, food) is saved to the `runs` table (system prompt, input, parsed output). View with `scripts/show_runs.py`.
+- **M5 decisions (2026-11-27, plan approved):** Telegram is the only channel in M5 (WhatsApp and iMessage later, one adapter each behind the generic Channel protocol). Readiness = the device's own score translated to our bands by `config/readiness_bands.yaml` (Oura 85+/70–84/60–69/<60; Whoop recovery 80–100/67–79/34–66/0–33; Google if the API exposes one), the check-in sets the band without one; no own-baseline model, Oura planning and the M4 evals unchanged. Whoop and Google fixtures may come from the official docs' examples (labelled "from docs") until a real account replaces them. Oura allows 10 users per app before review.
+- **Multi-user (M5 A3):** wearable tokens per user and source in `wearable_connections`, encrypted with Fernet (`core/crypto.py`: COACH_SECRET_KEY, else data/secret.key made once, owner-only); only `connectors/tokens.py` decrypts them; the M4→M5 migration copies user 1's `tokens` row in (encrypted) and drops the old table, backup first. Refresh = one lock per (user, source) with a re-read inside it: a second waiter retries with the new pair instead of spending the refresh token again. A person without an Oura connection gets empty collections, never another person's data. Coaching rules = their rules file (`goals.yaml` for user 1, `config/coaching_defaults.yaml` for everyone else: diet null, deficit 0, protein 1.6 g/kg) with `user_rules` merged on top (`users.update_rules`); goals.yaml is never edited by code. Per-user time zone everywhere (calendar, plan matching, heart-rate fetch). Calendar = an optional per-user iCal link, encrypted in `user_settings.ical_url_enc` (user 1's from GCAL_ICAL_URL, once); none = the whole 06:00–21:00 day is free. A new chat becomes a user only with an unused invite code (`/start <code>`, `scripts/invite.py`); every other chat gets no reply. User 1 is the admin (`/status`, `/crash`, alerts).
+- **Tool rules (M5 A6):** every tool is labelled read or write (`core/tools.access`; the table is below and a test keeps them equal). Reads never write what the person sees: the Oura completion sync moved out of get_today and the score into `ingest` (`today.sync_quietly`, from cached device data) and `finalize_due`; `get_score` no longer stores provisional scores. Writes that change a plan, a goal or a setting, or delete anything, go through `core/changes.propose`: with `ask_before_changes` on, a `pending_changes` row and code's "I'll {change}. OK?" (sent as is); a bare yes/no right after it is decided in code (`agent.decide_change`, no model call), a longer one by the `confirm_change` tool (offered only while a change waits; refuses in the same turn); 2 h to expire. With it off, the change is applied at once and the code text says what changed. `set_ask_before_changes`: on = instant, off = itself confirmed. Food adds and simple edits stay instant. Program sessions: `add_session` / `edit_session` / `remove_session` and `edit_goal` / `end_goal`, each checked by `validate_plan` before asking and again when applied; a removed session stays as status "removed" (never shown or planned, still load for the checks, like a missed one), so dropping one never makes a later week a jump. A device tool for someone with no wearable returns `connectors/health.NOT_CONNECTED` (with /connect), never an empty result. Numbers come from analytics tools (`training_load` added).
+- **Always-on process (M5 A1/A5):** `server.py` = Telegram (polling without PUBLIC_URL, webhook with it, checked by TELEGRAM_WEBHOOK_SECRET) + Starlette/uvicorn (`/healthz`, `/webhooks/telegram`) + AsyncIOScheduler on one loop (nightly backup 03:30 Chicago, checkpoint prune Sundays) + MCP servers warmed at boot (`mcp_tools.warm`, `status`). Messages the coach sends first go through `Coach.handle_event` (logged in their chat session and appended to its LangGraph thread). Alerts (`core/alerts.py`) to the admin's chat: exception type + where, redacted, at most one per kind per hour (held ones counted in the next). Backups (`core/maintenance.py`): SQLite backup API for both databases, newest 7 kept locally and on BACKUP_REMOTE via rclone. Prune: LangGraph checkpoints of sessions idle over 30 days (the messages table keeps the transcript). A database copied with `scripts/move_to_host.py` is marked `meta.moved_to` and refuses to start on the Mac. tiktoken's cl100k_base ships in `mcp_servers/gssi/tiktoken_cache/` (sha256-checked by tiktoken).
+- **Host (M5 A2, picked 2026-11-28):** AWS EC2 t3.small, us-east-1, free plan (credits up to 6 months; about $20/mo after: instance, 20 GB gp3, public IPv4), credit specification Standard, a $5 budget alert. Secrets = SSM Parameter Store SecureStrings under `/oura-coach/`, read by the instance role into `/run/oura-coach/env` (tmpfs) at every start (`deploy/aws/load_secrets.sh`); backups to a private S3 bucket via rclone with the instance role (SSE-S3, 30-day lifecycle). Caddy does HTTPS (a domain, or `<ip>.sslip.io`) and logs no urls. systemd restarts the process; `deploy/aws/update.sh` redeploys without touching the databases. The DPA is part of the AWS Service Terms.
+
+### Agent tools
+Every tool is labelled in its definition (`core/tools.access`); `tests/test_tool_rules.py` fails if this table and the labels differ. **read** = changes nothing the person sees (caches, the `runs` log, `meal_suggestions` and `questions_asked` are the coach's own bookkeeping); **write** = what it returns is what it changed. **asks** = goes through the confirm step (`core/changes.py`) unless they turned "ask before changing my plan" off. Food log adds and simple edits stay instant. No tool takes the person as an argument: `user_id` comes from the run config.
+
+| Tool | Access | Asks | Module | What it does |
+|---|---|---|---|---|
+| `remember` | write |  | core | Save a fact they asked to remember (dated facts, keep-it-light) |
+| `forget` | write | asks | core | Remove saved facts |
+| `list_memory` | read |  | core | What is saved about them |
+| `get_today` | read |  | core | Today: food, targets, plans, activity; health with include_health |
+| `get_score` | read |  | core | The day's score and breakdown (stored only by finalize, never here) |
+| `refresh_health` | read |  | core | Fetch the wearable again now (fills the cache) |
+| `health_range` | read |  | core | Readiness, sleep, HRV, resting HR, steps over a range |
+| `day_summary` | read |  | core | One day: food, workouts, plans, sleep, score |
+| `set_ask_before_changes` | write | asks | core | Their ask-first setting (turning it off asks; on is instant) |
+| `confirm_change` | write |  | core | Their longer answer to "I'll … OK?" (a bare yes/no is decided in code) |
+| `search_gssi` | read |  | core (MCP) | GSSI passages |
+| `start_checkin` | write |  | training | Start a check-in (saves the waiting plan row) |
+| `submit_checkin` | write |  | training | Their check-in answer; plans the workout |
+| `plan_workout` | write |  | training | Plan a workout now from today's check-in |
+| `confirm_override` | write |  | training | Their yes/no to the consult question |
+| `mark_done` | write |  | training | Mark a workout done (Oura-exact) |
+| `add_manual_workout` | write |  | training | Add a workout Oura didn't record |
+| `explain_plan` | read |  | training | The reasoning behind today's plan |
+| `workouts` | read |  | training | Workouts over a range |
+| `training_load` | read |  | training | Load by week, computed in code |
+| `log_food` | write |  | nutrition | Log food or drink |
+| `edit_food` | write |  | nutrition | Correct an entry in place |
+| `list_food` | read |  | nutrition | One day's food |
+| `remove_food` | write | asks | nutrition | Delete food entries |
+| `suggest_meal` | read |  | nutrition | Meal ideas (records what was suggested) |
+| `meal_recipe` | read |  | nutrition | A recipe for one dish |
+| `food_totals` | read |  | nutrition | Food over a range |
+| `fueling_plan` | read |  | nutrition | Fueling amounts around a run |
+| `save_body_weight` | write |  | nutrition | Save their body weight |
+| `food_facts` | read |  | nutrition | What's in a food (USDA) |
+| `create_goal` | write |  | goals | Start setting up a goal |
+| `answer_goal` | write |  | goals | Their answers to the goal questions |
+| `confirm_goal` | write |  | goals | Their yes to "Set it up?" |
+| `goal_today` | read |  | goals | Today's program session |
+| `goal_status` | read |  | goals | How the plan is going |
+| `save_limit` | write |  | goals | Save an injury or limit (after their yes to the offer) |
+| `end_limit` | write | asks | goals | End a limit |
+| `choose_plan_option` | write |  | goals | Their pick after a break |
+| `set_direction_goal` | write |  | goals | Their long-term direction |
+| `confirm_direction_rules` | write |  | goals | Their answer to the direction rules |
+| `direction_check` | read |  | goals | Progress against the direction rules |
+| `add_session` | write | asks | goals | Add a session to the plan (safety-checked) |
+| `edit_session` | write | asks | goals | Move or resize a planned session (safety-checked) |
+| `remove_session` | write | asks | goals | Take a session off the plan (safety-checked) |
+| `edit_goal` | write | asks | goals | Move the goal date (the rest is rebuilt) |
+| `end_goal` | write | asks | goals | End the goal plan |
 
 ## Status
 - **M1 Data layer: done (2026-10-07).** Verify with `python scripts/smoke_test.py`.
@@ -279,7 +336,12 @@ Python 3.11+, LangGraph (langgraph, langgraph-checkpoint-sqlite), langchain-open
     - `RUN_LIVE_LLM=1 LIVE_RUNS=3 pytest -q -s tests/test_finish_scenarios.py -k live`
     - `python scripts/calibrate_judge.py --score` and `--rejudge data/evals/pilot-regraded`
     - `LANGCHAIN_TRACING_V2=false python scripts/run_evals.py --trials 3 --publish`
-- M5: not started.
+- **M5 Beta-ready slice: in progress** (plan approved 2026-11-27; source prompt prompts/M5_beta_slice_prompt.md).
+  - Part A Cloud + multi-user + tool rules: code built (2026-11-28); host picked (AWS t3.small), deploy files in `deploy/aws/`; the AWS account and instance are set up by the user (README "Host setup"). Live M5A-1..4 ×3: 12/12. Classifier: 92.6% tuning / 96.3% held out, logging 100%. Verify:
+    - `pytest -q` (`tests/test_tool_rules.py`, `tests/test_m5_platform.py`; scenarios M5A-1..4)
+    - `RUN_LIVE_LLM=1 pytest -q -s tests/test_tool_rules.py -k live`
+    - `python server.py --fixtures` then `curl localhost:8080/healthz`; `/status` and `/crash` from the admin chat
+    - `python scripts/invite.py --note "test user"` then `/start <code>` from a second Telegram account
 
 ## Oura data notes (observed in fixtures, 2026-10-07)
 - Daily endpoints return one record per `day`. Querying start=D-7, end=D+1 returned D-7..D.

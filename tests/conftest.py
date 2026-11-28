@@ -11,6 +11,8 @@ from pathlib import Path
 if not os.getenv("LANGSMITH_TESTS"):
     os.environ["LANGSMITH_TRACING"] = "false"
     os.environ["LANGCHAIN_TRACING_V2"] = "false"
+# Tests encrypt with their own key, never the one in data/secret.key or the host's.
+os.environ["COACH_SECRET_KEY"] = "dGVzdHMtb25seS1rZXktbm90LWEtcmVhbC1zZWNyZXQ="
 
 import icalendar
 import pytest

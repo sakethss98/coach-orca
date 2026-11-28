@@ -13,8 +13,12 @@ import os
 import re
 from pathlib import Path
 
-import tiktoken
-import yaml
+# The cl100k_base file ships in tiktoken_cache/ (tiktoken checks its sha256 when it loads it), so the first import
+# on a new host never downloads it.
+os.environ.setdefault("TIKTOKEN_CACHE_DIR", str(Path(__file__).resolve().parent / "tiktoken_cache"))
+
+import tiktoken  # noqa: E402
+import yaml  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_DIR = Path(os.getenv("GSSI_INDEX_DIR") or ROOT / "data" / "gssi_index")

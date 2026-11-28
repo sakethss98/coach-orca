@@ -87,7 +87,7 @@ def test_two_categories_get_the_union_of_their_tools_and_both_bodies(temp_db):
 @needs_fixtures
 def test_other_gets_every_tool_but_knowledge_search_and_every_body(temp_db):
     tools, guidance, _ = agent.turn_setup(turn(config()), ["other"])
-    assert {t.name for t in tools} == {t.name for t in agent.all_tools()} - {"search_gssi"}
+    assert {t.name for t in tools} == {t.name for t in agent.all_tools()} - {"search_gssi", "confirm_change"}
     assert "off_topic" not in [name for name, _ in guidance] and len(guidance) == len(skills.load()) - 1
 
 
@@ -104,7 +104,8 @@ def test_no_category_goes_to_the_general_agent_and_is_kept_for_review(coach, cha
     monkeypatch.setattr(classifier, "classify", lambda *a, **k: {"categories": [], "reason": "nothing fits"})
     chat_model.script.append(say("Not sure I follow: is this about training or food?"))
     coach.handle_text(users.default(), "blorp", fixtures_now())
-    assert set(chat_model.last_offered) == {t.name for t in agent.all_tools()} - agent.KNOWLEDGE_TOOLS
+    # confirm_change is offered only while a change waits for their yes
+    assert set(chat_model.last_offered) == {t.name for t in agent.all_tools()} - agent.KNOWLEDGE_TOOLS - {"confirm_change"}
     [row] = db.unclassified_since(1, fixtures_now().replace(hour=0))
     assert (row["text"], row["reason"]) == ("blorp", "nothing fits")
 

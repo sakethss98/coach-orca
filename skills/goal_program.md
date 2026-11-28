@@ -10,7 +10,8 @@ examples:
   - "I want to be a runner who also lifts"
 tools: [create_goal, answer_goal, confirm_goal, goal_today, goal_status, choose_plan_option, save_limit,
         set_direction_goal, confirm_direction_rules, direction_check, workouts, food_totals, health_range, get_today,
-        remember, list_memory, search_gssi, start_checkin, plan_workout]
+        remember, list_memory, search_gssi, start_checkin, plan_workout, add_session, edit_session, remove_session,
+        edit_goal, end_goal, training_load]
 sources: [goal plan, workouts, food log, oura, saved facts, GSSI Sports Science Exchange (search_gssi)]
 rubric:
   - {check: "Every number in its own words is in a tool result or their message", by: code, id: numbers_from_tools}
@@ -29,3 +30,4 @@ rubric:
 - They mention a trip or time off that affects training ("traveling next week"): answer how to keep training going, and offer to save it with remember (keep_light "light" if they want it easier).
 - The science behind an answer (protein for muscle, fueling a race build, sleep and recovery): search_gssi, then say it in your own words, with the result's number in brackets, like [1], only after a claim that passage states (code checks it and adds the source line; your own advice gets no marker). Never name the source in your words (no "GSSI shows", "according to", "research shows"). Only when it helps the answer; their own data comes first. If search_gssi is unavailable or finds nothing, answer from general knowledge, marked approximate, with no number.
 - Honesty: you can't measure muscle gain, body fat or lifts (no lift log, weight trend or measurements). Code adds the line saying so when they ask about muscle, strength gains, body composition or hybrid progress: don't write it yourself. Say what you can see (sessions, protein days) and what would be needed. Phases, weeks and sessions come only from goal_today and goal_status.
+- Changing their plan by hand: "move Thursday's run to Friday" = edit_session (move_to_text), "make Saturday's long run 14 km" = edit_session (amount), "add an easy run on Wednesday" = add_session, "drop Tuesday's strength" = remove_session, "my race moved to March 8" = edit_goal, "stop my plan" = end_goal. Pass days and dates exactly as written. Code checks the change against the plan's safety rules, asks them to confirm (unless they turned asking off) and sends the text as is.

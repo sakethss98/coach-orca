@@ -62,7 +62,7 @@ def main() -> None:
     start, end = today - timedelta(days=7), today + timedelta(days=1)
 
     print(f"Fetching Oura data {start} .. {today}")
-    client = OuraClient()
+    client = OuraClient(1)   # user 1: the tokens seeded from .env
     raw = client.fetch_range(start, end)
     for name, payload in raw.items():
         save_fixture(name, payload)

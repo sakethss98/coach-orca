@@ -81,13 +81,25 @@ class _Servers:
             if self.sessions.get(name, {}).get("closed") is closed:
                 self.sessions.pop(name, None)
 
-    async def _call(self, name: str, tool_name: str, args: dict):
+    async def _ensure(self, name: str) -> None:
         lock = self.starting.setdefault(name, asyncio.Lock())
         async with lock:
             if name not in self.sessions:
                 ready = asyncio.get_running_loop().create_future()
                 asyncio.create_task(self._hold(name, ready))
                 await ready
+
+    def start(self, name: str, timeout: float) -> None:
+        """Start the server now (at boot) instead of at its first call."""
+        future = asyncio.run_coroutine_threadsafe(self._ensure(name), self._loop())
+        try:
+            future.result(timeout)
+        except BaseException:
+            future.cancel()
+            raise
+
+    async def _call(self, name: str, tool_name: str, args: dict):
+        await self._ensure(name)
         session = self.sessions[name]
         try:
             return await session["tools"][tool_name].ainvoke(args)
@@ -139,6 +151,22 @@ def close() -> None:
     _servers.close()
 
 
+def warm(timeout: float = 30) -> dict[str, bool]:
+    """Start every server in config/mcp.yaml now (the always-on process does this at boot). A server that won't
+    start is logged by error type and tried again at its next call. Returns {name: up}."""
+    for name in server_config():
+        try:
+            _servers.start(name, timeout)
+        except Exception as e:
+            log.warning("MCP %s did not start: %s", name, type(e).__name__)
+    return status()
+
+
+def status() -> dict[str, bool]:
+    """{name: its session is open} for every server in config/mcp.yaml (for /status)."""
+    return {name: name in _servers.sessions for name in server_config()}
+
+
 # --- agent tools ----------------------------------------------------------------
 
 UNAVAILABLE = "the GSSI library can't be reached right now"
@@ -168,4 +196,5 @@ def search_gssi(query: str, state: Annotated[list, InjectedState("messages")], k
             {"sources": found})
 
 
+search_gssi.metadata = {"access": "read", "confirm": False}     # the M5 tool label (core/tools.access)
 MCP_TOOLS = [search_gssi]

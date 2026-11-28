@@ -1,0 +1,340 @@
+"""M5 Part A6, the tool rules: every tool is labelled read or write, writes that change a plan, a goal or a setting
+(or delete anything) go through one confirm step unless the person turned asking off, sessions and goals come in
+add / edit / remove sets checked by the plan's safety rules, a source they haven't connected says so, and the
+person is always the one in the run config."""
+import inspect
+import json
+import re
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from langchain_core.messages import HumanMessage, ToolMessage
+
+from connectors.health import NOT_CONNECTED
+from core import agent, changes, db, memory, users
+from core.tools import ASK_OFF, ASK_ON, turn
+from evals.setups import history, novice_runs, set_up
+from tests.conftest import call, live, needs_fixtures, say
+from tests.test_replay import Chat, at, coach  # noqa: F401  (coach is a fixture)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def config(user, hour=9, minute=0, session_id=None):
+    return {"configurable": {"user_id": user.id, "now": at(hour, minute).isoformat(), "session_id": session_id,
+                             "use_fixtures": True}}
+
+
+# --- labels -------------------------------------------------------------------------------------------
+
+def test_every_agent_tool_is_labelled_read_or_write():
+    unlabelled = [t.name for t in agent.all_tools() if (t.metadata or {}).get("access") not in ("read", "write")]
+    assert unlabelled == []
+
+
+def test_tools_that_ask_first_are_writes():
+    assert all(t.metadata["access"] == "write" for t in agent.all_tools() if t.metadata.get("confirm"))
+    asks = {t.name for t in agent.all_tools() if t.metadata.get("confirm")}
+    assert {"forget", "remove_food", "end_limit", "add_session", "edit_session", "remove_session", "edit_goal",
+            "end_goal", "set_ask_before_changes"} <= asks
+    assert not asks & {"log_food", "edit_food", "remember"}       # adds and simple edits stay instant
+
+
+def test_no_tool_takes_the_person_as_an_argument():
+    """user_id comes from the run config (the chat they wrote from), never from the model."""
+    for t in agent.all_tools():
+        assert not {"user_id", "user", "chat_id"} & set(t.args), t.name
+
+
+def test_the_tool_table_in_claude_md_matches_the_labels():
+    text = (ROOT / "CLAUDE.md").read_text()
+    table = text[text.index("### Agent tools"):]
+    rows = dict(re.findall(r"^\| `(\w+)` \| (read|write)", table, re.M))
+    labels = {t.name: t.metadata["access"] for t in agent.all_tools()}
+    assert rows == labels
+
+
+def test_read_tools_never_write_the_database(user, empty_calendar, patch_oura):
+    """Every read tool, run on a day with food and a plan, leaves every table as it was (caches aside)."""
+    patch_oura()
+    db.add_food(1, "poha", {"est_calories": 300, "est_protein_g": 8}, at(8))
+    bookkeeping = {"oura_cache", "oura_history_cache", "runs", "meal_suggestions", "questions_asked"}
+
+    def snapshot():
+        with db.connect() as conn:
+            names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+            return {n: conn.execute(f"SELECT * FROM {n}").fetchall() for n in names if n not in bookkeeping}
+
+    args = {"get_today": {"include_health": True}, "get_score": {"day": None}, "day_summary": {"day_text": "today"},
+            "list_food": {"day": "today"}, "explain_plan": {}, "workouts": {"days_back": 7},
+            "health_range": {"days_back": 7}, "food_totals": {"days_back": 7}, "training_load": {},
+            "list_memory": {}, "goal_today": {}, "goal_status": {}, "direction_check": {}, "refresh_health": {}}
+    before = [dict(r) for r in snapshot()["food_log"]]
+    for t in agent.all_tools():
+        if t.metadata["access"] != "read" or t.name not in args:
+            continue
+        state = [HumanMessage("how am I doing?")]
+        call_args = {**args[t.name], **({"state": state} if "state" in inspect.signature(t.func).parameters else {})}
+        snap = snapshot()
+        t.func(config=config(user), **call_args)
+        assert snapshot() == snap, t.name
+    assert [dict(r) for r in snapshot()["food_log"]] == before
+
+
+# --- the confirm step -------------------------------------------------------------------------------------
+
+def test_with_asking_off_a_delete_happens_at_once_and_says_what_changed(coach, user, chat_model):
+    db.set_setting(1, "ask_before_changes", 0)
+    entry = db.add_food(1, "poha", {"est_calories": 300}, at(8))
+    reply = Chat(coach, users.default(), chat_model).send("remove the poha", 9, 0, [
+        call("list_food", day="today"), call("remove_food", entry_ids=[entry["id"]]), say("Removed it.")])
+    assert reply == "Removed poha (8:00am) from your log." and db.food_by_ids(1, [entry["id"]]) == []
+
+
+def test_a_bare_no_cancels_and_nothing_changes(coach, user, chat_model):
+    entry = db.add_food(1, "poha", {"est_calories": 300}, at(8))
+    chat = Chat(coach, user, chat_model)
+    chat.send("remove the poha", 9, 0, [call("list_food", day="today"), call("remove_food", entry_ids=[entry["id"]]),
+                                        say("")])
+    calls = len(chat_model.seen)
+    assert chat.send("no", 9, 1) == changes.CANCELLED and len(chat_model.seen) == calls     # code, no model call
+    assert db.food_by_ids(1, [entry["id"]])
+
+
+def test_a_change_expires_after_two_hours_and_a_late_yes_changes_nothing(coach, user, chat_model):
+    entry = db.add_food(1, "poha", {"est_calories": 300}, at(8))
+    chat = Chat(coach, user, chat_model)
+    chat.send("remove the poha", 9, 0, [call("list_food", day="today"), call("remove_food", entry_ids=[entry["id"]]),
+                                        say("")])
+    assert changes.waiting(user, at(10, 59)) is not None and changes.waiting(user, at(11, 1)) is None
+    chat.send("yes", 11, 5, [say("Sorry, what are you saying yes to?")])          # the model answers, nothing runs
+    assert db.food_by_ids(1, [entry["id"]])
+
+
+def test_a_longer_yes_reaches_the_agent_which_confirms_with_the_tool(coach, user, chat_model):
+    entry = db.add_food(1, "poha", {"est_calories": 300}, at(8))
+    chat = Chat(coach, user, chat_model)
+    chat.send("remove the poha", 9, 0, [call("list_food", day="today"), call("remove_food", entry_ids=[entry["id"]]),
+                                        say("")])
+    reply = chat.send("yes please, go ahead and remove it", 9, 1, [call("confirm_change", choice="yes"), say("")])
+    assert reply == "Removed poha (8:00am) from your log." and db.food_by_ids(1, [entry["id"]]) == []
+
+
+def test_confirm_change_refuses_in_the_same_turn_as_the_question(coach, user, chat_model):
+    entry = db.add_food(1, "poha", {"est_calories": 300}, at(8))
+    Chat(coach, user, chat_model).send("remove the poha", 9, 0, [
+        call("list_food", day="today"), call("remove_food", entry_ids=[entry["id"]]),
+        call("confirm_change", choice="yes"), say("")])
+    assert db.food_by_ids(1, [entry["id"]])           # the model can't say yes for them
+
+
+# --- ask before changing: in chat, both ways --------------------------------------------------------------
+
+def test_turning_asking_off_is_itself_confirmed(coach, user, chat_model):
+    chat = Chat(coach, user, chat_model)
+    asked = chat.send("go ahead and change my plan without checking with me", 9, 0, [
+        call("set_ask_before_changes", ask=False), say("")])
+    assert asked == changes.question("stop asking first and make changes to your plan right away, then tell you")
+    assert users.default().ask_before_changes is True
+    assert chat.send("yes", 9, 1) == ASK_OFF and users.default().ask_before_changes is False
+
+
+def test_turning_asking_back_on_is_instant(coach, user, chat_model):
+    db.set_setting(1, "ask_before_changes", 0)
+    reply = Chat(coach, users.default(), chat_model).send("check with me before you change anything", 9, 0, [
+        call("set_ask_before_changes", ask=True), say("")])
+    assert reply == ASK_ON and users.default().ask_before_changes is True
+
+
+def test_asking_for_the_setting_it_already_has_changes_nothing(coach, user, chat_model):
+    reply = Chat(coach, user, chat_model).send("check with me before you change anything", 9, 0, [
+        call("set_ask_before_changes", ask=True), say("")])
+    assert reply == "I already ask before changing your plan." and changes.waiting(user, at(9, 1)) is None
+
+
+# --- sessions and goals: add / edit / remove, through the safety checks -------------------------------------
+
+@pytest.fixture
+def plan(patch_oura, user):
+    raw = patch_oura()
+    history(raw, at(9).date(), novice_runs())
+    goal = set_up(user, at(9).date())
+    return goal
+
+
+def _day_with(goal, kind):
+    return next(d for d in db.program_days(goal["id"]) if d["date"] > at(9).date() + timedelta(days=1)
+                and any(x["type"] == kind for x in d["sessions"]))
+
+
+def _free_day_same_week(goal, day):
+    """A coming day of the same plan week with nothing on it (moving within a week keeps the week's load)."""
+    return next(d for d in db.program_days(goal["id"]) if d["week"] == day["week"] and d["date"] != day["date"]
+                and not d["sessions"] and d["date"] > at(9).date() + timedelta(days=1))
+
+
+def _single_run_day(goal):
+    """A coming day with one easy-type run and nothing else on it."""
+    return next(d for d in db.program_days(goal["id"]) if d["date"] > at(9).date() + timedelta(days=1)
+                and [x["type"] for x in d["sessions"]] in (["short"], ["easy"]))
+
+
+@needs_fixtures
+def test_moving_a_session_asks_first_then_saves_it(coach, user, chat_model, plan):
+    run_day = _single_run_day(plan)
+    kind = run_day["sessions"][0]["type"]
+    free = _free_day_same_week(plan, run_day)
+    chat = Chat(coach, user, chat_model)
+    asked = chat.send("move my run to the free day", 9, 0, [
+        call("edit_session", day_text=f"{run_day['date']:%b} {run_day['date'].day}", session=f"run.{kind}",
+             move_to_text=f"{free['date']:%b} {free['date'].day}", amount=None), say("")])
+    assert asked.startswith("I'll move ") and asked.endswith(". OK?")
+    assert any(x["type"] == kind for x in _day(plan, run_day["date"])["sessions"])     # nothing yet
+    done = chat.send("yes", 9, 1)
+    assert done.startswith("Done: ")
+    assert not any(x["type"] == kind for x in _day(plan, run_day["date"])["sessions"])
+    assert any(x["type"] == kind for x in _day(plan, free["date"])["sessions"])
+
+
+def _day(goal, d):
+    return next(x for x in db.program_days(goal["id"]) if x["date"] == d)
+
+
+@needs_fixtures
+def test_a_change_that_breaks_a_safety_check_is_refused_and_nothing_is_saved(coach, user, chat_model, plan):
+    long_day = _day_with(plan, "long")
+    before = db.program_days(plan["id"])
+    reply = Chat(coach, user, chat_model).send("make my long run 30 km", 9, 0, [
+        call("edit_session", day_text=f"{long_day['date']:%b} {long_day['date'].day}", session="long run",
+             move_to_text=None, amount=30), say("")])
+    assert reply.startswith("I can't make that change: ") and reply.endswith("Nothing changed.")
+    assert db.program_days(plan["id"]) == before and changes.waiting(user, at(9, 1)) is None
+
+
+@needs_fixtures
+def test_removing_a_session_and_ending_the_goal_ask_first(coach, user, chat_model, plan):
+    kind = "upper" if any(x["type"] == "upper" for d in db.program_days(plan["id"]) for x in d["sessions"]
+                          if d["date"] > at(9).date() + timedelta(days=1)) else "lower"
+    strength = _day_with(plan, kind)
+    label = "upper-body strength" if kind == "upper" else "lower-body strength"
+    chat = Chat(coach, user, chat_model)
+    asked = chat.send("drop that strength session", 9, 0, [
+        call("remove_session", day_text=f"{strength['date']:%b} {strength['date'].day}", session=label), say("")])
+    assert asked.startswith("I'll take ") and label in asked and asked.endswith("off your plan. OK?")
+    chat.send("no", 9, 1)
+    assert any(x["type"] == kind for x in _day(plan, strength["date"])["sessions"])      # "no": still there
+    ended = chat.send("stop my half marathon plan", 9, 2, [call("end_goal"), say("")])
+    assert ended == "I'll end your “half marathon” plan. OK?" and db.get_goal(plan["id"])["status"] == "active"
+    assert chat.send("yes", 9, 3).startswith("Done: your “half marathon” plan is ended.")
+    assert db.get_goal(plan["id"])["status"] == "ended"
+
+
+# --- a source they haven't connected ------------------------------------------------------------------------
+
+def test_a_person_with_no_wearable_gets_the_connect_line_not_an_empty_result(coach, temp_db, chat_model):
+    sam = users.get(db.add_user("222", "Sam"))
+    db.set_setting(sam.id, "wearable", "none")
+    sam = users.get(sam.id)
+    reply = Chat(coach, sam, chat_model).send("how did I sleep this week?", 9, 0, [
+        call("health_range", metrics=["sleep_hours"], days_back=7), say("")])
+    assert reply == NOT_CONNECTED and "/connect" in reply
+    result = json.loads(next(m.content for m in reversed(chat_model.seen[-1]) if isinstance(m, ToolMessage)))
+    assert result["connected"] is False
+
+
+READ_ARGS = {"get_today": {"include_health": True}, "get_score": {"day": None}, "day_summary": {"day_text": "today"},
+             "list_food": {"day": "today"}, "explain_plan": {}, "workouts": {"days_back": 7},
+             "health_range": {"days_back": 7}, "food_totals": {"days_back": 7}, "training_load": {},
+             "list_memory": {}, "goal_today": {}, "goal_status": {}, "direction_check": {}, "refresh_health": {},
+             "suggest_meal": {"meal": "dinner", "ingredients": None, "constraints": None},
+             "fueling_plan": {"day_text": "Saturday", "minutes": 75}}
+
+
+def test_every_read_tool_shows_a_second_person_only_their_own_data(user, empty_calendar, patch_oura, fake_llm):
+    """User 1 has food, facts, a manual workout and a goal; Sam asks every read tool. Nothing of user 1's shows."""
+    from connectors.manual import ManualSource
+    patch_oura()
+    db.add_food(1, "zzpoha one", {"est_calories": 300, "est_protein_g": 8, "entry_type": "meal"}, at(8))
+    memory.remember(user, "zzmarker fact", "preference")
+    ManualSource().add_workout(user, "walk", at(7), at(7, 40), 40, "zzfelt great")
+    db.add_goal(1, "zzgoal text", "half_marathon", None, "setting_up")
+    sam = users.get(db.add_user("222", "Sam"))
+    db.add_food(sam.id, "idli", {"est_calories": 200, "est_protein_g": 6, "entry_type": "meal"}, at(8))
+    covered = set()
+    for t in agent.all_tools():
+        if t.metadata["access"] != "read" or t.name not in READ_ARGS:
+            continue
+        params = inspect.signature(t.func).parameters
+        state = [HumanMessage("how am I doing?")]
+        kwargs = {**READ_ARGS[t.name], **{k: state for k in ("state", "messages_") if k in params}}
+        out = t.func(config=config(sam), **kwargs)
+        text = json.dumps(out, default=str)
+        assert "zz" not in text, (t.name, text[:300])
+        covered.add(t.name)
+    reads = {t.name for t in agent.all_tools() if t.metadata["access"] == "read"} - {"search_gssi", "food_facts",
+                                                                                     "meal_recipe"}
+    assert reads <= covered, reads - covered       # every read tool that touches their data was asked
+
+
+def test_turn_reads_the_person_from_the_run_config_only(temp_db):
+    sam = users.get(db.add_user("222", "Sam"))
+    assert turn(config(sam)).user.id == sam.id
+    memory.remember(sam, "Allergic to peanuts", "diet")
+    assert [f["text"] for f in memory.facts(users.default())] == ["Vegetarian, eats eggs", "Prefers Indian food"]
+
+
+# --- live (RUN_LIVE_LLM=1): the same scenarios against the real model ------------------------------------
+
+@live
+def test_live_m5a_1_a_delete_waits_for_yes(coach, user):
+    db.add_food(1, "poha", {"est_calories": 300}, at(8))
+    chat = Chat(coach, user)
+    asked = chat.send("remove the poha", 9, 0)
+    still_there = bool(db.food_between(1, at(0), at(23)))
+    done = chat.send("yes", 9, 1)
+    chat.print("M5A-1: a delete waits for their yes")
+    assert asked == "I'll remove poha (8:00am) from your log. OK?" and still_there
+    assert done == "Removed poha (8:00am) from your log." and not db.food_between(1, at(0), at(23))
+
+
+@live
+def test_live_m5a_2_ask_before_changes_both_ways(coach, user):
+    chat = Chat(coach, user)
+    asked = chat.send("go ahead and change my plan without checking with me", 9, 0)
+    off = chat.send("yes", 9, 1)
+    still_off = users.default().ask_before_changes
+    on = chat.send("actually, check with me before you change anything", 9, 2)
+    chat.print("M5A-2: ask before changing, off then on")
+    assert asked.endswith(". OK?") and off == ASK_OFF and still_off is False
+    assert on == ASK_ON and users.default().ask_before_changes is True
+
+
+@live
+@needs_fixtures
+def test_live_m5a_3_change_the_plan_by_hand(coach, user, plan):
+    run_day = _single_run_day(plan)
+    kind = run_day["sessions"][0]["type"]
+    free = _free_day_same_week(plan, run_day)
+    long_day = _day_with(plan, "long")
+    chat = Chat(coach, user)
+    when = lambda d: f"{d['date']:%A %b} {d['date'].day}"           # a weekday alone means the next one
+    asked = chat.send(f"move my run on {when(run_day)} to {when(free)}", 9, 0)
+    moved = chat.send("yes", 9, 1)
+    big = chat.send(f"make my long run on {when(long_day)} 30 km", 9, 2)
+    chat.print("M5A-3: change the plan by hand")
+    assert asked.startswith("I'll move ") and moved.startswith("Done: ")
+    assert any(x["type"] == kind for x in _day(plan, free["date"])["sessions"])
+    long_before = next(x["amount"] for x in long_day["sessions"] if x["type"] == "long")
+    assert "Nothing changed" in big
+    assert next(x["amount"] for x in _day(plan, long_day["date"])["sessions"] if x["type"] == "long") == long_before
+
+
+@live
+def test_live_m5a_4_no_wearable(coach, temp_db):
+    sam = users.get(db.add_user("222", "Sam"))
+    db.set_setting(sam.id, "wearable", "none")
+    chat = Chat(coach, users.get(sam.id))
+    reply = chat.send("how did I sleep this week?", 9, 0)
+    chat.print("M5A-4: no wearable")
+    assert "/connect" in reply

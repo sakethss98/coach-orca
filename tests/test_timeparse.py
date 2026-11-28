@@ -115,3 +115,10 @@ def test_a_date_with_its_year():
     assert resolve_dates("Feb 15 2027", None, today) == (date(2027, 2, 15), date(2027, 2, 15))
     assert resolve_dates("15 Feb, 2027", None, today) == (date(2027, 2, 15), date(2027, 2, 15))
     assert resolve_dates("February 15, 2028", None, today)[0] == date(2028, 2, 15)
+
+
+def test_a_weekday_before_a_date_is_read_and_must_match_it():
+    today = date(2026, 10, 7)                                         # a Wednesday
+    assert resolve_dates("Thursday Oct 15", None, today) == (date(2026, 10, 15), date(2026, 10, 15))
+    assert resolve_dates("Thu, Oct 15", None, today) == (date(2026, 10, 15), date(2026, 10, 15))
+    assert resolve_dates("Friday Oct 15", None, today) is None        # Oct 15 is a Thursday: unreadable, ask

@@ -71,6 +71,10 @@ def _resolve_day(text: str, today: date, on_or_after: date) -> date | None:
         pass
 
     words = text.replace(",", " ").split()
+    if len(words) >= 3 and words[0] in WEEKDAYS:          # "Thursday Oct 15", "Thu, Oct 15": the date decides,
+        named = WEEKDAYS[words[0]]                         # and a weekday that doesn't match it can't be read
+        found = _resolve_day(" ".join(words[1:]), today, on_or_after)
+        return found if found is not None and found.weekday() == named else None
     year = None
     if len(words) == 3 and re.fullmatch(r"20\d\d", words[2]):                # "May 3 2027", "3 May, 2027"
         year, words = int(words[2]), words[:2]

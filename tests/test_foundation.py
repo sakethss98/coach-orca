@@ -121,10 +121,57 @@ def test_oura_source_caches_for_ten_minutes(user, monkeypatch):
     assert source.refresh(user, day, now=now + timedelta(minutes=12)) is False   # fixtures never change
 
 
-def test_only_user_1_has_oura_tokens(user):
-    other = users.User(**{**user.__dict__, "id": 2})
-    with pytest.raises(oura.OuraAuthError):
-        oura.OuraSource().raw(other, date(2026, 10, 7))
+def test_a_user_without_an_oura_connection_gets_empty_data_never_someone_elses(user, monkeypatch):
+    other = users.get(db.add_user("222", "Sam"))
+    monkeypatch.setattr(oura, "OuraClient", lambda *a: pytest.fail("no connection: Oura is never called"))
+    raw = oura.OuraSource().raw(other, date(2026, 10, 7))
+    assert raw == oura.empty_raw()
+    assert oura.daily_metrics(raw, date(2026, 10, 7))["readiness_score"] is None
+
+
+def test_each_user_refreshes_their_own_oura_tokens_once_under_a_lock(user, monkeypatch):
+    """Two threads hit a 401 with the same token: one refresh, both retry with the new pair (refresh tokens are
+    single-use)."""
+    import threading
+    from connectors import tokens
+    sam = users.get(db.add_user("222", "Sam"))
+    tokens.save(sam.id, "oura", "old-access", "old-refresh", None)
+    refreshes, barrier = [], threading.Barrier(2)
+
+    class FakeResponse:
+        def __init__(self, status, body=None):
+            self.status_code, self._body = status, body or {}
+
+        def json(self):
+            return self._body
+
+        def raise_for_status(self):
+            pass
+
+    class FakeHttp:
+        def get(self, url, params=None, headers=None):
+            if headers["Authorization"] == "Bearer old-access":
+                barrier.wait(timeout=5)                     # both threads saw the old token
+                return FakeResponse(401)
+            return FakeResponse(200, {"data": []})
+
+        def post(self, url, data):
+            refreshes.append(data["refresh_token"])
+            return FakeResponse(200, {"access_token": "new-access", "refresh_token": "new-refresh"})
+
+    monkeypatch.setenv("OURA_CLIENT_ID", "id")
+    monkeypatch.setenv("OURA_CLIENT_SECRET", "secret")
+    clients = [oura.OuraClient(sam.id) for _ in range(2)]
+    for c in clients:
+        c.http = FakeHttp()
+    threads = [threading.Thread(target=c._get, args=("daily_sleep",)) for c in clients]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert refreshes == ["old-refresh"]
+    assert tokens.get(sam.id, "oura").refresh == "new-refresh"
+    assert not tokens.connected(1, "oura") or tokens.get(1, "oura").access != "new-access"   # user 1 untouched
 
 
 @needs_fixtures
