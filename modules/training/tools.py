@@ -14,7 +14,7 @@ from langchain_core.tools import tool
 
 from connectors.health import Health
 from connectors.manual import ManualSource
-from core import db
+from core import changes, changesets, db, voice
 from core.config import CONSULT_TTL_MIN
 from core.labels import clock, clock_range, oura_label, workout_label, workout_phrase
 from core.timeparse import parse_clock_time
@@ -251,10 +251,22 @@ def mark_done(feeling: str | None, config: RunnableConfig, workout_type: DoneTyp
                              "offered_add": bool(missing)}
 
 
+HELD_WORKOUT = "Did you say {workout}? That seems long, so I haven't saved it."
+
+
+@changes.applies("add_held_workout")
+def _apply_held_workout(user, args: dict, now, use_fixtures: bool) -> str:
+    w = ManualSource().add_workout(user, args["workout_type"], datetime.fromisoformat(args["start"]),
+                                   datetime.fromisoformat(args["end"]), args["minutes"], args["feeling"])
+    changesets.record(user, now, "manual_workouts", w["id"], None, w)
+    return f"Added {workout_phrase(args['workout_type'], args['minutes']).removeprefix('a ').removeprefix('an ')} " \
+           f"({clock_range(args['start'][11:16], args['end'][11:16])})."
+
+
 @access(WRITE)
-@tool
+@tool(response_format="content_and_artifact")
 def add_manual_workout(workout_type: DoneType, minutes: int | None, start_time_text: str | None,
-                       feeling: str | None, messages: Messages, config: RunnableConfig) -> str:
+                       feeling: str | None, messages: Messages, config: RunnableConfig) -> tuple[str, dict]:
     """Add exercise Oura did not record ("did a 30 min walk at 6", or the time they give after
     "Oura doesn't have a matching workout"). Exercise only. If today's plan has a part of this type that
     isn't done, it marks that part done. minutes: as they said, or null (a usual length for the type is
@@ -262,7 +274,7 @@ def add_manual_workout(workout_type: DoneType, minutes: int | None, start_time_t
     t = turn(config)
     if _offered_to_add_this_turn(messages):
         return as_json({"added": False, "reason": "mark_done asked them in this same turn whether to add it: no "
-                                                  "answer yet"})
+                                                  "answer yet"}), {}
     length = timedelta(minutes=minutes or default_minutes(workout_type))
     start = parse_clock_time(start_time_text, t.now)
     if start is None:
@@ -270,6 +282,15 @@ def add_manual_workout(workout_type: DoneType, minutes: int | None, start_time_t
         start = end - length
     else:
         end = start + length
+    if t.voice and minutes and minutes > voice.settings()["plausible"]["workout_minutes"]:
+        # A voice note can be misheard (50 for 15): a length past config/voice.yaml is asked about, not saved.
+        workout = workout_phrase(workout_type, minutes)          # "a 250-min walk", "250 min of HIIT"
+        ask = HELD_WORKOUT.format(workout=workout)
+        args = {"workout_type": workout_type, "minutes": minutes, "feeling": feeling,
+                "start": start.isoformat(timespec="seconds"), "end": end.isoformat(timespec="seconds")}
+        text = changes.propose(t, "add_held_workout", args, f"add {workout}", ask=ask, always=True)["text"]
+        return as_json({"added": False, "held_not_saved": workout, "sent_as_is": True}), \
+            {"verbatim": text}
     open_plan = db.latest_open_plan(t.user.id, t.day)
     if open_plan:
         blocks = blocks_of(open_plan["plan_json"])
@@ -279,10 +300,11 @@ def add_manual_workout(workout_type: DoneType, minutes: int | None, start_time_t
             db.mark_block_done(open_plan["id"], index, start, end, round(length.total_seconds() / 60), "chat",
                                t.now, feeling)
             return as_json({"added": True, "completed_planned": True, "workout": workout_label(workout_type),
-                            "minutes": minutes, "time": clock_range(start, end)})
+                            "minutes": minutes, "time": clock_range(start, end)}), {}
     w = ManualSource().add_workout(t.user, workout_type, start, end, minutes, feeling)
+    changesets.record(t.user, t.now, "manual_workouts", w["id"], None, w)
     return as_json({"added": True, "id": w["id"], "workout": workout_label(workout_type),
-                    "minutes": minutes, "time": clock_range(start, end)})
+                    "minutes": minutes, "time": clock_range(start, end)}), {}
 
 
 @access(READ)

@@ -41,8 +41,9 @@ def load_cases(only: str | None = None, per_category: int | None = None) -> list
             cases += [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
         else:
             print(f"(not found, skipped: {path.relative_to(ROOT)})")
-    if only:
-        cases = [c for c in cases if only in (c["id"], c["categories"][0])]
+    if only:                                  # ids or categories, comma-separated
+        wanted = {w.strip() for w in only.split(",")}
+        cases = [c for c in cases if wanted & {c["id"], c["categories"][0]}]
     if per_category:
         kept, n = [], defaultdict(int)
         for c in cases:                       # public first, so a pilot mixes in the G cases
@@ -196,7 +197,7 @@ def estimate(pilot_dir: Path, trials: int, workers: int) -> str:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--trials", type=int, default=3)
-    p.add_argument("--only", help="a case id or a category")
+    p.add_argument("--only", help="case ids or categories, comma-separated")
     p.add_argument("--per-category", type=int, help="at most this many cases per category (a pilot)")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--effort", action="append", default=[], help="job=low|medium|minimal|high, for this run only")

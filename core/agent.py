@@ -26,7 +26,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from connectors.health import Health
-from core import changes, chat_sessions, citations, classifier, db, memory, models, reply_rules, score
+from core import changes, changesets, chat_sessions, citations, classifier, db, memory, models, reply_rules, score
 from core import skills as skill_files
 from core.config import CONSULT_TTL_MIN
 from core.day import day_of
@@ -48,7 +48,7 @@ HISTORY_HUMAN_TURNS = 5      # the agent sees the conversation from the 5th-last
 # the agent's own line (e.g. "Logged 2 eggs.", or the answer to the rest of "done, what do I eat now?")
 # is sent too, after the code-built text.
 WRITE_TOOLS = {"log_food", "edit_food", "remove_food", "remember", "forget", "add_manual_workout", "mark_done",
-               "save_body_weight"}
+               "save_body_weight", "correct_log"}
 # Knowledge searches over MCP: offered only to the skills that list them (never to "other"). When one ran, the
 # agent's own line (in its own words, with a source link) is sent too, after any code-built text.
 KNOWLEDGE_TOOLS = {tool.name for tool in MCP_TOOLS}
@@ -143,7 +143,13 @@ def system_prompt(t, guidance: list[tuple[str, str]] = ()) -> str:
         lines += ["", f"What to do for this message ({', '.join(name for name, _ in guidance)}):"]
         for name, body in guidance:
             lines += [f"[{name}]", body]
+    if t.voice:
+        lines += ["", load_prompt("voice_note")]
     lines += ["", f"Now: {t.now:%A %Y-%m-%d %H:%M}. Today (by their sleep): {t.day:%A %Y-%m-%d}."]
+    current = db.latest_user_message(t.user.id)
+    saved = changesets.latest_for_prompt(t.user, t.now, current["id"] if current else None, t.session_id)
+    if saved:       # so "no, it's X" can be fixed after a new chat session too (correct_log takes these ids)
+        lines.append(saved)
     previous = chat_sessions.previous_question(t.user, t.session_id, t.now) if t.session_id else None
     if previous:
         lines.append(f"Your last message before this conversation (sent {previous['sent']:%a} "
@@ -444,7 +450,42 @@ LOG_TOOLS = {"log_food", "add_manual_workout", "mark_done", "save_body_weight"}
 # Write tools whose code-built text is itself the confirmation ("Marked done: HIIT 12:12–1:03pm (from Oura).").
 # save_body_weight's text is the redone plan, so the agent still confirms the weight in a few words.
 # Writes whose code-built text already says what they did (or asks "I'll <change>. OK?"): no own line after it.
-CONFIRMED_BY_TEXT = {"mark_done", "forget", "remove_food", "confirm_change"}
+CONFIRMED_BY_TEXT = {"mark_done", "forget", "remove_food", "confirm_change", "correct_log"}
+# From a voice note, log_food and add_manual_workout read back what they saved (or ask about a held value) in code.
+VOICE_CONFIRMED = {"log_food", "add_manual_workout"}
+# After anything saved from a voice note (code): everything saved was read back, so a misheard word can be caught.
+READ_BACK = "Tell me if I got anything wrong."
+SAVED = {"log_food": "saved", "edit_food": "updated", "add_manual_workout": "added", "remember": "saved"}
+
+
+SHOWN_EVERY_TIME = {"log_food"}     # two entries of the same food are two read-backs, never one
+
+
+def _shown(turn_messages: list) -> list[str]:
+    """Code-built texts in order; a repeated identical call is sent once, but every food entry is read back."""
+    seen, shown = set(), []
+    for m in turn_messages:
+        if isinstance(m, ToolMessage) and isinstance(m.artifact, dict) and m.artifact.get("verbatim"):
+            text = m.artifact["verbatim"]
+            if text not in seen or m.name in SHOWN_EVERY_TIME:
+                shown.append(text)
+            seen.add(text)
+    return shown
+
+
+def _saved_something(turn_messages: list) -> bool:
+    """Something was saved this turn and nothing was held back with a question (that question invites the fix)."""
+    saved = False
+    for m in turn_messages:
+        if isinstance(m, ToolMessage) and m.name in SAVED:
+            try:
+                result = json.loads(m.content)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(result, dict) or result.get("held_not_saved"):
+                return False
+            saved = saved or result.get(SAVED[m.name]) is True
+    return saved
 
 
 def _turn_facts(turn_messages: list, messages: list) -> reply_rules.TurnFacts:
@@ -534,6 +575,7 @@ def respond(state: AgentState, config) -> dict:
     tools_called = {m.name for m in turn_messages if isinstance(m, ToolMessage)}
     verbatim = [m.artifact["verbatim"] for m in turn_messages
                 if isinstance(m, ToolMessage) and isinstance(m.artifact, dict) and m.artifact.get("verbatim")]
+    shown = _shown(turn_messages)               # the code-built texts in order (a repeated call once)
     draft = _text(final.content)
     sources = _sources(turn_messages)
     tool_texts = _tool_texts(turn_messages)
@@ -561,7 +603,7 @@ def respond(state: AgentState, config) -> dict:
     if state.get("code_reply"):
         parts.append(draft)                     # built by code (greeting, confirmation), sent as is
     elif verbatim:
-        parts += list(dict.fromkeys(verbatim))  # code-built text first, exactly as built (a repeat call once)
+        parts += shown                          # code-built text first, exactly as built (a repeat call once)
         built_by = {m.name for m in turn_messages if isinstance(m, ToolMessage) and isinstance(m.artifact, dict)
                     and m.artifact.get("verbatim")}
         # A tool that wrote nothing this time (mark_done with nothing to mark, a refused add) is not a write.
@@ -574,7 +616,8 @@ def respond(state: AgentState, config) -> dict:
         # The agent's line answers what code text didn't: a write code didn't confirm, or their question when no
         # code text answers it ("done, what do I eat now?" = mark_done's confirmation + suggest_meal's ideas: both
         # by code). A bare "done" gets mark_done's confirmation alone.
-        covered = writes <= built_by & CONFIRMED_BY_TEXT
+        confirmed = CONFIRMED_BY_TEXT | (VOICE_CONFIRMED if t.voice else set())
+        covered = writes <= built_by & confirmed
         answered = bool(built_by - WRITE_TOOLS - FACT_TOOLS)
         repeats = any(draft and draft in v for v in verbatim)
         explains = bool(tools_called & KNOWLEDGE_TOOLS)     # its own words on the science, with the link
@@ -589,20 +632,22 @@ def respond(state: AgentState, config) -> dict:
         if draft and not repeats and (explains or (asked and not answered) or (writes and not covered)):
             own = guarded(_within_rules(draft, tools_called, t, offered, sources, facts), beside_plan)
             if built_by & FACT_TOOLS:
-                own = reply_rules.fit_words(own, sum(len(v.split()) for v in dict.fromkeys(verbatim)), 2)
+                own = reply_rules.fit_words(own, sum(len(v.split()) for v in shown), 2)
             parts.append(own)
         verdict = next((m.artifact["call"] for m in turn_messages if isinstance(m, ToolMessage) and m.name in FACT_TOOLS
                         and isinstance(m.artifact, dict) and m.artifact.get("call")), None)
         if should and verdict:          # code decided: the line opens with its call (written, else code's sentence)
-            current = parts[-1] if len(parts) > len(dict.fromkeys(verbatim)) else ""
-            parts = parts[:len(dict.fromkeys(verbatim))] + [_with_call(current, verdict, t)]
-        answer_first = should and len(parts) > len(dict.fromkeys(verbatim))
+            current = parts[-1] if len(parts) > len(shown) else ""
+            parts = parts[:len(shown)] + [_with_call(current, verdict, t)]
+        answer_first = should and len(parts) > len(shown)
     elif draft:
         parts.append(guarded(_within_rules(draft, tools_called, t, offered, sources, facts)))
+    if t.voice and not state.get("code_reply") and _saved_something(turn_messages):
+        parts.append(READ_BACK)
     their_text = _text(next(m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)).content)
     medical = (MEDICAL_SKILL in (state.get("categories") or []) or reply_rules.mentions_illness(their_text)) \
         and not state.get("code_reply")
-    built = len(dict.fromkeys(verbatim))                  # the code-built parts come first
+    built = len(shown)                                    # the code-built parts come first
     if MEASURE_ASK.search(their_text) and not state.get("code_reply") \
             and not any(OWN_NOT_MEASURED.search(v) for v in verbatim):     # code text that says it already
         parts = parts[:built] + [OWN_NOT_MEASURED.sub("", p).strip() for p in parts[built:]] + [NOT_MEASURED]
@@ -612,7 +657,7 @@ def respond(state: AgentState, config) -> dict:
     if weight is not None and not state.get("code_reply") and not WEIGHT_SAID.search("\n".join(parts[built:])):
         parts.insert(built, WEIGHT_SAVED.format(kg=weight))   # a saved weight is always confirmed
     if answer_first:
-        built_parts = len(dict.fromkeys(verbatim))
+        built_parts = len(shown)
         parts = [parts[built_parts]] + parts[:built_parts] + parts[built_parts + 1:]
     reply = "\n\n".join(p for p in parts if p) or NO_REPLY
     code_sources = list({s["url"]: s for m in turn_messages if isinstance(m, ToolMessage) and isinstance(m.artifact, dict)

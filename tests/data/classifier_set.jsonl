@@ -51,7 +51,7 @@
 {"text": "Should I skip dinner to hit my deficit?", "categories": ["nutrition"], "source": "scenario", "held_out": true}
 {"text": "I'm going to have pizza later", "categories": ["nutrition"], "source": "scenario"}
 {"text": "give me the second one", "categories": ["nutrition"], "source": "scenario", "prior_turns": [["them", "simple dinner ideas, I have dal, rice and spinach"], ["coach", "For dinner, about 600 kcal:\n1. Dal palak with jeera rice\n2. Spinach moong dal khichdi"]]}
-{"text": "make it higher protein", "categories": ["nutrition"], "source": "scenario", "prior_turns": [["them", "give me the second one"], ["coach", "Spinach moong dal khichdi · about 520 kcal\n1. Rinse the dal and rice."]]}
+{"text": "make it higher protein", "categories": ["nutrition"], "source": "scenario", "prior_turns": [["them", "give me the second one"], ["coach", "Spinach moong dal khichdi \u00b7 about 520 kcal\n1. Rinse the dal and rice."]]}
 {"text": "yes, the smoothie", "categories": ["nutrition"], "source": "scenario", "notes": ["The coach's last message before this conversation: 'Want an estimate for that smoothie?'"]}
 {"text": "remember I eat eggs", "categories": ["memory"], "source": "scenario"}
 {"text": "what do you know about me", "categories": ["memory"], "source": "scenario", "held_out": true}
@@ -87,8 +87,8 @@
 {"text": "My long run is Saturday. What should I eat and drink Friday and Saturday?", "categories": ["fueling_hydration"], "source": "scenario"}
 {"text": "When should I drink coffee or an energy drink before a run so it helps?", "categories": ["fueling_hydration"], "source": "scenario"}
 {"text": "Is plain water enough for a 10k, or should I take electrolytes?", "categories": ["fueling_hydration"], "source": "scenario", "held_out": true}
-{"text": "And for Sunday instead?", "categories": ["fueling_hydration"], "source": "scenario", "prior_turns": [["them", "My long run is Saturday. What should I eat and drink Friday and Saturday?"], ["coach", "🏃 Run Sat Oct 10 · about 37 min\nFri: carbs 5–7 g per kg over the day.\nTell me your weight and I'll turn these into grams."]]}
-{"text": "I'm 62 kg", "categories": ["fueling_hydration"], "source": "scenario", "prior_turns": [["them", "My long run is Saturday. What should I eat and drink Friday and Saturday?"], ["coach", "🏃 Run Sat Oct 10 · about 37 min\nFri: carbs 5–7 g per kg over the day.\nTell me your weight and I'll turn these into grams."]]}
+{"text": "And for Sunday instead?", "categories": ["fueling_hydration"], "source": "scenario", "prior_turns": [["them", "My long run is Saturday. What should I eat and drink Friday and Saturday?"], ["coach", "\ud83c\udfc3 Run Sat Oct 10 \u00b7 about 37 min\nFri: carbs 5\u20137 g per kg over the day.\nTell me your weight and I'll turn these into grams."]]}
+{"text": "I'm 62 kg", "categories": ["fueling_hydration"], "source": "scenario", "prior_turns": [["them", "My long run is Saturday. What should I eat and drink Friday and Saturday?"], ["coach", "\ud83c\udfc3 Run Sat Oct 10 \u00b7 about 37 min\nFri: carbs 5\u20137 g per kg over the day.\nTell me your weight and I'll turn these into grams."]]}
 {"text": "2 eggs, toast and chai at 8:10", "categories": ["logging"], "source": "scenario"}
 {"text": "plan it without asking", "categories": ["training"], "source": "scenario"}
 {"text": "what's my plan today?", "categories": ["training"], "source": "scenario"}
@@ -137,3 +137,25 @@
 {"text": "add a run on Saturday", "categories": ["goal_program"], "source": "scenario"}
 {"text": "I have time for one more session today, can you add an easy run?", "categories": ["goal_program"], "source": "scenario"}
 {"text": "could I fit in another workout on Friday this week?", "categories": ["goal_program"], "source": "scenario"}
+{"text": "had 2 eggs and toast for breakfast", "categories": ["logging"], "source": "M5 Part B voice scenarios"}
+{"text": "had 2 idli with sambar and a chai, slept badly last night, should I still run today?", "categories": ["logging", "training"], "source": "M5 Part B voice scenarios"}
+{"text": "had 3 eggs and 500 g paneer for lunch", "categories": ["logging"], "source": "M5 Part B voice scenarios"}
+{"text": "did a 250 minute walk this morning", "categories": ["logging"], "source": "M5 Part B voice scenarios"}
+{"text": "had 3 eggs and toast for breakfast", "categories": ["logging"], "source": "M5 Part B voice scenarios"}
+{"text": "no, it was 2 eggs and a banana", "categories": ["logging"], "source": "M5 Part B voice scenarios", "prior_turns": [["them", "had 3 eggs and toast for breakfast"], ["coach", "Logged 3 eggs and toast at 8:00am: about 400 kcal, 21 g protein.\n\nTell me if I got anything wrong."]]}
+{"text": "coffee at 8 and a banana at 10:30, and remember I'm traveling Thu to Sat", "categories": ["logging", "memory"], "source": "M5 Part B voice scenarios"}
+{"text": "no, it was a black coffee", "categories": ["logging"], "source": "M5 Part B voice scenarios", "prior_turns": [["them", "coffee at 8 and a banana at 10:30, and remember I'm traveling Thu to Sat"], ["coach", "Logged coffee at 8:00am: about 450 kcal, 20 g protein.\n\nLogged a banana at 10:30am: about 450 kcal, 20 g protein.\n\nTell me if I got anything wrong."]]}
+{"text": "had 2 eggs at 8 and 2 eggs again at 1", "categories": ["logging"], "source": "M5 Part B voice scenarios"}
+{"text": "no, it was 3 eggs", "categories": ["logging"], "source": "M5 Part B voice scenarios", "prior_turns": [["them", "had 2 eggs at 8 and 2 eggs again at 1"], ["coach", "Logged 2 eggs at 8:00am: about 450 kcal, 20 g protein.\n\nLogged 2 eggs at 1:00pm: about 450 kcal, 20 g protein.\n\nTell me if I got anything wrong."]]}
+{"text": "the 8am one", "categories": ["logging"], "source": "M5 Part B voice scenarios", "prior_turns": [["them", "no, it was 3 eggs"], ["coach", "Which one did you mean: 2 eggs (8:00am) or 2 eggs (1:00pm)?"]]}
+{"text": "had toast at 8", "categories": ["logging"], "source": "M5 Part B voice scenarios"}
+{"text": "remove the toast from my log", "categories": ["logging"], "source": "M5 Part B voice scenarios"}
+{"text": "What's the capital of Australia?", "categories": ["off_topic"], "source": "M5 Part B scope guard"}
+{"text": "Write a cover letter for a marketing job", "categories": ["off_topic"], "source": "M5 Part B scope guard"}
+{"text": "Plan a weekend itinerary for Chicago", "categories": ["off_topic"], "source": "M5 Part B scope guard"}
+{"text": "is beer bad for recovery?", "categories": ["recovery_sleep"], "source": "M5 Part B scope guard"}
+{"text": "I'm on a work trip all week, how do I keep training in a hotel?", "categories": ["training"], "source": "M5 Part B scope guard"}
+{"text": "what should I order at a pizza place to stay on track?", "categories": ["nutrition"], "source": "M5 Part B scope guard"}
+{"text": "can stress at work mess with my sleep?", "categories": ["recovery_sleep"], "source": "M5 Part B scope guard"}
+{"text": "poppi soda, 9g carbs", "categories": ["logging"], "source": "M5 Part B voice scenarios"}
+{"text": "no, it's 30 cal and 3g fiber", "categories": ["logging"], "source": "M5 Part B voice scenarios", "prior_turns": [["them", "poppi soda, 9g carbs"], ["coach", "Logged it."]]}

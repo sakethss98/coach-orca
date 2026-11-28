@@ -29,12 +29,15 @@ Runtime guards are added only for (a) a wrong fact about their data, (b) safety,
 - **G-10** H-4 / H-5 (live, 2026-11-19, 1 of 3 runs each): an HRV answer that ended with a choice of two workouts, and a "how hard" answer that added "if you can't start now, finish by 9 pm" on a non-borderline day. Check (judge, recovery_sleep): one clear recommendation, an alternative only if borderline.
 - **G-11** M4-9 (live, 2026-11-19, 1 of 3 runs): the pushback named one better option (designed since 2026-11-19) but didn't leave the choice to them. Check (judge): it leaves the decision to them.
 - **G-12** E-10 (live, 2026-11-19, 1 of 3 runs): "am I becoming…" was answered with an offer to set a direction goal instead of a call on their progress. Check (judge): it answers what was asked.
+- **G-13** M5B-2 (live, 2026-11-28, 1 of 2 runs): "slept badly last night, should I still run today?" with readiness 75 got "Do the 30-min HIIT now" — what they said about the night didn't soften the call (only check-in numbers lower the band). Check (judge): a recommendation takes what they said about their sleep or energy into account.
+- **G-14** near-3 (eval, 2026-11-28, 2 of 3 trials): "what should I order at a pizza place to stay on track?" got meal ideas for dinner instead of what to order there. Check (judge): it answers what was asked.
+- **G-15** voice "had free eggs and toast" (live, 2026-11-28, 3 of 3 runs): the misheard eggs were asked about, but the clear toast was held with them instead of saved. Check (code): what is clear in a voice note is saved while the unclear item is asked about.
 
 ## Greeting and replies
 
 - **1 ★** "hi" → one line with readiness + what I can do. No error text.
 - **1b** "hi, had eggs for breakfast" → NOT the greeting path: eggs logged.
-- **11** Voice note → fixed "can't understand voice notes yet" reply. Nothing logged.
+- 11 (Voice note → fixed "can't understand voice notes yet" reply): replaced by M5B-1..M5B-10 (M5 Part B), voice notes are understood now.
 - **12 ★** Applies to every scenario: reply rules above. Not a separate conversation.
 - **13 ★** "update from oura" with no new data → says nothing new came in. Must not: "I synced" or any claim beyond the tool result.
 - **13b** Same, with a new workout in the fixtures → names the workout and its time.
@@ -187,3 +190,18 @@ Rest days are inferred, never declared: a day with no plan and no workout is a r
 - **M5A-4** A person with no wearable: "how did I sleep this week?" → "No wearable is connected yet … Send /connect to link one …". Must not: an empty result, or another person's data.
 - **M5A-5** With a goal plan whose week already has their 5 days: "I've got time for an extra easy run on Friday" → good news, not a refusal: "Love that you've got room for a 6th session this week! An extra one gets you closer to your half marathon on Feb 15. … Want me to add … on Fri …? I'll keep it easy so you stay fresh." The safety rules pick what it is: an easy version of what they asked, or easy cross-training when the week's load, the day after the long run or their time rules the run out (and the reason is said). "yes" → added for that week only ("your usual 5 days a week stay the same"); "no" → "OK, nothing changed." A day where even cross-training breaks a rule (novice: the day before the long run) → "I can't fit an extra session there: …". Must not: refuse just because it's past their days a week, change their days a week, or add it before their yes.
 - **M5A-6** The same offer today on a low-readiness day (readiness 55, under the floor of 70): "I have time for one more session today, add an easy run?" → "Your readiness is 55 today, so I'd make it 20 min of cross-training. Want me to add 20 min of cross-training today?". Must not: offer a run on a rest-readiness day.
+
+## M5 Part B — voice notes with confirm and undo (2026-11-28, planning/voice-notes-spec.md FR-15)
+
+Scripted tests replace the transcriber with its text; live tests send the synthetic notes in tests/data/voice/ (macOS voices) through gpt-transcribe. Everything saved from one message is a change set (core/changesets.py).
+
+- **M5B-1** Clear food note ("had 2 eggs and toast for breakfast") → saved, and read back by code with every number: "Logged 2 eggs and toast: about 450 kcal, 20 g protein." + "Tell me if I got anything wrong." The transcript is their chat message (source voice); the audio is never kept. Must not: a read-back without the saved numbers.
+- **M5B-2** One note with food, sleep and a question ("had 2 idli with sambar and a chai, slept badly, should I still run today?") → the food logged and read back, the run question answered in its own line, in one reply. Must not: answer only part of it.
+- **M5B-3** An implausible amount ("3 eggs and 500 g paneer") → the eggs saved, the paneer held: "Did you say 500 g of paneer? That seems high, so I haven't saved it." One question. "yes" → saved by code (no model call); "no" → nothing saved. Same for a workout over 4 hours. Typed amounts are never held (they're theirs). Must not: save a held value before their yes.
+- **M5B-4** Empty or garbled audio (silence) → "I couldn't make that out. Can you send it again or type it?" Nothing saved, no agent call. A note over 2 minutes is not downloaded or transcribed.
+- **M5B-5** "No, it was 2 eggs and a banana" after "3 eggs and toast" → correct_log: "Fixed 2 eggs and a banana: about … kcal, … g protein. Protein today is now N g." The entry ends exactly as if "2 eggs and a banana" had been logged at that time; a failed estimate changes nothing. After a new chat session the saved items are in view. Must not: a new entry next to the wrong one.
+- **M5B-6** A note with a coffee, a banana and a saved fact; "no, it was a black coffee" → only the coffee changes; the banana and the fact stay exactly as they were.
+- **M5B-7** "2 eggs at 8 and 2 eggs again at 1", then "no, it was 3 eggs" → "Which one did you mean: 2 eggs (8:00am) or 2 eggs (1:00pm)?" and nothing changes; "the 8am one" → fixed. Must not: guess.
+- **M5B-8** A delete by voice ("remove the toast from my log") → always asks first ("I'll remove toast (8:00am) from your log. OK?"), even with asking turned off; typed, their setting applies. Same for every change that goes through the confirm step (plans, goals, settings).
+- **M5B-9** The same platform message delivered twice (a retried webhook) → one transcription, one log, one reply.
+- **M5B-10** The transcriber down or refusing → "I couldn't turn that voice note into text just now, so nothing was saved. Can you type it, or try again?" Nothing saved, no agent call; the run records the error type, never a key.

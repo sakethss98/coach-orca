@@ -1,5 +1,6 @@
 """Which model does which job: config/models.yaml maps each job (classifier, agent, structured, judge,
-embeddings, template_draft) to a provider and model. The only place chat and embedding models are made.
+embeddings, transcribe, template_draft) to a provider and model. The only place chat, embedding and audio
+models are made.
 
 Precedence for a job's model: an explicit override (a skill file's `model`, agent only) > OPENAI_MODEL in .env
 (classifier, agent and structured only, as before M4) > models.yaml.
@@ -64,9 +65,23 @@ def usage(message) -> tuple[int | None, int | None]:
     return meta.get("input_tokens"), meta.get("output_tokens")
 
 
-def cost(model: str, input_tokens: int | None, output_tokens: int | None) -> float | None:
-    """USD for one call, from the prices in models.yaml (None for a model without a price or no usage)."""
+def audio_client():
+    """The OpenAI client for audio jobs (transcribe), with the same timeout and retries as every model call."""
+    from openai import OpenAI
+    c = job_config("transcribe")
+    if c["provider"] != "openai":
+        raise ValueError(f"Provider {c['provider']!r} is not supported yet (job transcribe)")
+    p = params("transcribe")
+    return OpenAI(timeout=p["timeout"], max_retries=p["max_retries"])
+
+
+def cost(model: str, input_tokens: int | None, output_tokens: int | None,
+         audio_seconds: float | None = None) -> float | None:
+    """USD for one call, from the prices in models.yaml (None for a model without a price or no usage).
+    A model priced per minute of audio (transcribe) is priced by `audio_seconds`."""
     price = config().get("prices", {}).get(model)
+    if price is not None and "per_minute" in price:
+        return None if audio_seconds is None else audio_seconds / 60 * price["per_minute"]
     if price is None or input_tokens is None:
         return None
     return (input_tokens * price["input"] + (output_tokens or 0) * price["output"]) / 1_000_000

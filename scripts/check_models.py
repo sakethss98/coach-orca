@@ -51,6 +51,22 @@ def check_embeddings() -> bool:
     return True
 
 
+SAMPLE_NOTE = Path(__file__).resolve().parent.parent / "tests" / "data" / "voice" / "clear_food.m4a"   # synthetic
+
+
+def check_transcribe() -> bool:
+    from core import users, voice
+    model = models.model_name("transcribe")
+    started = time.perf_counter()
+    try:
+        text = voice.transcribe(users.default(), SAMPLE_NOTE.read_bytes(), SAMPLE_NOTE.name, 2)
+    except voice.Unavailable as e:
+        print(f"{'transcribe':<15} {model:<24} FAILED ({e})")
+        return False
+    print(f"{'transcribe':<15} {model:<24} ok  {text!r}  {round((time.perf_counter() - started) * 1000)} ms")
+    return True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--demo", action="store_true", help="log the check runs to demo.db")
@@ -58,11 +74,14 @@ def main() -> None:
     if args.demo:
         db.set_db_path(DEMO_DB_PATH)
     db.init_db()
-    jobs = [j for j in models.config()["jobs"] if j != "embeddings"]
-    results = [check_chat(job) for job in jobs] + [check_embeddings()]
-    print("\nPrices (USD per 1M tokens, input / output), config/models.yaml:")
+    jobs = [j for j in models.config()["jobs"] if j not in ("embeddings", "transcribe")]
+    results = [check_chat(job) for job in jobs] + [check_embeddings(), check_transcribe()]
+    print("\nPrices (USD per 1M tokens, input / output; or per minute of audio), config/models.yaml:")
     for model, price in models.config()["prices"].items():
-        print(f"  {model:<24} {price['input']:>6} / {price['output']}")
+        if "per_minute" in price:
+            print(f"  {model:<24} {price['per_minute']} per minute")
+        else:
+            print(f"  {model:<24} {price['input']:>6} / {price['output']}")
     sys.exit(0 if all(results) else 1)
 
 

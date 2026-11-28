@@ -22,12 +22,17 @@ jobs:
   embeddings:                   # the GSSI index (M4 Part D)
     provider: openai
     model: text-embedding-3-small
+  transcribe:                   # voice notes to text (M5 Part B, core/voice.py); checked on OpenAI's model list
+    provider: openai            # 2026-11-28: gpt-transcribe, the recommended speech-to-text model (whisper-1 and the
+    model: gpt-transcribe       # gpt-4o transcribe models shut down Feb 26, 2027). No confidence score is returned.
   template_draft:               # declared for later (AI-drafted program templates); unused in M4
     provider: openai
     model: gpt-5-mini
 
-# USD per 1M tokens, standard tier, from developers.openai.com/api/docs/pricing (checked 2026-11-08).
+# USD per 1M tokens, standard tier, from developers.openai.com/api/docs/pricing (checked 2026-11-08);
+# per_minute = USD per minute of audio (gpt-transcribe: its model page, checked 2026-11-28).
 prices:
+  gpt-transcribe: {per_minute: 0.0045}
   gpt-5-mini: {input: 0.25, output: 2.00}
   gpt-5: {input: 1.25, output: 10.00}
   gpt-5-nano: {input: 0.05, output: 0.40}

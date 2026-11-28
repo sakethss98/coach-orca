@@ -1,0 +1,10 @@
+# Voice notes (M5 Part B, core/voice.py). Every value here is ours.
+max_seconds: 120                 # a longer note is not transcribed: they're asked for a shorter one or text
+correction_window_hours: 24      # "no, it's X" corrects what was saved from one of their messages this recent
+keywords: [HIIT, Oura, Whoop, readiness]   # words the transcriber is told to expect (+ their most-logged foods)
+food_keywords: 10                # how many of their most-logged foods (30 days) are added to the keywords
+plausible:                       # in a voice note, a value past these is asked about and not saved
+  item_calories: 1200            # one food item (500 g of paneer is about 1,600 kcal)
+  item_protein_g: 80
+  item_grams: 1000
+  workout_minutes: 240

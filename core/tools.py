@@ -18,9 +18,10 @@ from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
+from pydantic import BaseModel, Field
 
 from connectors.health import NOT_CONNECTED, Health
-from core import changes, db, history, memory, reply_rules, score, users
+from core import changes, changesets, db, history, memory, reply_rules, score, users
 from core.day import day_of
 from core.labels import clock
 from core.timeparse import resolve_dates, resolve_past_day, resolve_range
@@ -54,13 +55,19 @@ class Turn:
     day: date
     session_id: int | None
     use_fixtures: bool
+    source: str = "text"        # "voice": their message is a transcribed voice note (core/voice.py)
+
+    @property
+    def voice(self) -> bool:
+        return self.source == "voice"
 
 
 def turn(config: RunnableConfig) -> Turn:
     c = config["configurable"]
     user = users.get(c["user_id"])
     now = datetime.fromisoformat(c["now"])
-    return Turn(user, now, day_of(user, now), c.get("session_id"), bool(c.get("use_fixtures")))
+    return Turn(user, now, day_of(user, now), c.get("session_id"), bool(c.get("use_fixtures")),
+                c.get("source") or "text")
 
 
 # A tool argument of this type receives the conversation so far (hidden from the model).
@@ -127,6 +134,7 @@ def remember(fact: str, kind: str, start_text: str | None, end_text: str | None,
                             "reason": "the dates can't be read, so nothing was saved"})
         start, end = dates
     fact_row = memory.remember(t.user, fact, kind, start, end, keep_light)
+    changesets.record(t.user, t.now, "memory", fact_row["id"], None, fact_row)
     return as_json({"saved": True, "id": fact_row["id"], "fact": memory.describe(fact_row),
                     **({"workouts_kept_light": True} if fact_row["intensity_cap"] else {})})
 
@@ -376,10 +384,58 @@ def _asked_in_this_turn(messages: list) -> bool:
                for m in messages[last_human + 1:])
 
 
+# --- fixing what was saved from one message ("no, it's X") ---------------------------------------
+
+class Fix(BaseModel):
+    kind: Literal["food", "workout", "fact"]
+    id: int = Field(description="the id of the saved food entry, workout or fact (from its tool result, or the "
+                                "saved items listed for their latest message)")
+    new_text: str | None = Field(None, description="food only: what they really had, in full, from their "
+                                                   "first words and the correction (\"2 eggs and a banana\"), "
+                                                   "or null when only numbers change")
+    undo: bool = Field(False, description="true when it shouldn't have been saved at all")
+    calories: float | None = None
+    protein_g: float | None = None
+    carbs_g: float | None = None
+    fiber_g: float | None = None
+    caffeine_mg: float | None = None
+
+
+@access(WRITE)
+@tool(response_format="content_and_artifact")
+def correct_log(fixes: list[Fix], state: Messages, config: RunnableConfig,
+                add_food: list[str] | None = None) -> tuple[str, dict]:
+    """Fix what you saved from one of their recent messages when they say you got it wrong ("no, it's 2 eggs and a
+    banana", "that's not what I said, it was 200 g", "I didn't say toast"). Everything is fixed at once: what they
+    didn't correct stays as it was, and the totals are worked out again. fixes: one per saved item they correct.
+    add_food: food from that message that wasn't saved, in their words, or null. Calories, protein_g, carbs_g,
+    fiber_g, caffeine_mg in a fix: only numbers they stated. The text is sent to them as is."""
+    t = turn(config)
+    found = changesets.correct(t, [_fix_args(f) for f in fixes], list(add_food or []), _last_human_text(state))
+    if "text" not in found:
+        return as_json(found), {}
+    facts = {k: v for k, v in found.items() if k != "text"} | {"sent_as_is": True}
+    return as_json(facts), {"verbatim": found["text"]}
+
+
+FIX_NUMBERS = ("calories", "protein_g", "carbs_g", "fiber_g", "caffeine_mg")
+
+
+def _fix_args(fix) -> dict:
+    """A Fix as changesets.correct reads it: the stated numbers under "numbers"."""
+    f = (fix if isinstance(fix, Fix) else Fix(**fix)).model_dump()
+    return {**{k: v for k, v in f.items() if k not in FIX_NUMBERS}, "numbers": {k: f[k] for k in FIX_NUMBERS}}
+
+
+def _last_human_text(messages: list) -> str:
+    return next((str(m.content) for m in reversed(messages) if isinstance(m, HumanMessage)), "")
+
+
 CORE_TOOLS = [remember, forget, list_memory, get_today, get_score, refresh_health, health_range, day_summary,
-              set_ask_before_changes]
+              set_ask_before_changes, correct_log]
 CONFIRM_TOOL = confirm_change      # offered only while a change waits for their yes (agent.turn_setup)
 CORE_HELP = ['"remember I eat eggs", "forget that", "what do you know about me?"',
              '"how\'s my day?": your score so far, against your own recent average',
-             '"what\'s left to eat today?", "update from Oura"']
+             '"what\'s left to eat today?", "update from Oura"',
+             'a voice note instead of typing; "no, it was 2 eggs and a banana" fixes what I saved']
 

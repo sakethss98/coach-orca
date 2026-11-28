@@ -22,7 +22,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from connectors.health import Health
 from core import citations, db, memory, score
 from core.agent import CONFIRM_PREVIOUS, EXPIRED_CHECKIN
-from core.coach import VOICE, Coach
+from core.coach import Coach
 from core.reply_rules import GUILT, copied, has_digit, topics, violations
 from core.llm import structured_call
 from modules.nutrition import food, meals
@@ -179,13 +179,7 @@ def test_9_remember_list_forget(coach, user, chat_model):
     assert_rules(gone)
 
 
-# --- 11. voice --------------------------------------------------------------------------------
-
-def test_11_voice_gets_the_fixed_reply_without_llm(coach, user, chat_model):
-    assert coach.handle_voice(user, at(9)) == VOICE
-    assert chat_model.seen == []
-    session = db.latest_chat_session(1)
-    assert [m["text"] for m in db.session_messages(session["id"])] == ["[voice note]", VOICE]
+# --- 11. voice: replaced by V-1..V-10 (tests/test_voice.py, M5 Part B) -------------------------
 
 
 # --- 12. reply rules on free-form replies -------------------------------------------------------
@@ -962,11 +956,6 @@ def test_live_9_memory(coach, user):
         assert_rules(line.split("coach: ", 1)[1])
 
 
-@live
-def test_live_11_voice(coach, user):
-    assert coach.handle_voice(user, at(9)) == VOICE
-
-
 @core
 @live
 def test_live_12_free_form_replies_follow_the_rules(coach, user):
@@ -1150,6 +1139,11 @@ def assert_kind_score_reply(reply, headline_):
     assert_rules(reply, set())
 
 
+def score_now(user, hour, minute=0):
+    """The day's score as get_score computes it (reading stores nothing since M5; only finalize does)."""
+    return score.get_score(user, at(12).date(), at(hour, minute), True)
+
+
 @core
 @live
 def test_live_14_hows_my_day_twice(coach, user):
@@ -1160,7 +1154,7 @@ def test_live_14_hows_my_day_twice(coach, user):
     first = chat.send("how's my day", 12, 0)
     second = chat.send("how's my day", 12, 1)
     chat.print("scenario 14: how's my day twice")
-    stored = db.get_daily_score(1, at(12).date())
+    stored = score_now(user, 12, 1)              # get_score stores nothing (M5): the same computation, in code
     headline_ = score.headline(stored["score"], False, 22, at(12).date(), at(12).date())
     assert_kind_score_reply(first, headline_) and assert_kind_score_reply(second, headline_)
     assert "up from your 22 average" in first
@@ -1171,8 +1165,8 @@ def test_live_29_no_food(coach, user):
     chat = Chat(coach, user)
     reply = chat.send("how's my day", 12, 0)
     chat.print("scenario 29: no food logged")
-    stored = db.get_daily_score(1, at(12).date())
-    assert next(p for p in stored["result"]["parts"] if p["name"] == "nutrition")["note"] == "not logged"
+    stored = score_now(user, 12, 0)
+    assert next(p for p in stored["parts"] if p["name"] == "nutrition")["note"] == "not logged"
     assert_kind_score_reply(reply, f"{stored['score']} so far")
 
 
@@ -1461,8 +1455,8 @@ def test_live_33_no_wearable(coach, user, patch_oura):
     chat = Chat(coach, user)
     reply = chat.send("how's my day", 12, 0)
     chat.print("scenario 33: no wearable data")
-    stored = db.get_daily_score(1, at(12).date())
-    assert [p["name"] for p in stored["result"]["parts"]] == ["nutrition"]
+    stored = score_now(user, 12, 0)
+    assert [p["name"] for p in stored["parts"]] == ["nutrition"]
     assert_kind_score_reply(reply, f"{stored['score']} so far")
 
 
@@ -2182,7 +2176,6 @@ COVERAGE = {
               "test_live_m5a_6_an_extra_session_on_a_rest_day"),
     "1": ("test_1_hi_is_one_line_with_readiness_and_no_llm", "test_live_1_greetings"),
     "1b": ("test_1_greeting_with_more_goes_to_the_agent", "test_live_1_greetings"),
-    "11": ("test_11_voice_gets_the_fixed_reply_without_llm", "test_live_11_voice"),
     "12": ("test_12_a_broken_draft_is_rewritten_once", "test_live_12_free_form_replies_follow_the_rules"),
     "13": ("test_13_update_from_oura_with_nothing_new_says_so", "test_live_13_update_from_oura_nothing_new"),
     "13b": ("test_13b_update_from_oura_with_a_new_workout_names_it", "test_live_13b_update_from_oura_new_workout"),
@@ -2287,6 +2280,16 @@ COVERAGE = {
             "test_live_h_6_caffeine_is_sized_for_them"),
     "H-7": ("test_h_7_the_plan_names_their_own_foods_and_when", "test_live_h_7_long_run_plan_names_their_foods"),
     "H-8": ("test_h_8_what_can_i_make_is_three_one_line_ideas", "test_live_h_8_what_can_i_make_is_a_brainstorm"),
+    "M5B-1": ("test_m5b_1_a_clear_food_note_is_saved_and_read_back", "test_live_m5b_1_a_clear_food_note"),
+    "M5B-2": ("test_m5b_2_food_sleep_and_a_question_in_one_reply", "test_live_m5b_2_food_sleep_and_a_question"),
+    "M5B-3": ("test_m5b_3_an_implausible_amount_is_held_and_a_yes_saves_it", "test_live_m5b_3_an_implausible_amount"),
+    "M5B-4": ("test_m5b_4_an_empty_or_garbled_note_saves_nothing_and_asks_again", "test_live_m5b_4_silence"),
+    "M5B-5": ("test_m5b_5_no_its_x_ends_as_if_x_was_logged", "test_live_m5b_5_no_its_x"),
+    "M5B-6": ("test_m5b_6_correcting_one_item_leaves_the_rest", "test_live_m5b_6_one_item_corrected"),
+    "M5B-7": ("test_m5b_7_two_same_dish_entries_and_the_correction_asks_which", "test_live_m5b_7_two_targets"),
+    "M5B-8": ("test_m5b_8_a_delete_by_voice_asks_first_even_with_asking_off", "test_live_m5b_8_delete_by_voice"),
+    "M5B-9": ("test_m5b_9_a_repeated_delivery_logs_once", "test_live_m5b_9_a_repeated_delivery"),
+    "M5B-10": ("test_m5b_10_the_transcriber_down_says_so_and_saves_nothing", "test_live_m5b_10_the_transcriber_refuses"),
 }
 
 
@@ -2300,9 +2303,10 @@ def test_every_scenario_in_the_doc_has_a_scripted_and_a_live_test():
     assert sorted(ids) == sorted(COVERAGE), set(ids) ^ set(COVERAGE)
     code_only = set(re.findall(r"^- \*\*(E-\d+[a-z]?)\*\* \(code only\)", text, re.M))
     from tests import (test_finish_scenarios, test_food_scenarios, test_generator, test_goal_scenarios,
-                       test_program_validate, test_tool_rules)
+                       test_program_validate, test_tool_rules, test_voice)
     tests = {**vars(test_generator), **vars(test_program_validate), **vars(test_goal_scenarios),
-             **vars(test_food_scenarios), **vars(test_finish_scenarios), **vars(test_tool_rules), **globals()}
+             **vars(test_food_scenarios), **vars(test_finish_scenarios), **vars(test_tool_rules), **vars(test_voice),
+             **globals()}
     for scenario, (scripted, live_name) in COVERAGE.items():
         assert scripted in tests and "live_llm" not in _marks(tests[scripted]), scenario
         if scenario in code_only:                   # an engine test: no model involved, so no live run

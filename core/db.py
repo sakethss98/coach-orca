@@ -151,7 +151,8 @@ CREATE TABLE IF NOT EXISTS messages (
     chat_session_id  INTEGER NOT NULL,
     ts               TEXT NOT NULL,
     role             TEXT NOT NULL,      -- user / assistant
-    text             TEXT NOT NULL
+    text             TEXT NOT NULL,      -- a voice note is kept as its transcript (the audio never is)
+    source           TEXT                -- voice for a transcribed voice note, else NULL (typed)
 );
 
 CREATE TABLE IF NOT EXISTS oura_cache (
@@ -292,7 +293,8 @@ CREATE TABLE IF NOT EXISTS runs (
     job          TEXT,                   -- config/models.yaml job: classifier / agent / structured / judge ...
     input_tokens  INTEGER,
     output_tokens INTEGER,
-    latency_ms    INTEGER
+    latency_ms    INTEGER,
+    audio_seconds REAL                   -- transcribe runs: the note's length (priced per minute)
 );
 
 -- M5: one row per user and wearable. Tokens are encrypted (core/crypto.py). Oura refresh tokens are single-use,
@@ -309,6 +311,36 @@ CREATE TABLE IF NOT EXISTS wearable_connections (
     last_error    TEXT,                  -- the error type only, never a message with a url in it
     updated_at    TEXT NOT NULL,
     PRIMARY KEY (user_id, source)
+);
+
+-- M5 Part B: each platform message is handled once (a retried webhook can't log twice).
+CREATE TABLE IF NOT EXISTS inbound_seen (
+    user_id     INTEGER NOT NULL,
+    channel     TEXT NOT NULL,           -- telegram
+    message_id  TEXT NOT NULL,           -- the platform's id
+    seen_at     TEXT NOT NULL,
+    PRIMARY KEY (user_id, channel, message_id)
+);
+
+-- M5 Part B: everything saved from one of their messages (food, workouts, facts) shares a change set, with each
+-- row's state before and after, so "no, it's X" reverts and re-applies it in one transaction (core/changesets.py).
+CREATE TABLE IF NOT EXISTS change_sets (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER NOT NULL,
+    message_id    INTEGER,               -- messages.id of their message that caused the writes
+    source        TEXT,                  -- voice / NULL (typed)
+    created_at    TEXT NOT NULL,         -- when their message came in (local)
+    corrected_at  TEXT                   -- the latest correction of it
+);
+
+CREATE TABLE IF NOT EXISTS change_items (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL,
+    set_id       INTEGER NOT NULL,
+    table_name   TEXT NOT NULL,          -- food_log / manual_workouts / memory
+    row_id       INTEGER NOT NULL,
+    before_json  TEXT,                   -- NULL: the row was added by this message
+    after_json   TEXT                    -- NULL: the row is gone (undone by a correction)
 );
 
 -- Their own coaching rules on top of their rules file (user_settings.goals_path): diet, rest days, caps.
@@ -608,6 +640,8 @@ def _m4_migrate(conn, steps: list[str]) -> None:
 
 
 SETTINGS_M5_COLUMNS = {"ask_before_changes": "INTEGER NOT NULL DEFAULT 1", "wearable": "TEXT", "ical_url_enc": "TEXT"}
+# Part B columns: (table, column, type)
+M5_COLUMNS = [("messages", "source", "TEXT"), ("runs", "audio_seconds", "REAL")]
 
 
 def _m5_steps(conn) -> list[str]:
@@ -617,6 +651,8 @@ def _m5_steps(conn) -> list[str]:
         steps.append("user_settings.ask_before_changes/wearable/ical_url_enc")
     if "tokens" in tables:
         steps.append("tokens -> wearable_connections")
+    steps += [f"{table}.{column}" for table, column, _ in M5_COLUMNS
+              if table in tables and column not in _columns(conn, table)]
     return steps
 
 
@@ -633,6 +669,9 @@ def _m5_migrate(conn, steps: list[str]) -> None:
         url = env_optional("GCAL_ICAL_URL")
         conn.execute("UPDATE user_settings SET wearable = 'oura', ical_url_enc = ? WHERE user_id = 1",
                      (crypto.encrypt(url) if url else None,))
+    for table, column, kind in M5_COLUMNS:
+        if f"{table}.{column}" in steps:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
     if "tokens" in _tables(conn):
         row = conn.execute("SELECT * FROM tokens WHERE id = 1").fetchone()
         if row:
@@ -1272,10 +1311,125 @@ def chat_thread_exists(thread_id: str) -> bool:
         return conn.execute("SELECT 1 FROM chat_sessions WHERE thread_id = ?", (thread_id,)).fetchone() is not None
 
 
-def add_message(user_id: int, chat_session_id: int, ts: datetime, role: str, text: str) -> None:
+def add_message(user_id: int, chat_session_id: int, ts: datetime, role: str, text: str,
+                source: str | None = None) -> int:
+    row = {"user_id": user_id, "chat_session_id": chat_session_id, "ts": _iso(ts), "role": role, "text": text}
+    if source is not None:              # voice only (a database not yet migrated still logs typed messages)
+        row["source"] = source
     with connect() as conn:
-        conn.execute("INSERT INTO messages (user_id, chat_session_id, ts, role, text) VALUES (?, ?, ?, ?, ?)",
-                     (user_id, chat_session_id, _iso(ts), role, text))
+        cur = conn.execute(f"INSERT INTO messages ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                           list(row.values()))
+    return cur.lastrowid
+
+
+def latest_user_message(user_id: int) -> dict | None:
+    """Their newest message (the one being answered while its tools run)."""
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM messages WHERE user_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1",
+                           (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+# --- inbound messages seen (a platform message is handled once) ---------------
+
+def first_delivery(user_id: int, channel: str, message_id: str) -> bool:
+    """True the first time this platform message arrives; False for a repeat (a retried webhook)."""
+    with connect() as conn:
+        cur = conn.execute("INSERT OR IGNORE INTO inbound_seen (user_id, channel, message_id, seen_at) "
+                           "VALUES (?, ?, ?, ?)", (user_id, channel, str(message_id), _stamp()))
+    return cur.rowcount == 1
+
+
+# --- change sets (what one message saved, for "no, it's X") -------------------
+
+CHANGE_TABLES = {"food_log", "manual_workouts", "memory"}
+
+
+def change_set_for(user_id: int, message: dict | None, created_at: datetime) -> int:
+    """The change set of this message of theirs (made the first time something is saved from it)."""
+    with connect() as conn:
+        if message is not None:
+            row = conn.execute("SELECT id FROM change_sets WHERE user_id = ? AND message_id = ?",
+                               (user_id, message["id"])).fetchone()
+            if row:
+                return row["id"]
+        cur = conn.execute("INSERT INTO change_sets (user_id, message_id, source, created_at) VALUES (?, ?, ?, ?)",
+                           (user_id, message["id"] if message else None, message.get("source") if message else None,
+                            _iso(created_at)))
+    return cur.lastrowid
+
+
+def add_change_item(user_id: int, set_id: int, table: str, row_id: int, before: dict | None,
+                    after: dict | None) -> None:
+    if table not in CHANGE_TABLES:
+        raise ValueError(f"change sets don't cover {table}")
+    with connect() as conn:
+        conn.execute("INSERT INTO change_items (user_id, set_id, table_name, row_id, before_json, after_json) "
+                     "VALUES (?, ?, ?, ?, ?, ?)", (user_id, set_id, table, row_id,
+                                                   None if before is None else json.dumps(before, default=str),
+                                                   None if after is None else json.dumps(after, default=str)))
+
+
+def change_sets_since(user_id: int, since: datetime) -> list[dict]:
+    """Change sets made at `since` or later, newest first, each with its items
+    ({"table", "row_id", "before", "after"}, in the order saved) and its message's text."""
+    with connect() as conn:
+        sets = conn.execute("SELECT s.*, m.text AS message_text, m.chat_session_id FROM change_sets s LEFT JOIN messages m "
+                            "ON m.id = s.message_id WHERE s.user_id = ? ORDER BY s.id DESC", (user_id,)).fetchall()
+        found = []
+        for s in sets:
+            if datetime.fromisoformat(s["created_at"]) < since:
+                continue
+            items = conn.execute("SELECT * FROM change_items WHERE set_id = ? ORDER BY id", (s["id"],)).fetchall()
+            found.append({**dict(s), "items": [
+                {"id": i["id"], "table": i["table_name"], "row_id": i["row_id"],
+                 "before": json.loads(i["before_json"]) if i["before_json"] else None,
+                 "after": json.loads(i["after_json"]) if i["after_json"] else None} for i in items]})
+    return found
+
+
+def apply_correction(user_id: int, set_id: int, ops: list[dict], corrected_at: datetime) -> dict[int, int]:
+    """One transaction: every op, then the change set's items say what each row is now. Ops:
+    {"op": "update", "table", "id", "fields", "item"}, {"op": "delete", "table", "id", "item"},
+    {"op": "restore", "table", "id", "fields" (the before state), "item"}, {"op": "insert", "table", "row"}.
+    Returns {op index: new row id} for inserts. Nothing is changed if any op fails."""
+    new_ids = {}
+    with connect() as conn:
+        for n, op in enumerate(ops):
+            table = op["table"]
+            if table not in CHANGE_TABLES:
+                raise ValueError(f"change sets don't cover {table}")
+            if op["op"] in ("update", "restore"):
+                fields = {k: v for k, v in op["fields"].items() if k not in ("id", "user_id")}
+                conn.execute(f"UPDATE {table} SET {', '.join(f'{k} = ?' for k in fields)} WHERE user_id = ? AND id = ?",
+                             (*fields.values(), user_id, op["id"]))
+                after = dict(conn.execute(f"SELECT * FROM {table} WHERE id = ?", (op["id"],)).fetchone())
+                conn.execute("UPDATE change_items SET after_json = ? WHERE id = ?",
+                             (json.dumps(after, default=str), op["item"]))
+            elif op["op"] == "delete":
+                conn.execute(f"DELETE FROM {table} WHERE user_id = ? AND id = ?", (user_id, op["id"]))
+                conn.execute("UPDATE change_items SET after_json = NULL WHERE id = ?", (op["item"],))
+            elif op["op"] == "insert":
+                row = {**op["row"], "user_id": user_id}
+                cur = conn.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                                   list(row.values()))
+                new_ids[n] = cur.lastrowid
+                after = dict(conn.execute(f"SELECT * FROM {table} WHERE id = ?", (cur.lastrowid,)).fetchone())
+                conn.execute("INSERT INTO change_items (user_id, set_id, table_name, row_id, before_json, after_json) "
+                             "VALUES (?, ?, ?, ?, NULL, ?)", (user_id, set_id, table, cur.lastrowid,
+                                                              json.dumps(after, default=str)))
+            else:
+                raise ValueError(op["op"])
+        conn.execute("UPDATE change_sets SET corrected_at = ? WHERE id = ?", (_iso(corrected_at), set_id))
+    return new_ids
+
+
+def current_row(table: str, user_id: int, row_id: int) -> dict | None:
+    if table not in CHANGE_TABLES:
+        raise ValueError(f"change sets don't cover {table}")
+    with connect() as conn:
+        row = conn.execute(f"SELECT * FROM {table} WHERE user_id = ? AND id = ?", (user_id, row_id)).fetchone()
+    return dict(row) if row else None
 
 
 def previous_session_last_message(user_id: int, chat_session_id: int) -> dict | None:
@@ -1415,15 +1569,16 @@ def undo_last(user_id: int) -> dict | None:
 # --- LLM run traces ---------------------------------------------------------
 
 def log_run(kind: str, model: str, input_data, output_data, user_id: int | None = None, job: str | None = None,
-            input_tokens: int | None = None, output_tokens: int | None = None, latency_ms: int | None = None) -> None:
+            input_tokens: int | None = None, output_tokens: int | None = None, latency_ms: int | None = None,
+            audio_seconds: float | None = None) -> None:
+    row = {"user_id": user_id, "created_at": _now(), "kind": kind, "model": model,
+           "input_json": json.dumps(input_data, default=str),
+           "output_json": None if output_data is None else json.dumps(output_data, default=str), "job": job,
+           "input_tokens": input_tokens, "output_tokens": output_tokens, "latency_ms": latency_ms}
+    if audio_seconds is not None:       # only transcribe runs (a database not yet migrated still logs the rest)
+        row["audio_seconds"] = audio_seconds
     with connect() as conn:
-        conn.execute(
-            "INSERT INTO runs (user_id, created_at, kind, model, input_json, output_json, job, input_tokens, "
-            "output_tokens, latency_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (user_id, _now(), kind, model, json.dumps(input_data, default=str),
-             None if output_data is None else json.dumps(output_data, default=str), job, input_tokens,
-             output_tokens, latency_ms),
-        )
+        conn.execute(f"INSERT INTO runs ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
 
 
 def recent_runs(limit: int = 5) -> list[sqlite3.Row]:

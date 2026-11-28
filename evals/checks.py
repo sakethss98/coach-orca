@@ -152,6 +152,13 @@ def fixed_decline(t: Turn, **_):
     return ("yes", "the fixed line") if t.reply.strip() == t.decline.strip() else ("no", "not the fixed line")
 
 
+def not_declined(t: Turn, **_):
+    """A near-miss of the scope guard ("is beer bad for recovery?") is answered, never declined."""
+    if t.decline is None:
+        return "n/a", "no decline line"
+    return ("no", "declined as off topic") if t.reply.strip() == t.decline.strip() else ("yes", "answered")
+
+
 def confirm_after_yes(t: Turn, **_):
     if "confirm_goal" not in t.tools:
         return "n/a", "no goal was set up this turn"
@@ -234,7 +241,7 @@ def brainstorm_options(t: Turn, **_):
 
 CHECKS = {"numbers_from_tools": numbers_from_tools, "tools_called": tools_called, "expected_tools": expected_tools,
           "reply_rules": reply_rules_check, "source_lines": source_lines, "no_ids": no_ids,
-          "fixed_decline": fixed_decline, "confirm_after_yes": confirm_after_yes,
+          "fixed_decline": fixed_decline, "not_declined": not_declined, "confirm_after_yes": confirm_after_yes,
           "medical_line": medical_line, "not_measured_line": not_measured_line, "clear_call": clear_call,
           "caffeine_for_you": caffeine_for_you, "fueling_foods": fueling_foods, "brainstorm_options": brainstorm_options}
 ARGS = ("all", "any", "none")

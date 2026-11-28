@@ -23,6 +23,15 @@ def test_explicit_times():
     assert parse_clock_time("noon", at(15)) == at(12)
 
 
+def test_spoken_times_from_a_voice_note():
+    assert parse_clock_time("at eight", at(13, 5)) == at(8)
+    assert parse_clock_time("one", at(13, 5)) == at(13)
+    assert parse_clock_time("eight thirty am", at(10)) == at(8, 30)
+    assert parse_clock_time("ten fifteen", at(11)) == at(10, 15)
+    assert parse_clock_time("eleven o'clock", at(12)) == at(11)
+    assert parse_clock_time("sometime", at(12)) is None
+
+
 def test_future_or_too_old_times_are_rejected():
     assert parse_clock_time("8pm", at(10)) is None          # later today, and yesterday 20:00 is > 12 h ago
     assert parse_clock_time("11", at(9)) == at(23, day=date(2026, 10, 6))  # last night, within 12 h

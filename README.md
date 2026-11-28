@@ -17,7 +17,9 @@ before a reply is sent.
 
 ```mermaid
 flowchart LR
-    TG["channels/telegram.py<br/>(Telegram)"] --> COACH["core/coach.py<br/>message in, reply out"]
+    TG["channels/telegram.py<br/>(Telegram adapter)"] --> BASE["channels/base.py<br/>receive: who, repeats, commands, voice"]
+    BASE --> COACH["core/coach.py<br/>message in, reply out"]
+    BASE --> VOICE["core/voice.py<br/>gpt-transcribe, audio never kept"]
     COACH --> AGENT["core/agent.py<br/>LangGraph agent"]
     AGENT --> CLS["core/classifier.py<br/>+ skills/*.md"]
     AGENT --> CORE_TOOLS["core tools<br/>memory, today, score, history"]
@@ -40,7 +42,7 @@ flowchart LR
 
 | Layer | What lives there | Knows about |
 | --- | --- | --- |
-| `channels/` | Telegram glue: who is writing, text in, text out | `core.coach` only |
+| `channels/` | `base.py`: the Channel protocol and `receive` (who is writing, repeats dropped, commands, voice notes, text); one adapter per chat app (`telegram.py`) | `core.coach`, `core.voice` |
 | `core/` | The agent, the classifier, users, chat sessions, saved memory, reply rules, citations, MCP clients, models, the Oura-defined day, the daily score, storage | modules through the registry |
 | `skills/` | One file per message category: what it covers, examples, its tools, its guidance, its eval rubric | tool names |
 | `modules/` | One coaching area each (`training`, `nutrition`, `goals`): tools, deterministic rules, a score | `connectors/health.py`, never a device API |
@@ -58,7 +60,9 @@ Each layer only imports the one below it. A module can be turned on or off per p
 
 Say you send **"done, what should I eat now?"** at 1:10pm.
 
-1. **`channels/telegram.py`** checks the chat belongs to a known user and hands the text to `Coach`.
+1. **`channels/telegram.py`** turns the update into an `Inbound`; **`channels/base.receive`** checks the chat belongs
+   to a known user, drops a repeat of the same Telegram message, and hands the text to `Coach` (a voice note is
+   transcribed first, by `core/voice.py`, and then handled like typed words).
 2. **`core/coach.py`** logs the message to your chat session (a new session starts after 15 quiet
    minutes; each session is one LangGraph thread) and runs the agent.
 3. **`ingest`** (code): expires a "still want HIIT?" question left unanswered for 2 hours, finalizes the
@@ -115,7 +119,7 @@ Redraw both with `python scripts/draw_graph.py`; explore them with `langgraph de
 
 ## What you can say
 
-Plain messages; the only commands are `/start` and `/help`.
+Plain messages or voice notes; the only commands are `/start` and `/help` (`/connect`, and `/status` for the admin).
 
 | You send | What happens |
 | --- | --- |
@@ -141,6 +145,9 @@ Plain messages; the only commands are `/start` and `/help`.
 | `I want to run a half marathon on Feb 15 2027` → answers → `yes` | A few questions, two at a time, then the plan before anything is saved; `what's today's session?`, `am I on track?` afterwards. |
 | `my knee hurts when I run` | General guidance, when to see a physio, and an offer to plan around it (saved as a limit the planner enforces). |
 | `what was my protein intake across the past 7 days?` / `which day this week was I lowest?` | Totals, averages and patterns over any range up to 90 days. |
+| 🎤 a voice note: "had 2 idli and chai, slept badly, should I still run?" | Transcribed (gpt-transcribe; the audio is never kept), then handled like typed words: everything saved is read back by code with every number and time, plus "Tell me if I got anything wrong." An amount that seems off ("500 g of paneer") is asked about, not saved; a delete or plan change by voice always asks first. |
+| `no, it was 2 eggs and a banana` | Fixes what was saved from your last message in one go: the entry ends as if you'd logged that, the rest stays, and today's protein is recomputed. If two entries could be meant, it asks which. |
+| `write me a poem` | "I'm your coach, not a general assistant, so I'll skip that one…" (fixed line, no agent call). |
 
 ---
 
@@ -447,9 +454,12 @@ night's `oura_coach.db` and `checkpoints.db` over the live ones, start it.
 pytest -q                                              # everything, LLM stubbed (about 15 s)
 RUN_LIVE_LLM=1 pytest -q -s tests/test_replay.py -k live           # every scenario against the real model
 RUN_LIVE_LLM=1 LIVE_RUNS=3 pytest -q tests/test_replay.py -k live  # 3 runs each, with a pass-rate table
+RUN_LIVE_LLM=1 pytest -q -s tests/test_voice.py -k live             # voice notes through the real transcriber
 python scripts/eval_classifier.py                                   # routing accuracy on the labeled messages
 python scripts/run_evals.py --trials 3                              # rubric evals (see Evals)
 ```
+
+Voice tests send the synthetic notes in `tests/data/voice/` (made with macOS `say`, no one's real voice).
 
 `docs/scenarios.md` is the eval set: real conversations, each with what must and must not happen. Every
 scenario has a **scripted** test (preset model turns, so it checks the code around the model: tools,
@@ -481,9 +491,10 @@ the tools it uses.
 | `modules/goals/`, `programs/` | Goal programs: profile, feasibility, generator, adjustments, direction goals; templates and validator |
 | `evals/`, `scripts/run_evals.py`, `scripts/calibrate_judge.py` | Rubric evals and judge calibration |
 | `connectors/` | Oura client and parsers, manual workouts, calendar, the combined health view |
-| `channels/telegram.py` | Telegram glue (`bot.py` is the entry point) |
+| `channels/base.py`, `channels/telegram.py` | The channel layer: the Channel protocol and `receive`; the Telegram adapter (`server.py` / `bot.py` run it) |
+| `core/voice.py`, `core/changesets.py` | Voice notes (transcribe, then the normal path); change sets ("no, it's X" in one transaction) |
 | `today.py` | One view of a day (Oura, calendar, food, activity, targets) shared by the planner and tools |
-| `prompts/` | Prompt text: `agent`, `classifier`, `plan`, `checkin`, `food`, `meal`, `recipe`, `citation_check`, `direction_rules` |
-| `config/` | `models.yaml`, `score.yaml`, `fueling.yaml`, `program_safety.yaml`, `movements.yaml`, `direction_rules.yaml`, `mcp.yaml`, `meals.yaml` |
+| `prompts/` | Prompt text: `agent`, `voice_note`, `classifier`, `plan`, `checkin`, `food`, `meal`, `recipe`, `citation_check`, `direction_rules` |
+| `config/` | `models.yaml`, `voice.yaml`, `score.yaml`, `fueling.yaml`, `program_safety.yaml`, `movements.yaml`, `direction_rules.yaml`, `mcp.yaml`, `meals.yaml` |
 | `docs/` | `scenarios.md` (scenario tests), `evals/` (eval reports, rubric changes), `demo.md`, plans, graph drawings |
 | `tests/` | Unit tests, scripted + live replay scenarios (`test_replay.py`) |

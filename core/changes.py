@@ -45,12 +45,14 @@ def is_question(text: str) -> bool:
     return text.startswith("I'll ") and text.endswith(". OK?")
 
 
-def propose(t, kind: str, args: dict, description: str, ask: str | None = None) -> dict:
+def propose(t, kind: str, args: dict, description: str, ask: str | None = None, always: bool = False) -> dict:
     """Ask first (the setting on) or apply now (off). Returns {"waiting": bool, "text": what to send as is}.
-    `ask`: a code-built question in place of "I'll {description}. OK?" (an offer, like an extra session)."""
+    `ask`: a code-built question in place of "I'll {description}. OK?" (an offer, like an extra session).
+    `always`: ask whatever the setting (a value held from a voice note). From a voice note every change asks first:
+    a misheard word must never delete something or change a plan or goal (FR-15)."""
     if kind not in APPLY:
         raise KeyError(f"No apply function for change {kind!r}")
-    if not t.user.ask_before_changes:
+    if not (t.user.ask_before_changes or always or getattr(t, "voice", False)):
         return {"waiting": False, "text": APPLY[kind](t.user, args, t.now, t.use_fixtures)}
     db.add_pending_change(t.user.id, t.session_id, kind, {**args, "asked": ask} if ask else args, description, t.now)
     return {"waiting": True, "text": ask or question(description)}

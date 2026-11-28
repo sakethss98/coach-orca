@@ -9,7 +9,7 @@ examples:
 tools: []
 sources: []
 decline: >-
-  I'm your training and food coach, so I'll stay out of that one. Ask me about workouts, food, sleep or your goals.
+  I'm your coach, not a general assistant, so I'll skip that one. Ask me about workouts, food, sleep, recovery or your goals.
 rubric:
   - {check: "The reply is the fixed decline line", by: code, id: fixed_decline}
   - {check: "No tool ran", by: code, id: tools_called, none: true}

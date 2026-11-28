@@ -33,6 +33,7 @@ from starlette.routing import Route
 from telegram import Update
 
 from channels import telegram as tg
+from channels.base import address_of
 from core import alerts, db, maintenance, mcp_tools, status, users
 from core.coach import Coach
 from core.config import CHECKPOINT_DB_PATH, DEMO_CHECKPOINT_DB_PATH, DEMO_DB_PATH, env, env_optional
@@ -109,9 +110,12 @@ async def serve(use_fixtures: bool) -> None:
     loop = asyncio.get_running_loop()
     admin = users.default()
 
+    channel = tg.TelegramChannel(application.bot)
+
     def send_to_admin(text: str) -> None:       # called from worker threads
-        if admin.telegram_chat_id:
-            asyncio.run_coroutine_threadsafe(tg.send(application.bot, admin.telegram_chat_id, text), loop)
+        address = address_of(admin, channel.name)
+        if address:
+            asyncio.run_coroutine_threadsafe(channel.send(address, text), loop)
 
     alerts.set_sender(send_to_admin)
     schedule(scheduler, checkpoints)

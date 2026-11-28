@@ -20,6 +20,21 @@ MAX_LOOKBACK = timedelta(hours=12)
 _CLOCK = re.compile(r"^(?:at|around|about|@|~)?\s*(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\.?$")
 
 
+HOUR_WORDS = {w: n for n, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
+MINUTE_WORDS = {"fifteen": 15, "thirty": 30, "forty five": 45, "forty-five": 45, "oh five": 5, "ten": 10,
+                "twenty": 20, "forty": 40, "fifty": 50}
+SPOKEN_TIME = re.compile(r"\b(" + "|".join(HOUR_WORDS) + r")(?:\s+(" + "|".join(sorted(MINUTE_WORDS, key=len, reverse=True))
+                         + r"))?\b(?:\s*o'?clock)?")
+
+
+def _spoken_numbers(text: str) -> str:
+    """A time as a voice note's transcript may write it: "eight" -> "8", "eight thirty pm" -> "8:30 pm"."""
+    def digits(m):
+        hour = HOUR_WORDS[m[1]]
+        return f"{hour}:{MINUTE_WORDS[m[2]]:02d}" if m[2] else str(hour)
+    return SPOKEN_TIME.sub(digits, text)
+
+
 def parse_clock_time(text: str | None, now: datetime) -> datetime | None:
     """A stated clock time -> the most recent past moment with that time, at most 12 h ago.
 
@@ -29,7 +44,7 @@ def parse_clock_time(text: str | None, now: datetime) -> datetime | None:
     """
     if not text:
         return None
-    text = text.strip().lower()
+    text = _spoken_numbers(text.strip().lower())
     if text in {"noon", "at noon", "midday"}:
         hour, minute, half = 12, 0, None
     else:

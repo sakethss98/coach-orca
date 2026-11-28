@@ -47,8 +47,9 @@ def start_by_coach(user, now: datetime) -> dict:
     return db.add_chat_session(user.id, now, _thread_id(user.id, now))
 
 
-def log(user, session: dict, ts: datetime, role: str, text: str) -> None:
-    db.add_message(user.id, session["id"], ts, role, text)
+def log(user, session: dict, ts: datetime, role: str, text: str, source: str | None = None) -> int:
+    """Save one message (source "voice" for a transcribed voice note); returns its id."""
+    return db.add_message(user.id, session["id"], ts, role, text, source)
 
 
 def history(session: dict, limit: int = HISTORY_MESSAGES) -> list[dict]:

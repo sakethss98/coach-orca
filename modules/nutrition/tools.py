@@ -8,7 +8,7 @@ by code and sent as they are (artifact {"verbatim": text}).
 """
 import json
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -16,7 +16,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from connectors.health import Health
-from core import db, memory
+from core import changesets, db, memory, voice
 from core.day import bounds_of_days, day_bounds
 from core.labels import clock
 from core.timeparse import parse_clock_time, resolve_dates, resolve_past_day
@@ -24,7 +24,7 @@ from core import changes
 from core.tools import (READ, SENT, WRITE, GroupBy, Messages, access, as_json, ids_shown, range_for, range_label,
                         turn, with_range_args)
 from modules.nutrition import caffeine, fueling, fueling_foods, history, meals
-from modules.nutrition.food import edit_food as change_food, log_food as save_food, lookup_and_sum
+from modules.nutrition.food import edit_food as change_food, fields_of, lookup_and_sum, phrase, save_found, stated
 from modules.nutrition.messages import confirm_entry, food_answer, items_of, source_line
 from modules.nutrition.targets import dish_key
 from modules.training.baseline import food_totals
@@ -112,6 +112,35 @@ def _numbers(calories, protein_g, carbs_g, fiber_g, caffeine_mg) -> dict:
             "caffeine_mg": caffeine_mg}
 
 
+HELD = "Did you say {what}? That seems high, so I haven't saved {it}."
+
+
+def _implausible(item: dict) -> bool:
+    limits = voice.settings()["plausible"]
+    numbers = item["numbers"]
+    return (numbers["calories"] > limits["item_calories"] or numbers["protein_g"] > limits["item_protein_g"]
+            or (item.get("grams") or 0) > limits["item_grams"])
+
+
+def _hold(t, found: dict, held: list[int], when, time_stated: bool) -> str:
+    """Hold these items (not saved) and ask about them; a yes saves exactly what was read (core/changes.py)."""
+    items = [found["items"][n] for n in held]
+    words = [phrase(found["read"][n]) for n in held]
+    what = words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+    args = {"text": " and ".join(words), "eaten_at": when.isoformat(timespec="seconds"), "time_stated": time_stated,
+            "items": items, "fields": fields_of(items, found["fields"]["entry_type"], found["fields"]["confidence"])}
+    ask = HELD.format(what=what, it="it" if len(words) == 1 else "them")
+    return changes.propose(t, "log_held_food", args, f"log {what}", ask=ask, always=True)["text"]
+
+
+@changes.applies("log_held_food")
+def _apply_held_food(user, args: dict, now, use_fixtures: bool) -> str:
+    row = save_found(user, args["text"], {"fields": args["fields"], "items": args["items"]},
+                     datetime.fromisoformat(args["eaten_at"]))
+    changesets.record(user, now, "food_log", row["id"], None, row)
+    return confirm_entry(row, time_stated=args["time_stated"])
+
+
 @access(WRITE)
 @tool(response_format="content_and_artifact")
 def log_food(text: str, time_text: str | None, state: Messages, config: RunnableConfig,
@@ -128,12 +157,35 @@ def log_food(text: str, time_text: str | None, state: Messages, config: Runnable
                         "nothing was saved (edit_food changes an entry in place; ids are in earlier log_food or "
                         "list_food results)"}), {}
     eaten_at = parse_clock_time(time_text, t.now)
-    row = save_food(t.user, text, eaten_at or t.now, _numbers(calories, protein_g, carbs_g, fiber_g, caffeine_mg))
-    result = {"saved": True, "id": row["id"], "confirmation": confirm_entry(row, time_stated=eaten_at is not None)}
+    when = eaten_at or t.now
+    given = stated(_numbers(calories, protein_g, carbs_g, fiber_g, caffeine_mg))
+    found = found_all = lookup_and_sum(t.user, text, when.date(), given)
+    # A voice note can be misheard: an item past config/voice.yaml `plausible` is asked about, not saved (numbers
+    # they stated are theirs, so they are never held).
+    held = [n for n, item in enumerate(found["items"]) if t.voice and not given and _implausible(item)]
+    result, said = {"saved": False}, []
+    if len(held) < len(found["items"]):
+        if held:
+            kept = [i for n, i in enumerate(found["items"]) if n not in held]
+            text = " and ".join(phrase(r) for n, r in enumerate(found["read"]) if n not in held)
+            found = {"fields": fields_of(kept, found["fields"]["entry_type"], found["fields"]["confidence"]),
+                     "items": kept, "read": [r for n, r in enumerate(found["read"]) if n not in held]}
+        row = save_found(t.user, text, found, when, given)
+        changesets.record(t.user, t.now, "food_log", row["id"], None, row)
+        # From a voice note the time is always read back (a misheard "eight" shows), like every number.
+        said.append(confirm_entry(row, time_stated=eaten_at is not None or t.voice))
+        result = {"saved": True, "id": row["id"], "confirmation": said[-1]}
+    if held:
+        said.append(_hold(t, found_all, held, when, True))           # held only from a voice note: time shown
+        result["held_not_saved"] = [phrase(found_all["read"][n]) for n in held]
     if time_text and eaten_at is None:
         result["time_read"] = f"could not read the time {time_text!r}; used the message time"
-    line = source_line(items_of(row))
-    return as_json(result), ({"source_line": line} if line else {})
+    line = source_line(found["items"]) if result["saved"] else None
+    artifact = {"source_line": line} if line else {}
+    if t.voice:                     # every saved number is read back exactly as saved, so a misheard one shows
+        result["sent_as_is"] = True
+        artifact["verbatim"] = " ".join(said)
+    return as_json(result), artifact
 
 
 @access(READ)
@@ -186,6 +238,7 @@ def edit_food(entry_id: int, state: Messages, config: RunnableConfig, new_text: 
     eaten_at = parse_clock_time(time_text, t.now) if time_text else None
     updated = change_food(t.user, row, new_text, _numbers(calories, protein_g, carbs_g, fiber_g, caffeine_mg),
                           eaten_at, feedback)
+    changesets.record(t.user, t.now, "food_log", entry_id, row, updated)
     return as_json({"updated": True, "id": entry_id, "was": confirm_entry(row, verb="Was"),
                     "confirmation": confirm_entry(updated, time_stated=eaten_at is not None, verb="Updated")})
 

@@ -58,14 +58,33 @@ def lookup_and_sum(user, text: str, day, known: dict | None = None, feedback: st
     """{"fields": food_log columns (the sums), "items": per item grams, numbers and where they came from}."""
     read = read_items(user, text, day, known, feedback)
     items = [usda.lookup(i) for i in read["items"]]
+    return {"fields": fields_of(items, read["entry_type"], read["confidence"]), "items": items, "read": read["items"]}
+
+
+def fields_of(items: list[dict], entry_type: str, confidence: str) -> dict:
+    """The food_log columns of these looked-up items (their sums)."""
     totals = usda.total(items)
     approximate = any(i["approximate"] for i in items)
-    confidence = read["confidence"] if not approximate else ("low" if read["confidence"] == "low" else "med")
-    fields = {"entry_type": read["entry_type"], "est_protein_g": totals["protein_g"], "est_fiber_g": totals["fiber_g"],
-              "est_carbs_g": totals["carbs_g"], "est_calories": totals["calories"],
-              "est_caffeine_mg": totals["caffeine_mg"], "alcohol_drinks": totals["alcohol_drinks"],
-              "confidence": confidence}
-    return {"fields": fields, "items": items}
+    confidence = confidence if not approximate else ("low" if confidence == "low" else "med")
+    return {"entry_type": entry_type, "est_protein_g": totals["protein_g"], "est_fiber_g": totals["fiber_g"],
+            "est_carbs_g": totals["carbs_g"], "est_calories": totals["calories"],
+            "est_caffeine_mg": totals["caffeine_mg"], "alcohol_drinks": totals["alcohol_drinks"],
+            "confidence": confidence}
+
+
+PLURAL_UNITS = {"cup", "slice", "serving", "container", "can", "bottle", "scoop", "bowl", "plate", "glass"}
+
+
+def phrase(read_item: dict) -> str:
+    """An item read back in words: "500 g of paneer", "3 eggs", "2 cups of rice"."""
+    quantity, unit, name = read_item.get("quantity"), read_item.get("unit"), read_item["name"]
+    if quantity is None:
+        return name
+    if unit in (None, "piece"):
+        return f"{quantity:g} {name}"
+    if unit in PLURAL_UNITS and quantity != 1:
+        unit = "glasses" if unit == "glass" else unit + "s"
+    return f"{quantity:g} {unit} of {name}"
 
 
 def estimate(user, text: str, day, known: dict | None = None, feedback: str | None = None) -> dict:
@@ -78,6 +97,12 @@ def log_food(user, text: str, eaten_at: datetime, numbers: dict | None = None) -
     `numbers`: what they stated ({"calories": 30, ...}); those replace the estimate."""
     given = stated(numbers)
     found = lookup_and_sum(user, text, eaten_at.date(), given)
+    return save_found(user, text, found, eaten_at, given)
+
+
+def save_found(user, text: str, found: dict, eaten_at: datetime, given: dict | None = None) -> dict:
+    """Save an entry from numbers already looked up ({"fields", "items"}); stated numbers win."""
+    given = given or {}
     return db.add_food(user.id, text, found["fields"] | given, eaten_at, sorted(given), found["items"])
 
 
