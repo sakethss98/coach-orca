@@ -279,7 +279,7 @@ class FakeLLM:
     def kinds(self) -> list[str]:
         return [kind for kind, _ in self.calls]
 
-    def __call__(self, kind, schema, system, user, user_id=None):
+    def __call__(self, kind, schema, system, user, user_id=None, job="structured"):
         self.calls.append((kind, user))
         if kind == "plan":
             return self.plan

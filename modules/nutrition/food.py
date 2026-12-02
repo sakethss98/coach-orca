@@ -48,7 +48,7 @@ def read_items(user, text: str, day, known: dict | None = None, feedback: str | 
             f"{names.get(k, k)} = {v:g}" for k, v in known.items())
     if facts:
         prompt += "\n\nSaved facts about this person:\n" + "\n".join(f"- {f}" for f in facts)
-    read = structured_call("food", FoodItems, load_prompt("food"), prompt, user.id).model_dump()
+    read = structured_call("food", FoodItems, load_prompt("food"), prompt, user.id, job="parse").model_dump()
     if not known and not feedback:
         _read[key] = (time.time(), read)
     return read

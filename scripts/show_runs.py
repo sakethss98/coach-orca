@@ -14,9 +14,10 @@ from core.config import DEMO_DB_PATH  # noqa: E402
 
 
 def header(row) -> str:
-    cost = models.cost(row["model"], row["input_tokens"], row["output_tokens"])
-    tokens = (f"tokens={row['input_tokens']}+{row['output_tokens']}" if row["input_tokens"] is not None
-              else "tokens=n/a")
+    cost = models.run_cost(row)
+    cached = row["cached_input_tokens"] if "cached_input_tokens" in row.keys() else None
+    tokens = (f"tokens={row['input_tokens']}+{row['output_tokens']}" + (f" ({cached} cached)" if cached else "")
+              if row["input_tokens"] is not None else "tokens=n/a")
     return (f"=== run #{row['id']}  {row['created_at']}  kind={row['kind']}  job={row['job'] or 'n/a'}  "
             f"model={row['model']}  {tokens}  cost=" + (f"${cost:.5f}" if cost is not None else "n/a")
             + f"  latency={row['latency_ms'] if row['latency_ms'] is not None else 'n/a'} ms")

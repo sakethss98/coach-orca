@@ -69,11 +69,13 @@ def _last_run_id() -> int:
 def _usage(rows: list[dict]) -> dict:
     tokens_in = sum(r["input_tokens"] or 0 for r in rows)
     tokens_out = sum(r["output_tokens"] or 0 for r in rows)
-    cost = sum(models.cost(r["model"], r["input_tokens"], r["output_tokens"]) or 0 for r in rows)
+    tokens_cached = sum(r.get("cached_input_tokens") or 0 for r in rows)
+    cost = sum(models.run_cost(r) or 0 for r in rows)
     seconds = defaultdict(float)
     for r in rows:
         seconds[r["job"] or r["kind"]] += (r["latency_ms"] or 0) / 1000
-    return {"input_tokens": tokens_in, "output_tokens": tokens_out, "cost": round(cost, 5),
+    return {"input_tokens": tokens_in, "output_tokens": tokens_out, "cached_input_tokens": tokens_cached,
+            "cost": round(cost, 5),
             "models": sorted({f"{r['job']}={r['model']}" for r in rows if r["job"]}),
             "seconds_by_job": {job: round(v, 1) for job, v in seconds.items()}}
 

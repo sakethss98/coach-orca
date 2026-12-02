@@ -36,6 +36,6 @@ def parse(answer: str | None, request_text: str | None = None, user_id: int | No
         if bare:
             return _result(int(bare.group(1)), int(bare.group(2)))
     message = f"What they asked for before the question: {request_text or 'nothing'}\nTheir answer: {answer or '(none)'}"
-    parsed = structured_call("checkin", CheckinParse, load_prompt("checkin"), message, user_id)
+    parsed = structured_call("checkin", CheckinParse, load_prompt("checkin"), message, user_id, job="parse")
     request = [b.model_dump() for b in parsed.request.blocks] if parsed.request else None
     return _result(parsed.energy, parsed.soreness, request, parsed.feeling, parsed.constraints)

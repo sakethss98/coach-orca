@@ -1,39 +1,62 @@
 # Which model does which job (core/models.py). OPENAI_MODEL in .env, when set, overrides the model of
-# classifier, agent and structured (as it did before M4). A skill file's `model` overrides the agent's.
+# classifier, citation_check, parse, agent and structured. A skill file's `model` overrides the agent's.
+# Every chat job runs on the Responses API with store=false (Fix pass 1, 2026-12-01: gpt-5 and gpt-5-mini shut
+# down Dec 11, 2026, and their replacements call tools only through the Responses API).
+# reasoning_effort: luna and terra take none/low/medium/high/xhigh/max; sol takes low and up (rejects none).
+# Rollback / switch: change `model` and `params` of a job here; nothing else names a model.
 jobs:
   classifier:                   # picks the categories of each message (M4 Part C)
     provider: openai
-    model: gpt-5-mini
-    params: {reasoning_effort: minimal}
+    model: gpt-6-luna
+    params: {reasoning_effort: none}
   citation_check:               # "does passage n state this claim?", one call per [n] (core/citations.py)
     provider: openai
-    model: gpt-5-mini           # the classifier's model, with a little reasoning: minimal kept 69% right markers
-    params: {reasoning_effort: low}   # and 73% of good ones on the 108 labeled claims; low 91% and 81-83% (3 runs)
+    model: gpt-6-luna
+    params: {reasoning_effort: low}
+  parse:                        # reading their words into fields: food items, check-in, onboarding and morning answers
+    provider: openai
+    model: gpt-6-luna
+    params: {reasoning_effort: low}
   agent:                        # the chat agent and its rewrite of a reply that broke the rules
     provider: openai
-    model: gpt-5-mini
-    params: {reasoning_effort: low}   # G3b (2026-11-15): 11.3 s vs 20.2 s a reply at the default, 82% vs 78% passed
-  structured:                   # core/llm.structured_call: plan, food, check-in, meal, recipe ...
+    model: gpt-6.1-terra
+    params: {reasoning_effort: medium}
+  structured:                   # core/llm.structured_call writing: plan, meal ideas, recipes, direction rules
     provider: openai
-    model: gpt-5-mini
+    model: gpt-6.1-terra
+    params: {reasoning_effort: low}
   judge:                        # yes/no rubric checks in tests and evals; a stronger model on purpose
     provider: openai
-    model: gpt-5
+    model: gpt-6.2-sol
+    params: {reasoning_effort: low}
   embeddings:                   # the GSSI index (M4 Part D)
     provider: openai
     model: text-embedding-3-small
   transcribe:                   # voice notes to text (M5 Part B, core/voice.py); checked on OpenAI's model list
     provider: openai            # 2026-11-28: gpt-transcribe, the recommended speech-to-text model (whisper-1 and the
     model: gpt-transcribe       # gpt-4o transcribe models shut down Feb 26, 2027). No confidence score is returned.
-  template_draft:               # declared for later (AI-drafted program templates); unused in M4
+  template_draft:               # declared for later (AI-drafted program templates); unused
     provider: openai
-    model: gpt-5-mini
+    model: gpt-6.2-sol
+    params: {reasoning_effort: medium}
 
-# USD per 1M tokens, standard tier, from developers.openai.com/api/docs/pricing (checked 2026-11-08);
+# USD per 1M tokens, standard tier, from developers.openai.com/api/docs/pricing and each model page (checked
+# 2026-12-01). cached = cached input, cache_write = input written to the cache (30-min retention);
 # per_minute = USD per minute of audio (gpt-transcribe: its model page, checked 2026-11-28).
+# The gpt-5 rows stay so older runs rows are still priced.
 prices:
+  gpt-6-luna: {input: 0.10, cached: 0.01, cache_write: 0.125, output: 0.50}
+  gpt-6.1-terra: {input: 1.00, cached: 0.05, cache_write: 1.25, output: 5.00}
+  gpt-6.2-sol: {input: 2.00, cached: 0.10, cache_write: 2.50, output: 10.00}
   gpt-transcribe: {per_minute: 0.0045}
-  gpt-5-mini: {input: 0.25, output: 2.00}
-  gpt-5: {input: 1.25, output: 10.00}
-  gpt-5-nano: {input: 0.05, output: 0.40}
   text-embedding-3-small: {input: 0.02, output: 0}
+  gpt-5-mini: {input: 0.25, cached: 0.025, output: 2.00}
+  gpt-5: {input: 1.25, cached: 0.125, output: 10.00}
+  gpt-5-nano: {input: 0.05, cached: 0.005, output: 0.40}
+
+# scripts/grade_kit.py: the configurations whose replies are graded side by side by hand (Fix pass 1). A = the jobs
+# above as they are; any other entry overrides the model and reasoning effort of the jobs it names.
+grading_configs:
+  A: {}
+  B:
+    agent: {model: gpt-6.2-sol, reasoning_effort: low}

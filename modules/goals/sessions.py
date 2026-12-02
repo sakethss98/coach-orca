@@ -23,6 +23,31 @@ def session_key(t: Template, said: str) -> tuple[str, str] | None:
     return None
 
 
+DISCIPLINE_WORDS = {"run": ("run", "runs", "jog"), "strength": ("strength", "lift", "lifting", "weights", "gym"),
+                    "cross": ("cross", "cross-training", "cross training")}
+
+
+def session_filter(t: Template, said: str | None) -> tuple[str | None, str | None] | None:
+    """(discipline, type) a session they named matches: a type ("long run" -> run, long), or only a discipline
+    ("my run" -> run, None: that day's session of it). (None, None) for nothing named; None when it names nothing
+    in this template."""
+    if not said:
+        return None, None
+    key = session_key(t, said)
+    if key:
+        return key
+    word = said.strip().lower()
+    for discipline in t.disciplines:
+        if word == discipline or word in DISCIPLINE_WORDS.get(discipline, ()):
+            return discipline, None
+    return None
+
+
+def matches(session: dict, wanted: tuple[str | None, str | None]) -> bool:
+    discipline, kind = wanted
+    return (discipline is None or session["discipline"] == discipline) and (kind is None or session["type"] == kind)
+
+
 def _day(days: list[dict], day: date) -> dict | None:
     return next((d for d in days if d["date"] == day), None)
 

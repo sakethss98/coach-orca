@@ -1,4 +1,5 @@
-"""Structured LLM calls (job `structured`, or `judge` for rubric checks). Every call is recorded in the
+"""Structured LLM calls (job `structured` for writing, `parse` for reading their words into fields, `classifier`,
+`citation_check` or `judge`). Every call is recorded in the
 `runs` table with its job, model, tokens and latency."""
 import time
 
@@ -28,7 +29,6 @@ def structured_call(kind: str, schema: type[BaseModel], system: str, user: str,
         db.log_run(kind, model, trace_input, None, user_id, job=job,
                    latency_ms=round((time.perf_counter() - started) * 1000))
         raise
-    input_tokens, output_tokens = models.usage(answer["raw"])
-    db.log_run(kind, model, trace_input, answer["parsed"].model_dump(), user_id, job=job, input_tokens=input_tokens,
-               output_tokens=output_tokens, latency_ms=round((time.perf_counter() - started) * 1000))
+    db.log_run(kind, model, trace_input, answer["parsed"].model_dump(), user_id, job=job,
+               latency_ms=round((time.perf_counter() - started) * 1000), **models.usage_row(answer["raw"]))
     return answer["parsed"]

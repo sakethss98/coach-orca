@@ -462,7 +462,8 @@ def add_session(day_text: str, session: str | None, amount: float | None,
 def edit_session(day_text: str, session: str | None, move_to_text: str | None, amount: float | None,
                  config: RunnableConfig) -> tuple[str, dict]:
     """Move a planned session of their goal plan to another day and/or change its size. day_text: the day it is on
-    now, as they said it. session: its type ("long run"), or null for that day's only session. move_to_text: the
+    now, as they said it. session: its type ("long run") or kind ("run", "strength"), or null for that day's only
+    session. move_to_text: the
     new day, or null. amount: the new km or minutes, or null. Checked against the safety rules; confirmed first."""
     t = turn(config)
     found = service.active(t.user)
@@ -470,13 +471,12 @@ def edit_session(day_text: str, session: str | None, move_to_text: str | None, a
         return _no_plan()
     _, template, days = found
     on = _plan_day(day_text, t)
-    key = sessions.session_key(template, session) if session else None
+    wanted = sessions.session_filter(template, session)
     move_to = _plan_day(move_to_text, t) if move_to_text else None
-    if on is None or (session and key is None) or (move_to_text and move_to is None) or (not move_to and amount is None):
+    if on is None or wanted is None or (move_to_text and move_to is None) or (not move_to and amount is None):
         return as_json({"changed": False, "could_not_read": "the day, the session or the change"}), {}
     day = next((d for d in days if d["date"] == on), None)
-    picked = next((x for x in (day or {}).get("sessions", []) if key is None or (x["discipline"], x["type"]) == key),
-                  None)
+    picked = next((x for x in (day or {}).get("sessions", []) if sessions.matches(x, wanted)), None)
     if picked is None:
         return as_json({"changed": False, "reason": "no planned session like that on that day"}), {}
     words = _session_words(template, picked["discipline"], picked["type"], picked.get("amount"))
@@ -497,20 +497,19 @@ def edit_session(day_text: str, session: str | None, move_to_text: str | None, a
 @access(WRITE, confirm=True)
 @tool(response_format="content_and_artifact")
 def remove_session(day_text: str, session: str | None, config: RunnableConfig) -> tuple[str, dict]:
-    """Take a planned session off their goal plan (a coming day). session: its type, or null for that day's only
-    session. Checked against the safety rules; confirmed first."""
+    """Take a planned session off their goal plan (a coming day). session: its type ("long run") or kind ("run",
+    "strength"), or null for that day's only session. Checked against the safety rules; confirmed first."""
     t = turn(config)
     found = service.active(t.user)
     if not found:
         return _no_plan()
     _, template, days = found
     on = _plan_day(day_text, t)
-    key = sessions.session_key(template, session) if session else None
-    if on is None or (session and key is None):
+    wanted = sessions.session_filter(template, session)
+    if on is None or wanted is None:
         return as_json({"changed": False, "could_not_read": "the day or the session"}), {}
     day = next((d for d in days if d["date"] == on), None)
-    picked = next((x for x in (day or {}).get("sessions", []) if key is None or (x["discipline"], x["type"]) == key),
-                  None)
+    picked = next((x for x in (day or {}).get("sessions", []) if sessions.matches(x, wanted)), None)
     if picked is None:
         return as_json({"changed": False, "reason": "no planned session like that on that day"}), {}
     words = _session_words(template, picked["discipline"], picked["type"], picked.get("amount"))

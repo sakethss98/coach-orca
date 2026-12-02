@@ -84,9 +84,8 @@ def make_model(override: str | None = None):
 def _log(kind: str, messages: list, output, t, response=None, started: float | None = None,
          override: str | None = None) -> None:
     """One runs row for an agent call (job `agent`, with its model, tokens and latency)."""
-    input_tokens, output_tokens = models.usage(response)
     db.log_run(kind, models.model_name("agent", override), _trace(messages), output, t.user.id, job="agent",
-               input_tokens=input_tokens, output_tokens=output_tokens,
+               **models.usage_row(response),
                latency_ms=round((time.perf_counter() - started) * 1000) if started else None)
 
 

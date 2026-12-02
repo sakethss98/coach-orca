@@ -173,3 +173,18 @@ def test_too_little_time_for_the_lifts_a_rule_asks_is_said_with_the_reason_and_t
     roomy = generate(t, "novice", profile(minutes_per_session=120), START, RACE, a["entry_week"], a["extra_weeks"],
                      {"base": 2, "build": 2, "peak": 2})
     assert strength_short(roomy["strength_short"], {"strength_sessions_per_week": 2}, 6) is None
+
+
+def test_a_session_named_by_its_kind_or_type():
+    """edit_session / remove_session: "my run" names the day's run, "long run" the long one (live: terra passes
+    session="run" where gpt-5-mini passed null)."""
+    from modules.goals import sessions
+    t = library.load("half_marathon")
+    assert sessions.session_filter(t, None) == (None, None)
+    assert sessions.session_filter(t, "run") == ("run", None)
+    assert sessions.session_filter(t, "lifting") == ("strength", None)
+    assert sessions.session_filter(t, "long run") == ("run", "long")
+    assert sessions.session_filter(t, "swim") is None
+    easy, lift = {"discipline": "run", "type": "easy"}, {"discipline": "strength", "type": "upper"}
+    assert sessions.matches(easy, ("run", None)) and not sessions.matches(lift, ("run", None))
+    assert sessions.matches(lift, (None, None)) and not sessions.matches(easy, ("run", "long"))

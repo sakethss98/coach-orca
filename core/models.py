@@ -1,9 +1,14 @@
-"""Which model does which job: config/models.yaml maps each job (classifier, agent, structured, judge,
-embeddings, transcribe, template_draft) to a provider and model. The only place chat, embedding and audio
-models are made.
+"""Which model does which job: config/models.yaml maps each job (classifier, citation_check, parse, agent,
+structured, judge, embeddings, transcribe, template_draft) to a provider and model. The only place chat, embedding
+and audio models are made.
 
-Precedence for a job's model: an explicit override (a skill file's `model`, agent only) > OPENAI_MODEL in .env
-(classifier, agent and structured only, as before M4) > models.yaml.
+Every chat model runs on the Responses API (terra and sol call tools only there) with store=false: nothing is kept
+on OpenAI's side for later, so every request carries the conversation it needs (reasoning items come back
+encrypted and are passed back as they are).
+
+Precedence for a job's model: an explicit override (a skill file's `model`, agent only) > JOB_OVERRIDES (this
+process only: scripts/grade_kit.py, eval_classifier.py --model) > OPENAI_MODEL in .env (ENV_OVERRIDABLE jobs) >
+models.yaml.
 """
 import os
 from functools import lru_cache
@@ -14,12 +19,14 @@ from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from core.config import ROOT
 
 MODELS_PATH = ROOT / "config" / "models.yaml"
-ENV_OVERRIDABLE = {"classifier", "citation_check", "agent", "structured"}
+ENV_OVERRIDABLE = {"classifier", "citation_check", "parse", "agent", "structured"}
 # A call that hangs fails instead of blocking a message or a test run (models.yaml params can change these).
 DEFAULT_PARAMS = {"timeout": 90, "max_retries": 2}
 # Per-job params for this process only, over models.yaml's (scripts/run_evals.py --effort agent=low). The app
 # never sets any; models made before a change keep their params.
 PARAM_OVERRIDES: dict[str, dict] = {}
+# Per-job model for this process only (scripts/grade_kit.py config B: the agent on another model). Empty in the app.
+JOB_OVERRIDES: dict[str, str] = {}
 
 
 @lru_cache(maxsize=1)
@@ -37,6 +44,8 @@ def job_config(job: str) -> dict:
 def model_name(job: str, override: str | None = None) -> str:
     if override:
         return override
+    if job in JOB_OVERRIDES:
+        return JOB_OVERRIDES[job]
     if job in ENV_OVERRIDABLE and os.getenv("OPENAI_MODEL"):
         return os.environ["OPENAI_MODEL"]
     return job_config(job)["model"]
@@ -48,11 +57,16 @@ def params(job: str) -> dict:
 
 
 def chat(job: str, override: str | None = None) -> ChatOpenAI:
-    """The chat model for `job`. No temperature is set (gpt-5 models reject non-default values)."""
+    """The chat model for `job`, on the Responses API with store=false. No temperature or top_p is ever set
+    (the reasoning models reject them); `reasoning_effort` from the params becomes `reasoning={"effort": …}`."""
     c = job_config(job)
     if c["provider"] != "openai":
         raise ValueError(f"Provider {c['provider']!r} is not supported yet (job {job})")
-    return ChatOpenAI(model=model_name(job, override), **params(job))
+    p = dict(params(job))
+    effort = p.pop("reasoning_effort", None)
+    if effort:
+        p["reasoning"] = {"effort": effort}
+    return ChatOpenAI(model=model_name(job, override), use_responses_api=True, store=False, **p)
 
 
 def embeddings() -> OpenAIEmbeddings:
@@ -63,6 +77,15 @@ def usage(message) -> tuple[int | None, int | None]:
     """(input tokens, output tokens) of a model response, or (None, None) when it has no usage."""
     meta = getattr(message, "usage_metadata", None) or {}
     return meta.get("input_tokens"), meta.get("output_tokens")
+
+
+def usage_row(message) -> dict:
+    """The token columns of a runs row: input (cached and cache writes included), output (reasoning included),
+    and the cached / cache-write parts of the input."""
+    meta = getattr(message, "usage_metadata", None) or {}
+    details = meta.get("input_token_details") or {}
+    return {"input_tokens": meta.get("input_tokens"), "output_tokens": meta.get("output_tokens"),
+            "cached_input_tokens": details.get("cache_read"), "cache_write_tokens": details.get("cache_creation")}
 
 
 def audio_client():
@@ -76,12 +99,26 @@ def audio_client():
 
 
 def cost(model: str, input_tokens: int | None, output_tokens: int | None,
-         audio_seconds: float | None = None) -> float | None:
+         audio_seconds: float | None = None, cached_input_tokens: int | None = None,
+         cache_write_tokens: int | None = None) -> float | None:
     """USD for one call, from the prices in models.yaml (None for a model without a price or no usage).
-    A model priced per minute of audio (transcribe) is priced by `audio_seconds`."""
+    `input_tokens` includes the cached and cache-write tokens, each priced at its own rate (the full input price
+    when the model has none). A model priced per minute of audio (transcribe) is priced by `audio_seconds`."""
     price = config().get("prices", {}).get(model)
     if price is not None and "per_minute" in price:
         return None if audio_seconds is None else audio_seconds / 60 * price["per_minute"]
     if price is None or input_tokens is None:
         return None
-    return (input_tokens * price["input"] + (output_tokens or 0) * price["output"]) / 1_000_000
+    cached, written = cached_input_tokens or 0, cache_write_tokens or 0
+    fresh = max(input_tokens - cached - written, 0)
+    return (fresh * price["input"] + cached * price.get("cached", price["input"])
+            + written * price.get("cache_write", price["input"]) + (output_tokens or 0) * price["output"]) / 1_000_000
+
+
+def run_cost(row) -> float | None:
+    """cost() of a runs row (older rows have no cache columns)."""
+    keys = row.keys()
+    return cost(row["model"], row["input_tokens"], row["output_tokens"],
+                row["audio_seconds"] if "audio_seconds" in keys else None,
+                row["cached_input_tokens"] if "cached_input_tokens" in keys else None,
+                row["cache_write_tokens"] if "cache_write_tokens" in keys else None)

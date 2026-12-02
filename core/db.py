@@ -294,7 +294,9 @@ CREATE TABLE IF NOT EXISTS runs (
     input_tokens  INTEGER,
     output_tokens INTEGER,
     latency_ms    INTEGER,
-    audio_seconds REAL                   -- transcribe runs: the note's length (priced per minute)
+    audio_seconds REAL,                  -- transcribe runs: the note's length (priced per minute)
+    cached_input_tokens INTEGER,         -- the part of input_tokens read from OpenAI's prompt cache
+    cache_write_tokens  INTEGER          -- the part of input_tokens written to it (priced apart)
 );
 
 -- M5: one row per user and wearable. Tokens are encrypted (core/crypto.py). Oura refresh tokens are single-use,
@@ -641,7 +643,9 @@ def _m4_migrate(conn, steps: list[str]) -> None:
 
 SETTINGS_M5_COLUMNS = {"ask_before_changes": "INTEGER NOT NULL DEFAULT 1", "wearable": "TEXT", "ical_url_enc": "TEXT"}
 # Part B columns: (table, column, type)
-M5_COLUMNS = [("messages", "source", "TEXT"), ("runs", "audio_seconds", "REAL")]
+# Fix pass 1 adds the cache token columns of runs (Responses API usage).
+M5_COLUMNS = [("messages", "source", "TEXT"), ("runs", "audio_seconds", "REAL"),
+              ("runs", "cached_input_tokens", "INTEGER"), ("runs", "cache_write_tokens", "INTEGER")]
 
 
 def _m5_steps(conn) -> list[str]:
@@ -1568,16 +1572,28 @@ def undo_last(user_id: int) -> dict | None:
 
 # --- LLM run traces ---------------------------------------------------------
 
+LOGGED_FIRST = {"user_id", "created_at", "kind", "model", "input_json", "output_json", "job", "input_tokens",
+                "output_tokens", "latency_ms"}      # every runs table since M4 has these
+
+
 def log_run(kind: str, model: str, input_data, output_data, user_id: int | None = None, job: str | None = None,
             input_tokens: int | None = None, output_tokens: int | None = None, latency_ms: int | None = None,
-            audio_seconds: float | None = None) -> None:
+            audio_seconds: float | None = None, cached_input_tokens: int | None = None,
+            cache_write_tokens: int | None = None) -> None:
     row = {"user_id": user_id, "created_at": _now(), "kind": kind, "model": model,
            "input_json": json.dumps(input_data, default=str),
            "output_json": None if output_data is None else json.dumps(output_data, default=str), "job": job,
            "input_tokens": input_tokens, "output_tokens": output_tokens, "latency_ms": latency_ms}
-    if audio_seconds is not None:       # only transcribe runs (a database not yet migrated still logs the rest)
-        row["audio_seconds"] = audio_seconds
+    # Only set when known, and only columns the table has: a database not yet migrated (init_db not run since the
+    # columns were added) still logs the rest.
+    for column, value in (("audio_seconds", audio_seconds), ("cached_input_tokens", cached_input_tokens),
+                          ("cache_write_tokens", cache_write_tokens)):
+        if value is not None:
+            row[column] = value
     with connect() as conn:
+        if set(row) - LOGGED_FIRST:
+            have = {r["name"] for r in conn.execute("PRAGMA table_info(runs)")}
+            row = {k: v for k, v in row.items() if k in have}
         conn.execute(f"INSERT INTO runs ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
 
 

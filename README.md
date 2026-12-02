@@ -275,6 +275,34 @@ bash scripts/install_usda_mcp.sh      # install the USDA server: exact commit, d
 3. Keep `status: approved` only once you've checked it; `pending_review` templates never make a plan.
    `programs/examples/` shows non-running goals (an Ironman, a day hike) that are never offered.
 
+## Models and what OpenAI keeps
+
+`config/models.yaml` maps each job to a model (no model id appears in code; `tests/test_models.py` checks):
+
+| Job | Model | Effort | What it does |
+|---|---|---|---|
+| classifier | gpt-6-luna | none | picks the skills for a message |
+| citation_check | gpt-6-luna | low | "does passage n state this claim?" |
+| parse | gpt-6-luna | low | reads their words into fields: food items, check-in answers |
+| agent | gpt-6.1-terra | medium | the coach's replies, with tools |
+| structured | gpt-6.1-terra | low | writing: plan wording, meal ideas, recipes, direction rules |
+| judge, template_draft | gpt-6.2-sol | low / medium | eval rubric checks; drafted templates (unused) |
+| embeddings, transcribe | text-embedding-3-small, gpt-transcribe | | GSSI index; voice notes |
+
+Every chat call uses OpenAI's **Responses API with `store: false`** (the gpt-6 models call tools only through the
+Responses API; gpt-5 and gpt-5-mini shut down Dec 11, 2026). With `store: false` OpenAI keeps no response object to
+continue from later (stored responses are otherwise kept 30 days): each request carries the conversation it needs,
+and reasoning comes back encrypted and is passed back as it is. `previous_response_id` is not used. `store: false`
+turns off stored responses only; for what OpenAI retains otherwise (e.g. abuse monitoring), quote OpenAI's current
+API data-controls page on the trust page rather than this README. To switch a model later, change its job's
+`model` / `params` in config/models.yaml; `python scripts/check_models.py` checks every job (a reply, the agent's
+tool loop, structured output). Costs: `runs` records input, cached input, cache writes and output tokens per call,
+priced from models.yaml (`scripts/show_runs.py`).
+
+`python scripts/grade_kit.py` plays a fixed set of messages through two configurations (`grading_configs` in
+models.yaml) and writes a hand-grading sheet with X / Y in random order to data/evals/ (gitignored: it holds real
+messages); `--score <sheet>` prints the average grade per configuration.
+
 ## Evals
 
 Every skill's rubric is graded on real replies: code checks where code can tell (numbers come from tools, the
@@ -338,7 +366,7 @@ USDA_API_KEY=         # api.data.gov key, for the USDA FoodData Central server
 LANGSMITH_TRACING=    # optional: true sends traces (secrets redacted in code first)
 LANGSMITH_API_KEY=
 LANGSMITH_PROJECT=
-OPENAI_MODEL=         # optional: overrides config/models.yaml for the classifier, agent and structured jobs
+OPENAI_MODEL=         # optional: overrides config/models.yaml for classifier, citation_check, parse, agent, structured
 # M5, on the host (in its secret store, not a file):
 COACH_SECRET_KEY=     # encrypts stored tokens and calendar links; locally data/secret.key is made instead
 PUBLIC_URL=           # https://… of the host: Telegram then uses a webhook instead of polling
