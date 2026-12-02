@@ -71,6 +71,7 @@ META_REWRITE = re.compile(r"\b(rewrit\w*|paste the|the reply you|underscore\w*)\
 RECENT_FOR_CLASSIFIER = 6    # the classifier sees the last 6 messages (about 3 exchanges) before this one
 # A check-in answer or a yes/no workout question waiting belongs to this category, whatever the classifier says.
 PENDING_OWNER = "training"
+LOG_CATEGORY = "logging"
 GOAL_OWNER = "goal_program"             # a goal question waiting for their answer: its tools live there
 WEIGHT_OWNER = "fueling_hydration"     # their weight, answering the coach's question: save_body_weight lives there
 log = logging.getLogger(__name__)
@@ -321,6 +322,10 @@ def classify(state: AgentState, config) -> dict:
         categories = [LIMIT_OWNER] + [c for c in categories if c != "off_topic"]     # save_limit lives there
     if _answers_weight_question(state["messages"]) and WEIGHT_OWNER not in categories:
         categories = [WEIGHT_OWNER] + [c for c in categories if c != "off_topic"]   # the weight goes to code's math
+    # Food they report and a question in one message needs the question's tools too (Fix pass 1): when the classifier
+    # kept logging alone, the turn gets every tool and every skill's guidance, like "other".
+    if categories == [LOG_CATEGORY] and "?" in message:
+        categories, route["reason"] = [], "logging alone, but the message also asks a question"
     if not categories:
         db.add_unclassified(t.user.id, t.now, message, route["reason"])
         categories = [skill_files.OTHER]

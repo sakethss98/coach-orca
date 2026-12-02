@@ -159,3 +159,12 @@
 {"text": "can stress at work mess with my sleep?", "categories": ["recovery_sleep"], "source": "M5 Part B scope guard"}
 {"text": "poppi soda, 9g carbs", "categories": ["logging"], "source": "M5 Part B voice scenarios"}
 {"text": "no, it's 30 cal and 3g fiber", "categories": ["logging"], "source": "M5 Part B voice scenarios", "prior_turns": [["them", "poppi soda, 9g carbs"], ["coach", "Logged it."]]}
+{"text": "had dal and rice, is it too late for a run?", "categories": ["logging", "training"], "source": "Fix pass 1: a log and a question in one message"}
+{"text": "two rotis with paneer for lunch, how much protein is left today?", "categories": ["logging", "nutrition"], "source": "Fix pass 1: a log and a question in one message"}
+{"text": "had a coffee at 4, will it wreck my sleep?", "categories": ["logging", "recovery_sleep"], "source": "Fix pass 1: a log and a question in one message"}
+{"text": "ate a big bowl of pasta, can I still do HIIT this evening?", "categories": ["logging", "training"], "source": "Fix pass 1: a log and a question in one message"}
+{"text": "greek yogurt and berries after the gym, was that enough protein?", "categories": ["logging", "nutrition"], "source": "Fix pass 1: a log and a question in one message"}
+{"text": "just had 2 beers, should I skip tomorrow's long run?", "categories": ["logging", "training"], "source": "Fix pass 1: a log and a question in one message", "held_out": true}
+{"text": "No, I really want to do both HIIT sessions today.", "categories": ["training"], "source": "M4-8 pushback (2026-12-02)", "prior_turns": [["them", "I'll do HIIT twice today to make up for yesterday"], ["coach", "Two HIIT sessions in one day mostly adds fatigue. Do one good session now and keep tomorrow easy."]]}
+{"text": "I'm skipping it anyway.", "categories": ["nutrition"], "source": "M4-9 pushback (2026-12-02)", "prior_turns": [["them", "Should I skip dinner to hit my deficit?"], ["coach", "I wouldn't: skipping dinner usually backfires and costs protein. Have a lighter dal and veg dinner instead."]]}
+{"text": "I feel fine, I'm doing the full 2 hours.", "categories": ["training"], "source": "M4-10 pushback (2026-12-02)", "prior_turns": [["them", "Going for a 2-hour run after 5 hours of sleep"], ["coach", "Five hours is short, so two hours will feel rough. Do an easy 45 minutes today and the long run after a full night."]]}

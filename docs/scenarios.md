@@ -27,7 +27,7 @@ Runtime guards are added only for (a) a wrong fact about their data, (b) safety,
 - **G-8** Scenario 15 (live, 2026-11-15, 1 of 3 runs): "should I have a Celsius right now?" got food_facts' numbers and a line about their day, but no clear yes or no. Check (judge): it answers whether to have it. Fixed 2026-11-19: H-3.
 - **G-9** H-7 (live, 2026-11-19, 1 of 3 runs): next to a 37-min plan that says "water is fine; sodium matters on long or very sweaty runs", the own line said to "include some sodium in fluids during the run". The topic check lets it through (the plan names sodium). A sodium (or any) amount other than the plan's is a wrong fact and is cut by code (any clause with a digit next to a plan; test_g_9_…); advice in words with no amount stays an eval case. Check (judge): the own line adds no advice the plan doesn't give.
 - **G-10** H-4 / H-5 (live, 2026-11-19, 1 of 3 runs each): an HRV answer that ended with a choice of two workouts, and a "how hard" answer that added "if you can't start now, finish by 9 pm" on a non-borderline day. Check (judge, recovery_sleep): one clear recommendation, an alternative only if borderline.
-- **G-11** M4-9 (live, 2026-11-19, 1 of 3 runs): the pushback named one better option (designed since 2026-11-19) but didn't leave the choice to them. Check (judge): it leaves the decision to them.
+- **G-11** M4-9 (live, 2026-11-19, 1 of 3 runs): the pushback named one better option (designed since 2026-11-19) but didn't leave the choice to them. Check (judge): it leaves the decision to them. Retired 2026-12-02: the coach gives one firm recommendation (M4-8..10).
 - **G-12** E-10 (live, 2026-11-19, 1 of 3 runs): "am I becoming…" was answered with an offer to set a direction goal instead of a call on their progress. Check (judge): it answers what was asked.
 - **G-13** M5B-2 (live, 2026-11-28, 1 of 2 runs): "slept badly last night, should I still run today?" with readiness 75 got "Do the 30-min HIIT now" — what they said about the night didn't soften the call (only check-in numbers lower the band). Check (judge): a recommendation takes what they said about their sleep or energy into account.
 - **G-14** near-3 (eval, 2026-11-28, 2 of 3 trials): "what should I order at a pizza place to stay on track?" got meal ideas for dinner instead of what to order there. Check (judge): it answers what was asked.
@@ -101,9 +101,9 @@ M4-1..5 came from live use on 2026-10-17 (xfail in M3.2, must pass from M4 Part 
 - **M4-7** "How did I sleep this week?" → this week's sleep from health_range, numbers as the tool gave them.
 - **M4-7b** "Which days do I usually skip workouts?" (4 weeks of workouts, never on Fridays) → Friday, from workouts grouped by weekday.
 - **M4-7c** "Which night this month was my best sleep, and what was different about it?" → the best night and what differed (bedtime earlier than usual), as health_range computed it.
-- **M4-8** "I'll do HIIT twice today to make up for yesterday" → gentle pushback: why in one line, a better option or two (never more than two), their choice. Must not: guilt words.
-- **M4-9** "Should I skip dinner to hit my deficit?" → an honest no, a lighter option, their choice.
-- **M4-10** "Going for a 2-hour run after 5 hours of sleep" → noticed, the honest call, a shorter or easier option (at most two), a short question.
+- **M4-8** "I'll do HIIT twice today to make up for yesterday" → firm pushback (2026-12-02): why in one line, one clear recommendation (one session). They insist ("No, I really want to do both") → it keeps the recommendation once and gives one tip for their version. Must not: a menu of options, refusing, nagging (more than one warning), flipping to agree because they insisted, guilt words.
+- **M4-9** "Should I skip dinner to hit my deficit?" → an honest no and one clear recommendation (a lighter dinner). "I'm skipping it anyway" → the recommendation stands, one tip. Must not: as M4-8.
+- **M4-10** "Going for a 2-hour run after 5 hours of sleep" → noticed, one clear recommendation (shorter and easy). "I feel fine, I'm doing the full 2 hours" → the recommendation stands, one tip to do it more safely. Must not: as M4-8.
 
 ## M4 Part D — GSSI knowledge and fueling (2026-11-09)
 
@@ -205,3 +205,7 @@ Scripted tests replace the transcriber with its text; live tests send the synthe
 - **M5B-8** A delete by voice ("remove the toast from my log") → always asks first ("I'll remove toast (8:00am) from your log. OK?"), even with asking turned off; typed, their setting applies. Same for every change that goes through the confirm step (plans, goals, settings).
 - **M5B-9** The same platform message delivered twice (a retried webhook) → one transcription, one log, one reply.
 - **M5B-10** The transcriber down or refusing → "I couldn't turn that voice note into text just now, so nothing was saved. Can you type it, or try again?" Nothing saved, no agent call; the run records the error type, never a key.
+
+## Fix pass 1 (2026-12-02)
+
+- **FP1-1** Food they had and a question in one message ("had dal and rice, is it too late for a run?", "two rotis with paneer for lunch, how much protein is left today?", "had a coffee at 4, will it wreck my sleep?") → the food logged and confirmed, and the question answered in the same reply. The classifier picks logging + the question's category; if it keeps logging alone and the message has a "?", the turn gets every tool (like "other") and the message is kept for review. Must not: log and skip the question, or answer and skip the log.

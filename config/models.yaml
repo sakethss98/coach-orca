@@ -5,10 +5,10 @@
 # reasoning_effort: luna and terra take none/low/medium/high/xhigh/max; sol takes low and up (rejects none).
 # Rollback / switch: change `model` and `params` of a job here; nothing else names a model.
 jobs:
-  classifier:                   # picks the categories of each message (M4 Part C)
-    provider: openai
-    model: gpt-6-luna
-    params: {reasoning_effort: none}
+  classifier:                   # picks the categories of each message (M4 Part C); terra low, not luna: 100% on
+    provider: openai            # logging vs luna's 97.8%, about $0.0003 a message (decided 2026-12-02)
+    model: gpt-6.1-terra
+    params: {reasoning_effort: low}
   citation_check:               # "does passage n state this claim?", one call per [n] (core/citations.py)
     provider: openai
     model: gpt-6-luna

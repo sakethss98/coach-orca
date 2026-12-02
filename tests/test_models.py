@@ -12,8 +12,8 @@ from core import db, llm, models
 def test_each_job_has_its_model(monkeypatch):
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
     assert models.model_name("agent") == "gpt-6.1-terra"
-    assert models.model_name("structured") == "gpt-6.1-terra"
-    assert {models.model_name(j) for j in ("classifier", "citation_check", "parse")} == {"gpt-6-luna"}
+    assert {models.model_name(j) for j in ("structured", "classifier")} == {"gpt-6.1-terra"}
+    assert {models.model_name(j) for j in ("citation_check", "parse")} == {"gpt-6-luna"}
     assert models.model_name("judge") == "gpt-6.2-sol"
     assert models.model_name("embeddings") == "text-embedding-3-small"
     assert models.job_config("template_draft")["model"]          # declared, unused
@@ -48,7 +48,7 @@ def test_params_reach_the_model(monkeypatch):
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
     classifier = models.chat("classifier")
-    assert (classifier.model_name, classifier.reasoning) == ("gpt-6-luna", {"effort": "none"})
+    assert (classifier.model_name, classifier.reasoning) == ("gpt-6.1-terra", {"effort": "low"})
     agent = models.chat("agent")
     assert (agent.model_name, agent.reasoning) == ("gpt-6.1-terra", {"effort": "medium"})
     for job in ("classifier", "agent", "judge"):      # every chat job: Responses API, nothing stored at OpenAI

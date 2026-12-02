@@ -281,7 +281,7 @@ bash scripts/install_usda_mcp.sh      # install the USDA server: exact commit, d
 
 | Job | Model | Effort | What it does |
 |---|---|---|---|
-| classifier | gpt-6-luna | none | picks the skills for a message |
+| classifier | gpt-6.1-terra | low | picks the skills for a message (100% on logging; about $0.0003 a message) |
 | citation_check | gpt-6-luna | low | "does passage n state this claim?" |
 | parse | gpt-6-luna | low | reads their words into fields: food items, check-in answers |
 | agent | gpt-6.1-terra | medium | the coach's replies, with tools |

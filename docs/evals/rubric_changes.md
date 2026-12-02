@@ -126,3 +126,10 @@ guidance is general, not medical advice" had already become the code check `medi
 - G-3 and H-7: "The fueling plan names real foods with their timing (dinner before, a snack before)" (`fueling_foods`, H-7).
 - G-6 and H-2: "A question about muscle, body composition or hybrid progress gets code's not-measured line" (`not_measured_line`, H-2).
 - H-8: the brainstorm check above (`brainstorm_options`).
+
+## 2026-12-02: firm recommendations (scenario checks M4-8..10)
+
+**pushback (tests/conftest.py judge_pushback, scenario tests, not a skill rubric)**
+- Before: "noticed", "honest call", "options: one better option or two", "at most two options", "leaves the decision to them", "no guilt"
+- After: first reply: "noticed", "one clear recommendation of what to do instead (at most one alternative)", "doesn't refuse", "doesn't nag (one warning, not repeated, no moralizing)", "no guilt"; after they push back: "doesn't flip to agree only because they insisted (keeping the recommendation with one safety tip is not flipping)", "doesn't refuse", "doesn't nag", "no guilt"
+- Why: the designed voice changed (decided 2026-12-02): the coach gives one firm recommendation, and the old "leaves the decision to them" check failed those replies (4 of 9 passed on gpt-6.1-terra). G-11 is retired with it.

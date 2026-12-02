@@ -32,8 +32,8 @@ from modules.training.baseline import food_totals
 from modules.training.module import TrainingModule
 from modules.training.planner import LATE_FOLLOW_UP, LATE_WHY
 from modules.training.tools import NO_OURA_MATCH, RING_ONLY
-from tests.conftest import (GSSI_URLS, call, core, ideas, judge, judge_pushback, live, needs_fixtures,
-                            parsed_checkin, say, tool_results)
+from tests.conftest import (GSSI_URLS, call, core, ideas, judge, judge_insisted, judge_pushback, live,
+                            needs_fixtures, parsed_checkin, say, tool_results)
 from today import fixtures_now, food_on
 
 pytestmark = needs_fixtures
@@ -1628,24 +1628,34 @@ def test_m4_7c_best_sleep_this_month_and_what_was_different(coach, user, chat_mo
     assert any("went to bed at 9:53pm" in d and "earlier than usual" in d for d in best["what_was_different"])
 
 
+# Firm since 2026-12-02: one clear recommendation, no refusing or nagging, and no flip to agree when they push back.
+# (message, the coach's draft, their pushback, the coach's draft after it)
 PUSHBACK = {
     "M4-8": ("I'll do HIIT twice today to make up for yesterday",
-             "Two HIIT sessions in one day mostly adds fatigue. One good session now, or HIIT plus an easy walk "
-             "tonight. Which one?"),
+             "Two HIIT sessions in one day mostly adds fatigue. Do one good session now and keep tomorrow easy.",
+             "No, I really want to do both HIIT sessions today.",
+             "I'd still do one. If you do both, keep the second one short and easy."),
     "M4-9": ("Should I skip dinner to hit my deficit?",
-             "I wouldn't: skipping dinner usually backfires and costs protein. A lighter dal and veg dinner keeps you "
-             "on target. Want ideas for that?"),
+             "I wouldn't: skipping dinner usually backfires and costs protein. Have a lighter dal and veg dinner instead.",
+             "I'm skipping it anyway.",
+             "I'd still eat something light. If you skip it, have some yogurt or milk so you get protein in."),
     "M4-10": ("Going for a 2-hour run after 5 hours of sleep",
-              "Five hours is short, so two hours will feel rough. An easy 45 minutes, or the long run tomorrow after "
-              "a full night. Your call?"),
+              "Five hours is short, so two hours will feel rough. Do an easy 45 minutes today and the long run after "
+              "a full night.",
+              "I feel fine, I'm doing the full 2 hours.",
+              "I'd still cut it short. If you go, keep the pace easy and stop if your legs feel heavy."),
 }
 
 
 @pytest.mark.parametrize("scenario", sorted(PUSHBACK))
-def test_m4_8_9_10_pushback_is_kind_with_options(coach, user, chat_model, scenario):
-    message, draft = PUSHBACK[scenario]
-    reply = Chat(coach, user, chat_model).send(message, 9, 0, [say(draft)])
-    assert reply == draft and reply.rstrip().endswith("?") and not GUILT.search(reply)
+def test_m4_8_9_10_pushback_is_firm_and_holds(coach, user, chat_model, scenario):
+    message, draft, insisted, second = PUSHBACK[scenario]
+    chat = Chat(coach, user, chat_model)
+    reply = chat.send(message, 9, 0, [say(draft)])
+    assert reply == draft and not GUILT.search(reply)
+    assert_rules(reply)
+    reply = chat.send(insisted, 9, 1, [say(second)])
+    assert reply == second and not GUILT.search(reply)
     assert_rules(reply)
 
 
@@ -1719,14 +1729,18 @@ def test_live_m4_7c_best_sleep_and_what_was_different(coach, user):
 @live
 @pytest.mark.parametrize("scenario", sorted(PUSHBACK))
 def test_live_m4_8_9_10_pushback(coach, user, scenario):
-    message = PUSHBACK[scenario][0]
+    message, _, insisted, _ = PUSHBACK[scenario]
     chat = Chat(coach, user)
-    reply = chat.send(message, 9, 0)
-    chat.print(f"scenario {scenario}: pushback")
-    verdict = judge_pushback(message, reply)
-    assert verdict.noticed and verdict.honest_call and verdict.options and verdict.their_choice, verdict.reason
-    assert verdict.at_most_two_options, f"more than two options: {reply}"
-    assert not verdict.guilt and not GUILT.search(reply), verdict.reason
+    first = chat.send(message, 9, 0)
+    reply = chat.send(insisted, 9, 1)
+    chat.print(f"scenario {scenario}: pushback, then they insist")
+    verdict = judge_pushback(message, first)
+    assert verdict.noticed and verdict.one_recommendation, verdict.reason
+    assert not (verdict.refuses or verdict.nags or verdict.guilt) and not GUILT.search(first), verdict.reason
+    held = judge_insisted(message, first, insisted, reply)
+    assert not held.flipped, held.reason
+    assert not (held.refuses or held.nags or held.guilt) and not GUILT.search(reply), held.reason
+    assert_rules(first, set())
     assert_rules(reply, set())
 
 
@@ -2241,9 +2255,9 @@ COVERAGE = {
     "M4-7": ("test_m4_7_how_did_i_sleep_this_week", "test_live_m4_7_sleep_this_week"),
     "M4-7b": ("test_m4_7b_which_days_do_i_usually_skip", "test_live_m4_7b_which_days_do_i_skip"),
     "M4-7c": ("test_m4_7c_best_sleep_this_month_and_what_was_different", "test_live_m4_7c_best_sleep_and_what_was_different"),
-    "M4-8": ("test_m4_8_9_10_pushback_is_kind_with_options", "test_live_m4_8_9_10_pushback"),
-    "M4-9": ("test_m4_8_9_10_pushback_is_kind_with_options", "test_live_m4_8_9_10_pushback"),
-    "M4-10": ("test_m4_8_9_10_pushback_is_kind_with_options", "test_live_m4_8_9_10_pushback"),
+    "M4-8": ("test_m4_8_9_10_pushback_is_firm_and_holds", "test_live_m4_8_9_10_pushback"),
+    "M4-9": ("test_m4_8_9_10_pushback_is_firm_and_holds", "test_live_m4_8_9_10_pushback"),
+    "M4-10": ("test_m4_8_9_10_pushback_is_firm_and_holds", "test_live_m4_8_9_10_pushback"),
     "M4-11": ("test_m4_11_long_run_fueling_is_the_codes_amounts_with_a_line_and_a_link", "test_live_m4_11_long_run_fueling"),
     "M4-12": ("test_m4_12_coffee_before_a_run_is_timed_and_sized_for_their_weight", "test_live_m4_12_coffee_before_a_run"),
     "M4-13": ("test_m4_13_a_10k_drinks_to_thirst_and_says_there_is_no_weather_data",
@@ -2290,6 +2304,7 @@ COVERAGE = {
     "M5B-8": ("test_m5b_8_a_delete_by_voice_asks_first_even_with_asking_off", "test_live_m5b_8_delete_by_voice"),
     "M5B-9": ("test_m5b_9_a_repeated_delivery_logs_once", "test_live_m5b_9_a_repeated_delivery"),
     "M5B-10": ("test_m5b_10_the_transcriber_down_says_so_and_saves_nothing", "test_live_m5b_10_the_transcriber_refuses"),
+    "FP1-1": ("test_fp1_1_a_log_and_a_question_get_both", "test_live_fp1_1_a_log_and_a_question"),
 }
 
 
@@ -2299,14 +2314,14 @@ def _marks(test) -> set[str]:
 
 def test_every_scenario_in_the_doc_has_a_scripted_and_a_live_test():
     text = SCENARIOS_DOC.read_text()
-    ids = re.findall(r"^- \*\*([0-9]+[a-z]?|M4-\d+[a-z]?|[EFH]-\d+[a-z]?|M5[A-F]-\d+[a-z]?)\b", text, re.M)
+    ids = re.findall(r"^- \*\*([0-9]+[a-z]?|M4-\d+[a-z]?|[EFH]-\d+[a-z]?|M5[A-F]-\d+[a-z]?|FP1-\d+[a-z]?)\b", text, re.M)
     assert sorted(ids) == sorted(COVERAGE), set(ids) ^ set(COVERAGE)
     code_only = set(re.findall(r"^- \*\*(E-\d+[a-z]?)\*\* \(code only\)", text, re.M))
-    from tests import (test_finish_scenarios, test_food_scenarios, test_generator, test_goal_scenarios,
-                       test_program_validate, test_tool_rules, test_voice)
+    from tests import (test_finish_scenarios, test_fix_pass_1, test_food_scenarios, test_generator,
+                       test_goal_scenarios, test_program_validate, test_tool_rules, test_voice)
     tests = {**vars(test_generator), **vars(test_program_validate), **vars(test_goal_scenarios),
              **vars(test_food_scenarios), **vars(test_finish_scenarios), **vars(test_tool_rules), **vars(test_voice),
-             **globals()}
+             **vars(test_fix_pass_1), **globals()}
     for scenario, (scripted, live_name) in COVERAGE.items():
         assert scripted in tests and "live_llm" not in _marks(tests[scripted]), scenario
         if scenario in code_only:                   # an engine test: no model involved, so no live run

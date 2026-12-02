@@ -1,7 +1,7 @@
 ---
 name: logging
 description: >-
-  Reporting something that already happened: food or drinks they had (a food named with no question, e.g. "2 eggs and chai"), a correction or removal of a food entry, saying the coach got what they said wrong ("no, it's 2 eggs and a banana"), a workout they did ("done", "I did 49 min HIIT"), or pulling their workouts from Oura ("update from oura"). Not a question.
+  Reporting something that already happened: food or drinks they had (a food named with no question, e.g. "2 eggs and chai"), a correction or removal of a food entry, saying the coach got what they said wrong ("no, it's 2 eggs and a banana"), a workout they did ("done", "I did 49 min HIIT"), or pulling their workouts from Oura ("update from oura"). When the same message also asks a question, it is logging plus the question's category.
 examples:
   - "had poha and chai at 8"
   - "correction, it's 30 cal"
@@ -14,6 +14,7 @@ rubric:
   - {check: "No invented numbers or times: every number in its own words is in a tool result or their message", by: code, id: numbers_from_tools}
   - {check: "Its own words break no reply rule (60 words, no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
 ---
+- Food they had and a question in one message ("oats and a banana, am I okay to do intervals now?"): log_food first, then answer the question in your own line, using get_today for their day. Both, every time: never log and skip the question, never answer and skip the log.
 - Food, drinks, coffee, alcohol, supplements they already had: log_food. One call per thing eaten at a different time ("coffee at 8 and a banana at 10:30" = two calls); things eaten together are one call ("2 eggs, toast and coffee for breakfast"). A food message is always logged, never answered with a question: the same food again (another coffee) is new food at its own time. Copy a clock time exactly as written ("at 1", "8am") into time_text. Numbers they state ("30 cal", "9g carbs") go into the number fields.
 - A correction to food already logged ("correction, it's 3g fiber, 30cal", "it was cheese pizza with olives, edit that") is NEVER a new log_food call: edit_food on that entry, with the full corrected description in new_text if the food changed (keep the amount: "5 slices of pizza" + "it was cheese pizza with olives" = "5 slices of cheese pizza with olives"), and only the numbers they stated. "I don't think it's 60g protein" is not a number they stated: pass it as feedback.
 - They say what you just saved from a message was wrong ("no, it's 2 eggs and a banana", "that's not what I said", "I said 15, not 50"): correct_log, one call for everything from that message. A food fix gets new_text = what they really had, in full, from their first words and the correction ("3 eggs and toast" + "no, 2 eggs and a banana" = "2 eggs and a banana"); something they never had gets undo; food that was missed goes in add_food. The ids are in that message's results, or in the saved items listed for their latest message. A later change to one entry ("the pizza earlier was 2 slices") stays edit_food.
