@@ -12,7 +12,7 @@ from functools import lru_cache
 import yaml
 
 from core.config import ROOT
-from core.labels import clock, workout_label, workout_phrase
+from core.labels import PHRASE_NOUNS as PHRASE_NOUN, clock, workout_label, workout_phrase
 from modules.training import window as evening_window
 from modules.training.blocks import blocks_of, is_hard, with_blocks
 
@@ -131,8 +131,12 @@ def _fit_evening(plan: dict, blocks: list[dict], window: list[str], ctx: dict, o
     kept = blocks[:first]
     used = sum(b["duration_min"] for b in kept)
     if kept:
+        dropped = blocks[first:]
+        cls = evening_window.intensity_class(dropped[0]["workout_type"], dropped[0].get("intensity"))
+        names = " and ".join(dict.fromkeys(PHRASE_NOUN.get(b["workout_type"], b["workout_type"]) for b in dropped))
         _add(overrides, "bedtime", f"Blocks after {used} min end too close to bedtime "
-                                   f"({evening['bedtime']}); dropped.", "Shortened so you finish well before bed.")
+                                   f"({evening['bedtime']}); dropped.",
+             f"{evening_window.why(cls)}, so {names} is left out tonight.", changes_type=True)
         plan["time_slot"] = f"{_hhmm(start)}-{_hhmm(start + used)}"
         return kept
     block = blocks[first]

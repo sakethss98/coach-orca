@@ -691,6 +691,8 @@ def respond(state: AgentState, config) -> dict:
             parts = parts[:len(shown)] + [_with_call(current, verdict, t)]
         answer_first = should and len(parts) > len(shown)
     elif draft:
+        # What they see is at most 3 lines: each one-line note code adds below takes one from the model.
+        facts = dataclasses.replace(facts, code_lines=_added_lines(state, t, turn_messages, draft))
         parts.append(guarded(_within_rules(draft, tools_called, t, offered, sources, facts)))
     if t.voice and not state.get("code_reply") and _saved_something(turn_messages):
         parts.append(READ_BACK)
@@ -717,6 +719,17 @@ def respond(state: AgentState, config) -> dict:
     reply = citations.finish(reply, sources, code_sources)   # clean [n] markers + the source lines, by code
     # Where food numbers came from stays stored (artifact and food_log.nutrition_json) and is shown only when they
     # ask (food_source, Fix pass 1): no "Numbers: USDA…" line under every food reply.
+    fresh_lines = [] if state.get("code_reply") else freshness.lines(
+        state.get("fresh"), their_text, reply, freshness.health_numbers(_health_results(turn_messages)), t.now,
+        t.user.tz)
+    if fresh_lines:    # "as of", what changed, the sync hint or the evening-nap note, by code
+        reply = reply.rstrip() + "".join(f"\n{line}" for line in fresh_lines)
+    if state.get("expired_checkin"):
+        reply += f"\n{EXPIRED_CHECKIN}"
+    return {"messages": [AIMessage(content=reply, id=final.id)]}   # same id: replaces the draft in the thread
+
+
+def _health_results(turn_messages: list) -> list[tuple[str, dict]]:
     results = []
     for m in turn_messages:
         if isinstance(m, ToolMessage) and m.name in freshness.HEALTH_TOOLS:
@@ -724,13 +737,22 @@ def respond(state: AgentState, config) -> dict:
                 results.append((m.name, json.loads(m.content)))
             except (TypeError, ValueError):
                 pass
-    fresh_lines = [] if state.get("code_reply") else freshness.lines(
-        state.get("fresh"), their_text, reply, freshness.health_numbers(results), t.now, t.user.tz)
-    if fresh_lines:    # "as of", what changed, the sync hint or the evening-nap note, by code
-        reply = reply.rstrip() + "".join(f"\n{line}" for line in fresh_lines)
-    if state.get("expired_checkin"):
-        reply += f"\n{EXPIRED_CHECKIN}"
-    return {"messages": [AIMessage(content=reply, id=final.id)]}   # same id: replaces the draft in the thread
+    return results
+
+
+def _added_lines(state: AgentState, t, turn_messages: list, draft: str) -> int:
+    """How many one-line notes code will add under this reply (the voice read-back, not-measured, the medical
+    line, a saved weight, the fresh-data lines, the expired check-in). Source lines and code-built answers (a plan,
+    ideas, a recipe) are the answer itself and aren't counted."""
+    their_text = _text(next(m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)).content)
+    n = int(bool(t.voice and _saved_something(turn_messages)))
+    n += int(bool(MEASURE_ASK.search(their_text)))
+    n += int(MEDICAL_SKILL in (state.get("categories") or []) or reply_rules.mentions_illness(their_text))
+    n += int(_saved_weight(turn_messages) is not None and not WEIGHT_SAID.search(draft))
+    n += len(freshness.lines(state.get("fresh"), their_text, draft,
+                             freshness.health_numbers(_health_results(turn_messages)), t.now, t.user.tz))
+    n += int(bool(state.get("expired_checkin")))
+    return n
 
 
 def after_ingest(state: AgentState) -> str:

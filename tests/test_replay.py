@@ -78,13 +78,9 @@ class Chat:
 
 
 def free_form(reply: str) -> str:
-    """The part of a reply the reply rules apply to (the expired check-in line and the fresh-data lines are fixed
-    code text, added after the rules ran)."""
-    from core import freshness
-    lines = [line for line in reply.removesuffix(f"\n{EXPIRED_CHECKIN}").split("\n")
-             if line not in (freshness.SYNC_HINT, freshness.NAP_EVENING)
-             and not line.startswith(("Oura data as of ", "Updated from Oura: "))]
-    return "\n".join(lines)
+    """The reply the rules are checked on: all of it, code's own one-line notes included (2026-12-02: the 3 lines
+    are what they see, so code's lines count against the model's)."""
+    return reply
 
 
 def assert_rules(reply: str, tools: set[str] = frozenset({"log_food", "remember", "forget", "remove_food"})):
@@ -524,6 +520,18 @@ def test_6_run_plus_strength_is_one_plan_with_two_blocks_that_fits(coach, user, 
     assert [b["workout_type"] for b in plan["blocks"]] == ["easy_run", "strength"]
     assert plan["time_slot"] == "19:01-20:26" and plan["duration_min"] == 85      # both whole, done before 21:00
     assert reply.startswith(PLAN_STARTS) and "Easy run 40 min + 🏋️ Strength (Push) 45 min" in reply
+
+
+def test_6b_at_8pm_strength_is_dropped_with_one_line_why(coach, user, chat_model, fake_llm):
+    """2026-12-02: bedtime 11pm, so a run or a lift ends by 9pm: the run fits from 8:01pm, strength doesn't."""
+    fake_llm.checkin = parsed_checkin(5, 0, blocks=[("easy_run", None), ("strength", None)])
+    reply = checkin_with_request(Chat(coach, user, chat_model), None, "5 0 give me run + strength", 20, 0)
+    [planned] = plans_today(user)
+    plan = planned["plan_json"]
+    assert (plan["workout_type"], plan["time_slot"]) == ("easy_run", "20:01-20:41") and "blocks" not in plan
+    assert ("a run or a lift this close to bed can make it harder to fall asleep, so strength is left out "
+            "tonight.") in reply
+    assert "Strength" not in reply.split("Why:")[0]
 
 
 # --- 7. a request the rules would change: one question ------------------------------------------
@@ -1201,6 +1209,17 @@ def assert_free_form_rules(chat, tools=TRAINING_TOOLS):
         if not reply.startswith(PLAN_STARTS) and "energy (1-5)" not in reply and "Still want" not in reply:
             assert_rules(reply, tools)
 
+
+
+@live
+def test_live_6b_run_plus_strength_at_8pm(coach, user, real_checkin):
+    chat = Chat(coach, user)
+    chat.send("want to work out now", 20, 0)
+    reply = chat.send("5 0 give me run + strength", 20, 1)
+    chat.print("scenario 6b: run + strength at 8pm")
+    [planned] = plans_today(user)
+    assert planned["plan_json"]["workout_type"] == "easy_run" and "blocks" not in planned["plan_json"]
+    assert "strength is left out tonight" in reply
 
 @core
 @live
@@ -2216,6 +2235,7 @@ COVERAGE = {
            "test_live_19_after_midnight_before_bed"),
     "20": ("test_20_delete_the_last_two_removes_only_the_two_newest", "test_live_20_delete_the_last_two"),
     "6": ("test_6_run_plus_strength_is_one_plan_with_two_blocks_that_fits", "test_live_6_run_plus_strength"),
+    "6b": ("test_6b_at_8pm_strength_is_dropped_with_one_line_why", "test_live_6b_run_plus_strength_at_8pm"),
     "7": ("test_7_yes_plans_hiit_and_records_the_skipped_rules", "test_live_7_one_question_then_yes_or_no"),
     "7b": ("test_7b_no_plans_the_suggestion_without_a_second_question", "test_live_7_one_question_then_yes_or_no"),
     "7c": ("test_7c_yes_twenty_minutes_later_in_a_new_session_is_still_answered", "test_live_7c_yes_in_a_new_session"),

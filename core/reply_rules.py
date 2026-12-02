@@ -389,6 +389,12 @@ class TurnFacts:
     plan_topics: frozenset[str] | None = None    # the topics of the code-built plan beside the reply (None = no plan)
     today: date | None = None        # their day, for "your plan tomorrow" (None = plan references aren't checked)
     plan_days: frozenset = frozenset()           # days with a saved plan or a goal-program session
+    code_lines: int = 0              # one-line notes code adds under the reply (sync hint, medical line…): the
+                                     # reply they see stays within MAX_LINES, so the model gets that many fewer
+
+
+def max_lines(facts: "TurnFacts | None") -> int:
+    return max(1, MAX_LINES - (facts.code_lines if facts else 0))
 
 
 # "Your plan" names something saved (BUG-7, a wrong fact about their data). Days: today / tonight / this evening /
@@ -483,8 +489,11 @@ def violations(text: str, tools_called: set[str], tools_offered: set[str] | None
     if copy and not any("copies a passage" in p for p in problems):
         problems.append(f'copies a passage word for word ("{copy}…"): say it in your own words')
     lines = [line for line in text.splitlines() if line.strip()]
-    if len(lines) > MAX_LINES:
-        problems.append(f"has {len(lines)} lines (max {MAX_LINES})")
+    limit = max_lines(facts)
+    if len(lines) > limit:
+        added = f": code adds {facts.code_lines} line{'s' if facts.code_lines > 1 else ''} of its own" \
+            if limit < MAX_LINES else ""
+        problems.append(f"has {len(lines)} lines (max {limit}{added})")
     if _words(text) > MAX_WORDS:
         problems.append(f"has {_words(text)} words (max {MAX_WORDS})")
     return problems
@@ -502,7 +511,7 @@ def enforce(text: str, tools_called: set[str], tools_offered: set[str] | None = 
         if sentences:
             lines.append(sentences)
     out, count = [], 0
-    for sentences in lines[:MAX_LINES]:
+    for sentences in lines[:max_lines(facts)]:
         kept = []
         for sentence in sentences:
             words = len(sentence.split())

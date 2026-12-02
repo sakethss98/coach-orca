@@ -58,7 +58,8 @@ Runtime guards are added only for (a) a wrong fact about their data, (b) safety,
 
 ## Training
 
-- **6 ★** Check-in "5 0 give me run + strength" → soreness 0 accepted, one plan with two blocks (run + strength), total fits the window.
+- **6 ★** Check-in "5 0 give me run + strength" → soreness 0 accepted, one plan with two blocks (run + strength), total fits the window (7pm, bedtime 11pm).
+- **6b** The same at 8pm (bedtime 11pm: a run or a lift ends by 9pm) → the run alone, 8:01–8:41pm, and one line of why: "…a run or a lift this close to bed can make it harder to fall asleep, so strength is left out tonight." Must not: strength in the plan, or no reason.
 - **7 ★** Recovery-band day + "want HIIT" → one nudge with the reason in plain words and a suggestion. "yes" → HIIT plan, skipped rules recorded as user_choice.
 - **7b** Same, reply "no" → the suggested plan. Must not: a second nudge.
 - **8** Open check-in question, then 16 min later "what's left to eat today" → answered + "Still want to check in today?"

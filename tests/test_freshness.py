@@ -92,3 +92,17 @@ def test_a_data_question_in_chat_gets_as_of_and_what_changed(coach, user, chat_m
         call("get_today", include_health=True), say(f"Readiness is {real} today, up from your week.")])
     assert reply.splitlines()[-2:] == [f"Updated from Oura: readiness {real - 7} → {real}.",
                                        AS_OF.format(time="9:00am")]
+
+
+def test_a_code_line_takes_one_of_the_three(coach, user, chat_model, patch_oura):
+    """2026-12-02: the 3 lines are what they see. The sync hint is code's, so the model gets 2."""
+    raw = patch_oura()
+    for endpoint in ("daily_readiness", "daily_sleep"):
+        raw[endpoint]["data"] = [r for r in raw[endpoint]["data"] if r["day"] != DAY.isoformat()]
+    three = "Nothing for today yet.\nYesterday looked steady.\nAn easy day is a safe bet."
+    two = "Nothing for today yet.\nAn easy day is a safe bet."
+    reply = Chat(coach, user, chat_model).send("check my metrics", 9, 0, [
+        call("get_today", include_health=True), say(three), say(two)])
+    assert reply.splitlines() == ["Nothing for today yet.", "An easy day is a safe bet.", SYNC_HINT]
+    asked = chat_model.seen[-1][-1].content
+    assert "has 3 lines (max 2: code adds 1 line of its own)" in asked
