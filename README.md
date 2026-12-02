@@ -473,8 +473,51 @@ Updates later: `sudo -u coach bash /opt/oura-coach/deploy/aws/update.sh && sudo 
 
 **Backups:** every night `core/maintenance.backup` copies both databases with SQLite's backup API into
 `data/backups/<date>/` (newest 7 kept) and, with `BACKUP_REMOTE`, uploads them with `rclone` (newest 7 kept
-there too; use an rclone `crypt` remote so the copy is encrypted). Restore: stop the process, copy a
-night's `oura_coach.db` and `checkpoints.db` over the live ones, start it.
+there too; use an rclone `crypt` remote so the copy is encrypted).
+
+### The encryption key: keep a second copy
+
+Wearable tokens and calendar links are encrypted with `COACH_SECRET_KEY`. A backup is useless without it: every
+person would have to connect again. Keep one copy in Parameter Store (the host reads it from there) and one in
+your password manager, never in the repo, a chat or a log.
+
+1. Copy it to the clipboard without printing it, from your Mac (AWS CLI signed in as you, not the instance):
+   `aws ssm get-parameter --region us-east-1 --name /oura-coach/COACH_SECRET_KEY --with-decryption --query Parameter.Value --output text | pbcopy`
+   (before the move, `pbcopy < data/secret.key` is the same key).
+2. Paste it into a new password-manager entry "oura-coach COACH_SECRET_KEY", then clear the clipboard
+   (`pbcopy < /dev/null`).
+3. Check the copies are the same key by their fingerprint (12 characters, never the key):
+   on the host `cd /opt/oura-coach && sudo -u coach bash -c 'set -a; . /run/oura-coach/env; .venv/bin/python scripts/restore.py --key-fingerprint'`;
+   on the Mac, paste the password-manager copy:
+   `read -s K && COACH_SECRET_KEY="$K" .venv/bin/python scripts/restore.py --key-fingerprint; unset K`.
+
+### Restore
+
+`scripts/restore.py` restores a night and checks it can run: integrity of both files, row counts, the pending
+migration, every stored token and calendar link decrypts with this host's key, chats read back. Without
+`--apply` it is a drill that never touches the live files. On the host:
+
+```bash
+cd /opt/oura-coach
+run() { sudo -u coach bash -c "set -a; . /run/oura-coach/env; .venv/bin/python scripts/restore.py $*"; }
+run --list                         # nights here and on BACKUP_REMOTE
+run --remote 20261205-093000       # drill: download that night from S3, restore into a scratch folder, check
+```
+
+It ends with "Restorable." or "NOT restorable: …" (for example "2 of 2 stored secrets don't decrypt with this
+key": the key in Parameter Store isn't the one the backup was made with; put the password-manager copy back).
+
+A real restore (a broken disk, a bad migration, a new instance):
+
+1. `sudo systemctl stop oura-coach` (the script refuses while it runs).
+2. `run --remote <night> --apply`: the night is checked first, then copied over `oura_coach.db` and
+   `checkpoints.db`; the files it replaced stay next to them as `*.before-restore-<time>.db`.
+3. `sudo systemctl start oura-coach`, then `/status` from the admin chat.
+4. Everything after that night is gone: food, chats and plans since 03:30. Oura data comes back on the next
+   fetch. On a new instance, also restore `data/gssi_index` (rerun `scripts/ingest_gssi.py`) and the USDA
+   server (`scripts/install_usda_mcp.sh`).
+
+Do the drill once after setting up the host and after any change to the database schema.
 
 ## Tests
 

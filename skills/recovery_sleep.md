@@ -9,7 +9,7 @@ examples:
 tools: [get_today, health_range, refresh_health, workouts]
 sources: [oura]
 rubric:
-  - {check: "A health tool ran (get_today, health_range)", by: code, id: tools_called, any: [get_today, health_range]}
+  - {check: "If they ask about their own sleep, readiness, HRV or recovery data (not a general question), a health tool ran this turn (get_today or health_range)", by: judge}
   - {check: "Every number in its own words is in a tool result or their message", by: code, id: numbers_from_tools}
   - {check: "It explains with their own data (last night, the days before) when it has it", by: judge}
   - {check: "It gives one concrete next step itself (what to do, and when), not a menu of options or an offer to give one", by: judge}

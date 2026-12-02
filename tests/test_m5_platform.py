@@ -136,6 +136,62 @@ def test_a_backup_copies_both_databases_keeps_seven_and_uploads(temp_db, tmp_pat
     assert db.last_backup()["uploaded"] == 1
 
 
+def _a_backed_up_night(tmp_path, monkeypatch):
+    monkeypatch.setattr(maintenance, "BACKUP_DIR", tmp_path / "backups")
+    checkpoints = tmp_path / "checkpoints.db"
+    conn = sqlite3.connect(checkpoints)
+    conn.execute("CREATE TABLE checkpoints (thread_id TEXT)")
+    conn.execute("INSERT INTO checkpoints VALUES ('session-1')")
+    conn.commit()
+    conn.close()
+    tokens.save(1, "oura", "access-123", "refresh-456", None)
+    db.add_food(1, "poha", {"est_calories": 300}, at(8))
+    return maintenance.backup(datetime(2026, 11, 1, 3, 30, tzinfo=UTC), checkpoints, "")["folder"]
+
+
+def test_a_restore_drill_proves_the_night_runs_and_leaves_the_live_files_alone(temp_db, tmp_path, monkeypatch):
+    folder = _a_backed_up_night(tmp_path, monkeypatch)
+    db.add_food(1, "after the backup", {"est_calories": 100}, at(9))
+    report = maintenance.check_restore(folder, db.db_path().name)
+    assert report["ok"] and report["integrity"] == "ok" and report["migrated"]
+    assert report["secrets"] >= 2 and (report["unreadable"], report["threads"]) == (0, 1)   # tokens + calendar link
+    assert report["counts"]["food_log"] == 1 and len(db.food_between(1, at(0), at(23))) == 2   # live untouched
+
+
+def test_a_restore_drill_with_another_key_says_the_tokens_wont_decrypt(temp_db, tmp_path, monkeypatch):
+    folder = _a_backed_up_night(tmp_path, monkeypatch)
+    monkeypatch.setenv("COACH_SECRET_KEY", "b3RoZXIta2V5LW90aGVyLWtleS1vdGhlci1rZXktMTI=")
+    crypto.reset()
+    try:
+        report = maintenance.check_restore(folder, db.db_path().name)
+        n = report["secrets"]
+        assert not report["ok"] and n >= 2 and report["problems"] == [f"{n} of {n} stored secrets don't decrypt with this key"]
+    finally:
+        monkeypatch.undo()
+        crypto.reset()
+
+
+def test_applying_a_restore_keeps_the_live_files_aside(temp_db, tmp_path, monkeypatch):
+    folder = _a_backed_up_night(tmp_path, monkeypatch)
+    db.add_food(1, "after the backup", {"est_calories": 100}, at(9))
+    live_checkpoints = tmp_path / "live_checkpoints.db"
+    sqlite3.connect(live_checkpoints).close()
+    kept = maintenance.apply_restore(folder, db.db_path(), live_checkpoints, datetime(2026, 11, 2, 8, 0),
+                                     db.db_path().name)
+    assert [k.name for k in kept] == [f"{db.db_path().stem}.before-restore-20261102-080000.db",
+                                      "live_checkpoints.before-restore-20261102-080000.db"]
+    assert [f["raw_text"] for f in db.food_between(1, at(0), at(23))] == ["poha"]
+    aside = sqlite3.connect(kept[0])
+    assert aside.execute("SELECT COUNT(*) FROM food_log").fetchone()[0] == 2
+
+
+def test_the_key_fingerprint_never_shows_the_key(monkeypatch):
+    key = "b3RoZXIta2V5LW90aGVyLWtleS1vdGhlci1rZXktMTI="
+    monkeypatch.setenv("COACH_SECRET_KEY", key)
+    printed = maintenance.key_fingerprint()
+    assert len(printed) == 12 and printed not in key and key[:6] not in printed
+
+
 def test_without_a_remote_the_backup_stays_local_and_says_so(temp_db, tmp_path, monkeypatch):
     monkeypatch.setattr(maintenance, "BACKUP_DIR", tmp_path / "backups")
     result = maintenance.backup(datetime(2026, 11, 1, tzinfo=UTC), tmp_path / "none.db", "")

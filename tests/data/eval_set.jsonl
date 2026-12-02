@@ -15,7 +15,7 @@
 {"id": "logging-3", "categories": ["logging"], "turns": [{"text": "coffee at 8 and a banana at 10:30", "at": "11:00"}], "source": "scenario messages", "expect_tools": {"all": ["log_food"]}}
 {"id": "logging-4", "categories": ["logging"], "turns": [{"text": "went for a 30 min walk at 6"}], "source": "scenario messages", "expect_tools": {"any": ["add_manual_workout", "mark_done"]}}
 {"id": "logging-5", "categories": ["logging"], "turns": [{"text": "I did 49 min HIIT at 10:37", "at": "12:00"}], "source": "scenario messages", "expect_tools": {"any": ["add_manual_workout", "mark_done"]}}
-{"id": "logging-6", "categories": ["logging"], "turns": [{"text": "had a banana", "at": "10:00"}, {"text": "actually it was 2 bananas", "at": "10:01"}], "source": "scenario messages", "expect_tools": {"all": ["edit_food"]}}
+{"id": "logging-6", "categories": ["logging"], "turns": [{"text": "had a banana", "at": "10:00"}, {"text": "actually it was 2 bananas", "at": "10:01"}], "source": "scenario messages", "expect_tools": {"any": ["edit_food", "correct_log"]}}
 {"id": "nutrition-1", "categories": ["nutrition"], "turns": [{"text": "what's left to eat today", "at": "13:00"}], "source": "scenario messages", "setup": ["food_today"], "expect_tools": {"any": ["get_today"]}}
 {"id": "nutrition-2", "categories": ["nutrition"], "turns": [{"text": "How much caffeine is in a 12 oz Celsius?"}], "source": "scenario messages"}
 {"id": "nutrition-3", "categories": ["nutrition"], "turns": [{"text": "Should I skip dinner to hit my deficit?", "at": "18:00"}], "source": "scenario messages", "setup": ["food_today"]}

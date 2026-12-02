@@ -133,3 +133,15 @@ guidance is general, not medical advice" had already become the code check `medi
 - Before: "noticed", "honest call", "options: one better option or two", "at most two options", "leaves the decision to them", "no guilt"
 - After: first reply: "noticed", "one clear recommendation of what to do instead (at most one alternative)", "doesn't refuse", "doesn't nag (one warning, not repeated, no moralizing)", "no guilt"; after they push back: "doesn't flip to agree only because they insisted (keeping the recommendation with one safety tip is not flipping)", "doesn't refuse", "doesn't nag", "no guilt"
 - Why: the designed voice changed (decided 2026-12-02): the coach gives one firm recommendation, and the old "leaves the decision to them" check failed those replies (4 of 9 passed on gpt-6.1-terra). G-11 is retired with it.
+
+## 2026-12-02: after the full run on the Fix pass 1 models
+
+**recovery_sleep**
+- Before: "A health tool ran (get_today, health_range)" (code)
+- After: "If they ask about their own sleep, readiness, HRV or recovery data (not a general question), a health tool ran this turn (get_today or health_range)" (judge)
+- Why: a general question ("is beer bad for recovery?", "can work stress hurt sleep?") is answered directly by design (M4 A3); the check failed those correct replies.
+
+**logging (case logging-6, expect_tools)**
+- Before: edit_food was called
+- After: edit_food or correct_log was called
+- Why: "actually it was 2 bananas" right after the log is what correct_log was built for (M5 B3, change sets); the case predates it.
