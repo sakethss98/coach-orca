@@ -159,3 +159,15 @@ guidance is general, not medical advice" had already become the code check `medi
 - Before: recovery_sleep
 - After: nutrition
 - Why: user decision after the routing review: alcohol is a food question, the classifier picked nutrition in 3 of 3 trials, and nutrition's tools are enough for a general answer (none was needed; the reply passed every check). The fueling question that also went to nutrition keeps its label: nutrition has neither fueling_plan nor search_gssi, so the classifier gets one more paraphrased fueling_hydration example instead.
+
+**goal-2 ("what's today's session?" with a plan running) and its classifier-set line**
+- Before: goal_program
+- After: training
+- Why: user decision: the classifier picks training every time, and with a plan running code adds goal_program to any training route (`agent._program_active`), so goal_today is always offered; training's own tools include goal_today too.
+
+## 2026-12-02: higher protein after a recipe revises it (FP1-5)
+
+**case G-1 (ideas → "give me the second one" → "make it higher protein")**
+- Before: suggest_meal was called; "Meal ideas are 2-3 one-line options with rough protein, then the pick" (`brainstorm_options`)
+- After: meal_recipe was called (the brainstorm check stays on the open requests: FP1-6, scenario 5)
+- Why: the designed behavior changed (user decision after the hand grading): right after a recipe, "make it higher protein" means that recipe revised, not a new list.

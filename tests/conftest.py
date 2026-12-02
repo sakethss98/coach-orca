@@ -70,7 +70,10 @@ def pytest_generate_tests(metafunc):
 
 
 def pytest_terminal_summary(terminalreporter):
-    """Pass rate per live scenario (★ = core)."""
+    """Pass rate per live scenario (★ = core), and what the model calls cost (the judges' calls aren't counted)."""
+    if SPEND["calls"]:
+        terminalreporter.write_line(f"model calls logged by the tests: {SPEND['calls']}, about ${SPEND['usd']:.2f} "
+                                    "(judge calls not included)")
     rates = {}
     for status in ("passed", "failed", "xfailed", "xpassed"):
         for report in terminalreporter.stats.get(status, []):
@@ -272,12 +275,23 @@ def fake_citation_check(request, monkeypatch):
         monkeypatch.setattr(citations, "passage_states", overlap_states)
 
 
+SPEND = {"calls": 0, "usd": 0.0}     # model calls the tests made (the runs rows of their databases)
+
+
 @pytest.fixture
 def temp_db(tmp_path):
     """Point db.py at a fresh database for one test."""
     db.set_db_path(tmp_path / "test.db")
     db.init_db()
     yield tmp_path / "test.db"
+    try:
+        from core import models
+        with db.connect() as conn:
+            for row in conn.execute("SELECT * FROM runs WHERE model IS NOT NULL AND input_tokens IS NOT NULL"):
+                SPEND["calls"] += 1
+                SPEND["usd"] += models.run_cost(row) or 0
+    except Exception:
+        pass
     db.set_db_path(DB_PATH)
 
 

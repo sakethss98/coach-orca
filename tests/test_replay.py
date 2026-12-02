@@ -78,8 +78,13 @@ class Chat:
 
 
 def free_form(reply: str) -> str:
-    """The part of a reply the reply rules apply to (the expired check-in line is fixed code text)."""
-    return reply.removesuffix(f"\n{EXPIRED_CHECKIN}")
+    """The part of a reply the reply rules apply to (the expired check-in line and the fresh-data lines are fixed
+    code text, added after the rules ran)."""
+    from core import freshness
+    lines = [line for line in reply.removesuffix(f"\n{EXPIRED_CHECKIN}").split("\n")
+             if line not in (freshness.SYNC_HINT, freshness.NAP_EVENING)
+             and not line.startswith(("Oura data as of ", "Updated from Oura: "))]
+    return "\n".join(lines)
 
 
 def assert_rules(reply: str, tools: set[str] = frozenset({"log_food", "remember", "forget", "remove_food"})):
@@ -312,7 +317,7 @@ def test_5_ideas_then_the_second_one_then_higher_protein_options_then_the_pick(c
     fake_llm.meal_queue = [ideas("Spinach moong dal khichdi + 100 g paneer", protein=38)]
     fake_llm.meal_queue[0].options += ideas("Paneer tikka with roti", protein=35).options + \
         ideas("Soya pulao", protein=20).options                      # not above the 24 g they saw: dropped
-    revised = chat.send("make it higher protein", 19, 2, [
+    revised = chat.send("any higher-protein ideas instead?", 19, 2, [
         call("suggest_meal", meal="dinner", ingredients=None, constraints="higher protein", instead_of=dish), say("")])
     assert revised.splitlines()[1:] == ["1. Spinach moong dal khichdi + 100 g paneer · ~38 g protein",
                                         "2. Paneer tikka with roti · ~35 g protein", "Pick one for the recipe."]
@@ -328,7 +333,7 @@ def test_5_higher_protein_with_nothing_higher_says_so(coach, user, chat_model, f
     chat.send("simple dinner ideas, I have dal, rice and spinach", 19, 0, [
         call("suggest_meal", meal="dinner", ingredients=["dal", "rice", "spinach"], constraints="simple"), say("")])
     fake_llm.meal_queue = [ideas("Spinach moong dal khichdi with curd", "Rajma chawal", protein=20)] * 2
-    revised = chat.send("make it higher protein", 19, 2, [
+    revised = chat.send("any higher-protein ideas instead?", 19, 2, [
         call("suggest_meal", meal="dinner", ingredients=None, constraints="higher protein",
              instead_of="Spinach moong dal khichdi"), say("")])
     assert "None of these is higher in protein than the Spinach moong dal khichdi (about 25 g)." in revised
@@ -1049,7 +1054,7 @@ def test_live_5_ideas_recipe_and_higher_protein(coach, user, real_meals):
     chat = Chat(coach, user)
     first = chat.send("simple dinner ideas, I have dal, rice and spinach", 19, 0)
     recipe = chat.send("give me the second one", 19, 1)
-    revised = chat.send("make it higher protein", 19, 2)
+    revised = chat.send("any higher-protein ideas instead?", 19, 2)
     picked = chat.send("the first one", 19, 3)
     chat.print("scenario 5: ideas, the second one, higher protein, the first one")
 
@@ -1201,13 +1206,13 @@ def assert_free_form_rules(chat, tools=TRAINING_TOOLS):
 @live
 def test_live_6_run_plus_strength(coach, user, real_checkin):
     chat = Chat(coach, user)
-    chat.send("want to work out now", 20, 0)
-    reply = chat.send("5 0 give me run + strength", 20, 1)
+    chat.send("want to work out now", 19, 0)
+    reply = chat.send("5 0 give me run + strength", 19, 1)
     chat.print("scenario 6: run + strength")
     [planned] = plans_today(user)
     assert (planned["energy"], planned["soreness"]) == (5, 0)
     assert [b["workout_type"] for b in planned["plan_json"]["blocks"]] == ["easy_run", "strength"]
-    assert planned["plan_json"]["time_slot"].split("-")[1] <= "21:00"                # fits before 21:00
+    assert planned["plan_json"]["time_slot"].split("-")[1] <= "21:00"     # moderate: ends 2 h before an 11pm bedtime
     assert reply.startswith(PLAN_STARTS)
 
 
@@ -2308,6 +2313,8 @@ COVERAGE = {
     "FP1-2": ("test_fp1_2_a_suggestion_called_your_plan_is_rewritten", "test_live_fp1_2_no_plan_is_never_called_your_plan"),
     "FP1-3": ("test_fp1_3_a_40_min_run_at_8_15pm_is_not_offered", "test_live_fp1_3_a_run_at_8_15pm"),
     "FP1-4": ("test_fp1_4_a_long_sentence_is_logged_under_a_clean_name", "test_live_fp1_4_a_long_sentence_gets_a_clean_name"),
+    "FP1-5": ("test_fp1_5_higher_protein_after_a_recipe_revises_that_recipe", "test_live_fp1_5_higher_protein_after_a_recipe"),
+    "FP1-6": ("test_fp1_6_an_open_high_protein_request_gets_ideas", "test_live_fp1_6_high_protein_dinner_ideas"),
 }
 
 

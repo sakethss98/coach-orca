@@ -56,9 +56,10 @@ def load_cases(only: str | None = None, per_category: int | None = None) -> list
 
 # --- one worker process: its own database per case, its own MCP servers ------------------------------------
 
-def _init_worker(effort: dict) -> None:
+def _init_worker(effort: dict, today_block: bool = True) -> None:
     import atexit
-    from core import mcp_tools, models
+    from core import mcp_tools, models, today_so_far
+    today_so_far.ENABLED = today_block
     for job, value in effort.items():
         models.PARAM_OVERRIDES[job] = {"reasoning_effort": value}
     atexit.register(mcp_tools.close)
@@ -204,6 +205,8 @@ def main() -> None:
     p.add_argument("--publish", action="store_true", help="also write docs/evals/<date>.md (category totals only)")
     p.add_argument("--estimate", type=Path, help="a pilot's data/evals/<run> folder: print a full run's cost")
     p.add_argument("--tag", help="the run's name (default: date-time)")
+    p.add_argument("--no-today-block", action="store_true",
+                   help="leave the 'today so far' block out of the system message (a token comparison)")
     p.add_argument("--regrade", type=Path, help="grade a run's saved replies again by today's rubrics")
     p.add_argument("--compare", type=Path, nargs="+", help="data/evals/<run> folders: side by side on shared cases")
     args = p.parse_args()
@@ -226,7 +229,8 @@ def main() -> None:
     print(f"{len(cases)} cases × {args.trials} trials, {args.workers} workers → {out.relative_to(ROOT)}")
     results = []
     with ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("spawn"),
-                             initializer=_init_worker, initargs=({} if args.regrade else effort,)) as pool, \
+                             initializer=_init_worker,
+                             initargs=({} if args.regrade else effort, not args.no_today_block)) as pool, \
             (out / "results.jsonl").open("w") as f:
         if args.regrade:
             futures = [pool.submit(_regrade, r, by_id[r["id"]]) for r in saved]

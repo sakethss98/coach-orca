@@ -287,7 +287,7 @@ def test_live_m5b_5_no_its_x(coach, user):
     chat.print("M5B-5: no, it's X")
     texts = " ".join(text.lower() for text, _ in entries(user))
     assert len(entries(user)) == 1 and "banana" in texts and "toast" not in texts, entries(user)
-    assert reply.startswith("Fixed ")
+    assert reply.startswith("Fixed: ")
 
 
 # --- M5B-6: a correction of one item leaves the others as they were ----------------------------------------------

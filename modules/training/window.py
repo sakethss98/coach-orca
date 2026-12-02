@@ -56,8 +56,8 @@ _FILLER = re.compile(r"\b(i|usually|normally|around|about|at|by|ish|go|goes|to|b
 
 
 def read_bedtime(text: str, whole: bool = False) -> time | None:
-    """The bedtime in their words: "11pm", "10:30", "around 11", "midnight", "1am", "22:30". A bare hour 7-11 is the
-    evening, 12 is midnight, 0-5 is after midnight; a bare 6 is unclear (None). `whole`: the message must be only
+    """The bedtime in their words: "11pm", "10:30", "around 11", "midnight", "1am", "22:30". A bare number is read
+    inside 8pm-3am: 8-11 is the evening, 12 is midnight, 1-3 is after midnight; 4-7 is unclear (None: asked again). `whole`: the message must be only
     the time (with words like "usually around"), so a longer message is never read as a bedtime."""
     found = list(_TIME.finditer(text or ""))
     if len(found) != 1:
@@ -77,9 +77,9 @@ def read_bedtime(text: str, whole: bool = False) -> time | None:
     elif hour <= 12:
         if hour == 12:
             hour = 0
-        elif 7 <= hour <= 11:
+        elif 8 <= hour <= 11:
             hour += 12
-        elif hour == 6:
+        elif not 0 <= hour <= 3:
             return None
     return time(hour, minute)
 

@@ -3,7 +3,7 @@ import pytest
 
 from core import classifier, db
 from tests.conftest import call, judge, live, say
-from tests.test_replay import Chat, assert_rules, at, coach, food_today, real_checkin, real_food  # noqa: F401
+from tests.test_replay import Chat, assert_rules, at, coach, food_today, real_checkin, real_food, real_meals  # noqa: F401
 
 # --- FP1-1: food they had and a question in one message ------------------------------------------------------
 
@@ -183,7 +183,8 @@ def test_fp1_3_a_bedtime_is_read_from_their_words():
              "1am": time(1), "22:30": time(22, 30), "12": time(0), "I go to bed around 11:30 pm": time(23, 30),
              "10.30pm": time(22, 30)}
     assert {text: read_bedtime(text, whole=True) for text in cases} == cases
-    assert read_bedtime("6", whole=True) is None                         # 6am or 6pm: unclear
+    assert read_bedtime("6", whole=True) is None and read_bedtime("7", whole=True) is None   # outside 8pm-3am
+    assert read_bedtime("3", whole=True) == time(3) and read_bedtime("8", whole=True) == time(20)
     assert read_bedtime("had 2 eggs at 11", whole=True) is None          # not only a time
     assert read_bedtime("between 10 and 11") is None                     # two times
 
@@ -196,7 +197,7 @@ def test_live_fp1_3_a_run_at_8_15pm(coach, user, real_checkin):
     reply = chat.send("4 1, a 40 min easy run", 20, 16)
     chat.print("FP1-3: a run at 8:15pm")
     [planned] = db.plans_between(user.id, at(12).date(), at(12).date())
-    assert planned["plan_json"]["workout_type"] in ("walk", "mobility", "rest") and "bedtime" in reply.lower()
+    assert planned["plan_json"]["workout_type"] in ("walk", "mobility", "rest") and "close to bed" in reply.lower()
 
 
 def test_fp1_3_todays_call_in_the_evening():
@@ -228,7 +229,7 @@ def test_fp1_3_without_a_bedtime_the_coach_asks_then_carries_on(coach, user, cha
     asked = chat.send("want to work out now", 9, 0, [call("start_checkin", request_text=None), say("")])
     assert asked == BEDTIME_ASK
     reply = chat.send("around 11", 9, 1, [])                               # read by code: no model call
-    assert reply.startswith("Got it: bed around 11:00pm. Hard workouts will end by 7:00pm, easier ones by 9:00pm, "
+    assert reply.startswith("Got it, bed around 11:00pm. Hard workouts will end by 7:00pm, easier ones by 9:00pm, "
                             "walks by 10:00pm.") and reply.endswith(CHECKIN_QUESTION)
     assert users.get(user.id).goals()["schedule"]["bedtime"] == "23:00"
 
@@ -299,3 +300,66 @@ def test_a_message_later_is_never_promised():
         assert violations(promise, set()), promise
     for fine in ("Your plan starts tonight.", "Expect some soreness tomorrow.", "Rest tonight, run tomorrow."):
         assert violations(fine, set()) == [], fine
+
+
+@pytest.mark.no_bedtime
+@pytest.mark.parametrize("answer, said, saved", [("11", "11:00pm", "23:00"), ("10:30", "10:30pm", "22:30"),
+                                                  ("midnight", "12:00am", "00:00"), ("1am", "1:00am", "01:00")])
+def test_fp1_3_a_bedtime_answer_is_read_back(coach, user, chat_model, answer, said, saved):
+    from core import users
+    from core.bedtime import BEDTIME_ASK
+    chat = Chat(coach, user, chat_model)
+    assert chat.send("want to work out now", 9, 0, [call("start_checkin", request_text=None), say("")]) == BEDTIME_ASK
+    reply = chat.send(answer, 9, 1, [])                                    # read by code: no model call
+    assert reply.startswith(f"Got it, bed around {said}.")
+    assert users.get(user.id).goals()["schedule"]["bedtime"] == saved
+
+
+
+# --- FP1-5 / FP1-6: "make it higher protein" after a recipe revises it; an open request gets ideas --------------------
+
+def _recipe_first(chat, chat_model):
+    from tests.test_replay import last_tool_result
+    chat.send("simple dinner ideas, I have dal, rice and spinach", 19, 0, [
+        call("suggest_meal", meal="dinner", ingredients=["dal", "rice", "spinach"], constraints="simple"), say("")])
+    dish = last_tool_result(chat_model, "suggest_meal")["options_in_order"][1]
+    chat.send("give me the second one", 19, 1, [call("meal_recipe", dish=dish, change=None,
+                                                     ingredients=["dal", "rice", "spinach"]), say("")])
+    return dish
+
+
+def test_fp1_5_higher_protein_after_a_recipe_revises_that_recipe(coach, user, chat_model, fake_llm):
+    chat = Chat(coach, user, chat_model)
+    dish = _recipe_first(chat, chat_model)
+    fake_llm.recipe_queue = [fake_llm.recipe.model_copy(update={"est_protein_g": 33})]
+    revised = chat.send("make it higher protein", 19, 2, [
+        call("meal_recipe", dish=dish, change="higher protein", ingredients=None), say("")])
+    assert revised.startswith(f"{dish} (higher protein) · about 520 kcal, 33 g protein")
+    assert "Pick one for the recipe." not in revised                  # the same dish, not a new list
+
+
+def test_fp1_6_an_open_high_protein_request_gets_ideas(coach, user, chat_model, fake_llm):
+    from tests.conftest import ideas
+    fake_llm.meal_queue = [ideas("Paneer tikka with roti", "Egg curry with rice", protein=38)]
+    reply = Chat(coach, user, chat_model).send("high-protein dinner ideas", 19, 0, [
+        call("suggest_meal", meal="dinner", ingredients=None, constraints="high protein"), say("")])
+    assert reply.endswith("Pick one for the recipe.") and "1. Paneer tikka with roti" in reply
+
+
+@live
+def test_live_fp1_5_higher_protein_after_a_recipe(coach, user, real_meals):
+    chat = Chat(coach, user)
+    first = chat.send("simple dinner ideas, I have dal, rice and spinach", 19, 0)
+    recipe = chat.send("give me the second one", 19, 1)
+    revised = chat.send("make it higher protein", 19, 2)
+    chat.print("FP1-5: higher protein after a recipe")
+    title = recipe.splitlines()[0].split(" · ")[0]
+    assert revised.startswith(title) and " g (" in revised and "Pick one for the recipe." not in revised, first
+
+
+@live
+def test_live_fp1_6_high_protein_dinner_ideas(coach, user, real_meals):
+    chat = Chat(coach, user)
+    reply = chat.send("high-protein dinner ideas", 19, 0)
+    chat.print("FP1-6: high-protein dinner ideas")
+    assert reply.endswith("Pick one for the recipe.") and " g (" not in reply

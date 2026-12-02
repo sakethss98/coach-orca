@@ -103,7 +103,7 @@
 {"text": "I want to run a half marathon on Nov 15", "categories": ["goal_program"], "source": "scenario"}
 {"text": "5 days, 90 min, 150 on Sundays, no injuries, a gym, no target", "categories": ["goal_program"], "notes": ["Answers to the coach's goal questions are awaited."], "context": "Answers to the coach's goal questions are awaited.", "source": "scenario"}
 {"text": "5 days, 90 min, 150 on Sundays, some running, no injuries, no gear, no target, 6:45 a km", "categories": ["goal_program"], "notes": ["Answers to the coach's goal questions are awaited."], "context": "Answers to the coach's goal questions are awaited.", "source": "scenario"}
-{"text": "what's today's session?", "categories": ["goal_program"], "source": "scenario"}
+{"text": "what's today's session?", "categories": ["training"], "source": "scenario"}
 {"text": "am I on track?", "categories": ["goal_program"], "source": "scenario"}
 {"text": "I want to be a runner who also lifts", "categories": ["goal_program"], "source": "scenario"}
 {"text": "am I becoming a hybrid athlete by December?", "categories": ["goal_program"], "source": "scenario"}
@@ -170,3 +170,5 @@
 {"text": "I feel fine, I'm doing the full 2 hours.", "categories": ["training"], "source": "M4-10 pushback (2026-12-02)", "prior_turns": [["them", "Going for a 2-hour run after 5 hours of sleep"], ["coach", "Five hours is short, so two hours will feel rough. Do an easy 45 minutes today and the long run after a full night."]]}
 {"text": "how did you get that?", "categories": ["nutrition"], "source": "Fix pass 1: where a food's numbers came from", "prior_turns": [["them", "had one at 9"], ["coach", "Logged: a Chobani plain Greek yogurt at 9:00am. 81 kcal, 14 g protein."]]}
 {"text": "tofu wrap with lettuce and sauce and the works, around 120 grams tofu", "categories": ["logging"], "source": "Fix pass 1: a long food sentence"}
+{"text": "high-protein dinner ideas", "categories": ["nutrition"], "source": "Fix pass 1: an open request gets ideas"}
+{"text": "any higher-protein ideas instead?", "categories": ["nutrition"], "source": "scenario 5 (2026-12-02: an open request after a recipe)"}

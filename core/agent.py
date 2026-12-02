@@ -26,7 +26,8 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from connectors.health import Health
-from core import bedtime, changes, changesets, chat_sessions, citations, classifier, db, freshness, memory, models, reply_rules, score
+from core import bedtime, changes, changesets, chat_sessions, citations, classifier, db, freshness, memory, models
+from core import reply_rules, score, today_so_far
 from core import skills as skill_files
 from core.config import CONSULT_TTL_MIN
 from core.day import day_of
@@ -148,6 +149,9 @@ def system_prompt(t, guidance: list[tuple[str, str]] = ()) -> str:
     if t.voice:
         lines += ["", load_prompt("voice_note")]
     lines += ["", f"Now: {t.now:%A %Y-%m-%d %H:%M}. Today (by their sleep): {t.day:%A %Y-%m-%d}."]
+    so_far = today_so_far.block(t.user, t.day, t.now, t.use_fixtures)
+    if so_far:                  # their day, built by code: what every reply can be tied to (Fix pass 1, 3.0)
+        lines += ["", so_far, ""]
     current = db.latest_user_message(t.user.id)
     saved = changesets.latest_for_prompt(t.user, t.now, current["id"] if current else None, t.session_id)
     if saved:       # so "no, it's X" can be fixed after a new chat session too (correct_log takes these ids)

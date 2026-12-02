@@ -72,11 +72,18 @@ def food_week(user) -> None:
             _food(user, text, hour, 0, protein, 60, 420, day_back=back)
 
 
+EVAL_BEDTIME = "23:00"     # every case's person has told the coach a bedtime, unless the case says no_bedtime
+
+
 def apply(names: list[str], raw: dict, until: time):
     """Apply the named setups (in order) and return the user the case runs as."""
     user = users.default()
     today = at(9).date()
+    if "no_bedtime" not in names:
+        users.update_rules(user, {"schedule": {"bedtime": EVAL_BEDTIME}})
     for name in names:
+        if name == "no_bedtime":
+            continue
         if name == "run_history":
             history(raw, today, novice_runs())
         elif name == "half_goal":
@@ -97,6 +104,8 @@ def apply(names: list[str], raw: dict, until: time):
             next(r for r in raw["daily_readiness"]["data"] if r["day"] == day)["score"] = int(name.split("_")[1])
         elif name == "user2":
             user = users.get(db.add_user("200", "Sam"))
+            if "no_bedtime" not in names:
+                users.update_rules(user, {"schedule": {"bedtime": EVAL_BEDTIME}})
         elif name == "ask_off":         # they turned "ask before changing my plan" off
             db.set_setting(user.id, "ask_before_changes", 0)
             user = users.get(user.id)
@@ -105,4 +114,5 @@ def apply(names: list[str], raw: dict, until: time):
     return user
 
 
-SETUPS = ("run_history", "half_goal", "half_goal_today", "direction", "food_today", "food_week", "readiness_<n>", "user2", "ask_off")
+SETUPS = ("run_history", "half_goal", "half_goal_today", "direction", "food_today", "food_week", "readiness_<n>", "user2",
+          "ask_off", "no_bedtime")

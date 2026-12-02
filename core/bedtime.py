@@ -22,9 +22,9 @@ def save(user, bedtime: time) -> None:
 
 
 def confirmation(bedtime: time, day: date, tz) -> str:
-    """"Got it: bed around 11:00pm. Hard workouts will end by 7:00pm, easier ones by 9:00pm, walks by 10:00pm."""
+    """"Got it, bed around 11:00pm. Hard workouts will end by 7:00pm, easier ones by 9:00pm, walks by 10:00pm."""
     ends = window.limits(day, bedtime, tz)
-    return (f"Got it: bed around {clock(bedtime)}. Hard workouts will end by {clock(ends['hard'])}, easier ones by "
+    return (f"Got it, bed around {clock(bedtime)}. Hard workouts will end by {clock(ends['hard'])}, easier ones by "
             f"{clock(ends['moderate'])}, walks by {clock(ends['light'])}.")
 
 
