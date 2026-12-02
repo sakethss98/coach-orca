@@ -19,14 +19,14 @@ import json
 import logging
 import re
 import time
-from datetime import date, timedelta
+from datetime import date, time as clock_time, timedelta
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from connectors.health import Health
-from core import changes, changesets, chat_sessions, citations, classifier, db, freshness, memory, models, reply_rules, score
+from core import bedtime, changes, changesets, chat_sessions, citations, classifier, db, freshness, memory, models, reply_rules, score
 from core import skills as skill_files
 from core.config import CONSULT_TTL_MIN
 from core.day import day_of
@@ -94,6 +94,7 @@ class AgentState(MessagesState):
     greeting: bool          # this turn's message is only a greeting
     confirm_previous: bool  # a bare "yes" over 12 h after the question it may answer: ask which one first
     expired_checkin: bool   # a check-in question from an earlier session was left unanswered today
+    bedtime_answer: str | None   # "HH:MM": their answer to the bedtime question, saved by code
     code_reply: bool        # this turn's reply was built by code (greeting, confirmation): no reply rules
     categories: list[str]   # this turn's skills (core/classifier.py), or ["other"]
     decide_change: str | None  # "yes" / "no": a bare answer to the coach's "I'll <change>. OK?" (code applies it)
@@ -193,7 +194,25 @@ def ingest(state: AgentState, config) -> dict:
     previous = chat_sessions.previous_question(t.user, t.session_id, t.now) if t.session_id and first_message else None
     return {"greeting": bool(GREETING.match(message)), "expired_checkin": expired, "code_reply": False, "fresh": None,
             "confirm_previous": chat_sessions.needs_confirming(previous, message, t.now),
-            "decide_change": _change_answer(t, state["messages"], message)}
+            "decide_change": _change_answer(t, state["messages"], message),
+            "bedtime_answer": _bedtime_answer(t, state["messages"], message)}
+
+
+def _bedtime_answer(t, messages: list, message: str) -> str | None:
+    """"HH:MM" when the coach just asked for their bedtime and their whole message is a time ("11pm", "around
+    10:30"); read and saved by code, no model call."""
+    if "training" not in t.user.enabled_modules or not bedtime.asked_in(_last_coach_text(messages)):
+        return None
+    from modules.training.window import read_bedtime
+    found = read_bedtime(message, whole=True)
+    return found.strftime("%H:%M") if found else None
+
+
+def bedtime_answer(state: AgentState, config) -> dict:
+    """Save the bedtime they just gave; a check-in waiting for it asks its question next (code only)."""
+    from modules.training.tools import after_bedtime
+    text = after_bedtime(turn(config), clock_time.fromisoformat(state["bedtime_answer"]))
+    return {"messages": [AIMessage(text)], "code_reply": True}
 
 
 def _last_coach_text(messages: list) -> str:
@@ -713,6 +732,8 @@ def respond(state: AgentState, config) -> dict:
 def after_ingest(state: AgentState) -> str:
     if state.get("decide_change"):
         return "change answer"
+    if state.get("bedtime_answer"):
+        return "bedtime answer"
     if state["greeting"]:
         return "greeting"
     return "stale yes" if state["confirm_previous"] else "anything else"
@@ -730,6 +751,7 @@ def build_agent(checkpointer=None):
     graph.add_node("greet", greet)
     graph.add_node("confirm_previous", confirm_previous)
     graph.add_node("decide_change", decide_change)
+    graph.add_node("bedtime_answer", bedtime_answer)
     graph.add_node("classify", classify)
     graph.add_node("decline", decline)
     graph.add_node("agent", agent)
@@ -738,11 +760,13 @@ def build_agent(checkpointer=None):
     graph.add_edge(START, "ingest")
     graph.add_conditional_edges("ingest", after_ingest, {"greeting": "greet", "stale yes": "confirm_previous",
                                                          "change answer": "decide_change",
+                                                         "bedtime answer": "bedtime_answer",
                                                          "anything else": "classify"})
     graph.add_conditional_edges("classify", after_classify, {"fixed reply": "decline", "agent": "agent"})
     graph.add_edge("greet", "respond")
     graph.add_edge("confirm_previous", "respond")
     graph.add_edge("decide_change", "respond")
+    graph.add_edge("bedtime_answer", "respond")
     graph.add_edge("decline", "respond")
     graph.add_conditional_edges("agent", tools_condition, {"tools": "tools", END: "respond"})
     graph.add_edge("tools", "agent")

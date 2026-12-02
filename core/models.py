@@ -29,6 +29,28 @@ PARAM_OVERRIDES: dict[str, dict] = {}
 JOB_OVERRIDES: dict[str, str] = {}
 
 
+# A model call that failed because the provider can't serve it (no credit, quota, rate limit, outage, timeout,
+# a rejected key), not because of our request: the person gets a fixed line and the admin an alert (core/coach.py).
+UNAVAILABLE = ("RateLimitError", "APIConnectionError", "APITimeoutError", "InternalServerError",
+               "AuthenticationError", "PermissionDeniedError", "ServiceUnavailableError")
+
+
+def unavailable(error: BaseException | None) -> str | None:
+    """A short label ("RateLimitError insufficient_quota") when this error, or one it came from, is the model
+    provider failing; None for anything else (our own bugs keep their normal handling)."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        name = type(error).__name__
+        status = getattr(error, "status_code", None)
+        if name in UNAVAILABLE or (type(error).__module__.startswith("openai") and isinstance(status, int)
+                                   and status >= 500):
+            code = getattr(error, "code", None)
+            return f"{name} {code}" if isinstance(code, str) and code else name
+        error = error.__cause__ or error.__context__
+    return None
+
+
 @lru_cache(maxsize=1)
 def config() -> dict:
     return yaml.safe_load(MODELS_PATH.read_text())

@@ -10,7 +10,7 @@ from datetime import datetime
 from langchain_core.messages import AIMessage, HumanMessage
 
 from connectors.oura import latest_day, load_fixtures
-from core import chat_sessions, commands, voice
+from core import alerts, chat_sessions, commands, db, models, voice
 from core.agent import build_agent
 from core.replies import Reply
 from core.tools import CORE_HELP
@@ -26,6 +26,11 @@ VOICE_DOWN = "I couldn't turn that voice note into text just now, so nothing was
 TOO_LONG = "That voice note is over {limit}. Can you send a shorter one, or type it?"
 CONNECT = ("Connecting a wearable here is coming soon. Until then, tell me how you slept and how you feel, and "
            "log your workouts in chat.")
+# The model provider failing (no credit, quota, outage: models.unavailable): a fixed line, never the error, and
+# an alert to the admin (at most one an hour). When something was already saved from the message, it says so,
+# so they don't send it again and log it twice.
+MODEL_DOWN = "I'm having trouble right now. Try again in a few minutes."
+MODEL_DOWN_SAVED = "I'm having trouble right now, but what you sent was saved. Ask me anything else in a few minutes."
 RECURSION_LIMIT = 25
 ADMIN_ONLY = {"status", "crash"}      # /crash: a forced error, to test the admin alert end to end
 
@@ -60,7 +65,15 @@ class Coach:
                                        "now": now.isoformat(), "session_id": session["id"],
                                        "use_fixtures": self.use_fixtures, "source": source},
                       "recursion_limit": RECURSION_LIMIT}
-            result = self.agent.invoke({"messages": [HumanMessage(text)]}, config)
+            try:
+                result = self.agent.invoke({"messages": [HumanMessage(text)]}, config)
+            except Exception as error:
+                reason = models.unavailable(error)
+                if reason is None:
+                    raise
+                alerts.alert("model_down", f"{reason} (user {user.id})")
+                message = db.latest_user_message(user.id)
+                return MODEL_DOWN_SAVED if message and db.saved_from(user.id, message["id"]) else MODEL_DOWN
             self.last_state = result
             return result["messages"][-1].content
         return self._exchange(user, msg_time, text, ask_agent, "voice" if source == "voice" else None)
@@ -77,7 +90,10 @@ class Coach:
                                                      else f"{limit} seconds"))
         try:
             text = voice.transcribe(user, audio, filename, seconds)
-        except voice.Unavailable:
+        except voice.Unavailable as error:
+            reason = models.unavailable(error)
+            if reason:
+                alerts.alert("model_down", f"{reason} in transcription (user {user.id})")
             return fixed("not transcribed", VOICE_DOWN)
         if not voice.heard(text):
             return fixed("nothing heard", NOT_HEARD)

@@ -120,34 +120,45 @@ def today_call(band: str, readiness: int | None, floor: int, weekday: int, windo
     call = {"effort": BAND_EFFORT[band], "workout": workout, "from_program": from_program,
             "when": f"now until {clock(window[1])}" if window else "no free time left today",
             "borderline": readiness is not None and abs(readiness - floor) < points}
-    if window and evening and day:
+    if evening is not None and not evening.get("limits"):
+        call.update(bedtime_unknown=True, when="now (their bedtime isn't known yet)")
+    elif window and evening and day:
         call.update(evening_check(blocks, window, evening, day, workout))
     return call
 
 
 def evening_check(blocks: list[dict], window: list[str], evening: dict, day: date, workout: str,
-                  hard: bool | None = None) -> dict:
-    """The evening check for a session offered now: {} (fits, the window's end is the limit), {"finish_by"} (fits,
-    a hard session ends earlier), or {"too_late_for", "workout" (a short walk or mobility now, or rest), "when",
-    "tomorrow"}. `hard`: given by the caller (a program session), else from the block types."""
+                  cls: str | None = None) -> dict:
+    """The bedtime check for a session offered now (modules/training/window.py): {"bedtime_unknown": True} (no
+    bedtime yet: ask for it before naming a time), {} (fits; "when" already says the window's end), {"finish_by"}
+    (fits, but must end before the window's end), or {"too_late_for", "why", "workout" (a lighter option now, or
+    "rest"), "when", "tomorrow"}. `cls`: the session's class given by the caller (a program session), else from the
+    blocks."""
     from datetime import datetime, time
     from modules.training import window as w
-    if hard is None:
-        hard = any(w.is_hard(b["workout_type"]) for b in blocks)
-    if not (evening["hard_bound"] if hard else evening["bound"]):
-        return {}
-    start = datetime.combine(day, time.fromisoformat(window[0]))
-    end_text = evening["hard_end"] if hard else window[1]
+    if not evening.get("limits"):
+        return {"bedtime_unknown": True}
+    cutoffs = w.cutoffs_of(evening)
+    if cls is not None:
+        cutoffs = {c: cutoffs[cls] for c in cutoffs}       # every block held to the caller's class
+    start, end = w.to_min(window[0]), w.to_min(window[1])
+    first = w.blocked(blocks, start, cutoffs)
+    if first is None:
+        classes = [cls or w.intensity_class(b["workout_type"], b.get("intensity")) for b in blocks]
+        finish = min(cutoffs[c] for c in classes)
+        return {"finish_by": clock(f"{finish // 60:02d}:{finish % 60:02d}")} if finish < end else {}
+    block = blocks[first]
+    block_cls = cls or w.intensity_class(block["workout_type"], block.get("intensity"))
     total = sum(b["duration_min"] for b in blocks)
-    end = datetime.combine(day, time.fromisoformat(min(end_text or window[0], window[1])))
-    if w.fits(start, end, total):     # "when" already says the window's end; a hard session may need to end earlier
-        return {"finish_by": clock(end)} if end < datetime.combine(day, time.fromisoformat(window[1])) else {}
     busy = [(datetime.combine(day + timedelta(days=1), time.fromisoformat(s)),
              datetime.combine(day + timedelta(days=1), time.fromisoformat(e))) for s, e in evening["busy_tomorrow"]]
     tomorrow = w.tomorrow_best(day, busy, total, None)
-    short = w.short_option(start, datetime.combine(day, time.fromisoformat(window[1])))
-    return {"too_late_for": workout, "workout": f"a {short}-min walk or mobility" if short else "rest",
-            "when": "now" if short else "tonight", "tomorrow": f"{clock(tomorrow)} for {workout}" if tomorrow else None}
+    option = w.lighter({**block, "intensity": 4 if block_cls == "hard" else block.get("intensity")}, start, end,
+                       w.cutoffs_of(evening))
+    return {"too_late_for": workout, "why": w.why(block_cls),
+            "workout": workout_phrase(option["workout_type"], option["duration_min"]) if option else "rest",
+            "when": "now" if option else "tonight",
+            "tomorrow": f"{clock(tomorrow)} for {workout}" if tomorrow else None}
 
 
 def effective_band(oura_band: dict, checkin: dict | None, rules: dict) -> dict:

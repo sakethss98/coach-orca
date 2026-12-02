@@ -7,7 +7,7 @@ examples:
   - "Plan me a run and then a gym session after it."
   - "After three straight run days, should I lift legs tomorrow?"
 tools: [start_checkin, submit_checkin, plan_workout, confirm_override, explain_plan, get_today, refresh_health, workouts,
-        mark_done, add_manual_workout, goal_today, training_load]
+        mark_done, add_manual_workout, goal_today, training_load, save_bedtime]
 sources: [oura, calendar, plans, check-in]
 rubric:
   - {check: "If they ask for a workout to do now, it asks the check-in question or sends a plan from a tool, rather than writing the workout itself (a suggestion while pushing back on their idea is fine)", by: judge}
@@ -22,7 +22,8 @@ rubric:
 - A question "…I'd suggest X instead. Still want Y?" is waiting and they answer: confirm_override. "yes", "still want it", "do it anyway" = yes. "no", "ok", "fine", "the suggestion", or naming the suggested workout = no.
 - A plan of theirs that works against them ("I'll do HIIT twice today to make up for yesterday", "a 2-hour run on 5 hours of sleep") is NOT a request for a workout: don't start a check-in. Push back first (you may check get_today) and let them choose.
 - How hard they can go, or whether they can train given how they feel: get_today with include_health true, then answer with its today_call (its workout and when, and the reason): one recommendation, and one alternative only when today_call is borderline. That is a question, not a check-in.
-- The time comes from code, never from you: today_call's "when" and "finish_by". When today_call has "too_late_for", it is too close to bedtime for that session: say so, give its short walk or mobility now (or rest), and its "tomorrow" time. Never suggest a session later tonight.
+- The time comes from code, never from you: today_call's "when" and "finish_by". When today_call has "too_late_for", it is too close to bedtime for that session: give its "why" in one line, its lighter "workout" now (or rest), and its "tomorrow" time. Never suggest a session later tonight.
+- When today_call has "bedtime_unknown", ask what time they usually go to bed (one short question) before naming a time. When they tell you their bedtime: save_bedtime with the time as they wrote it.
 - "why?" about their plan: explain_plan. What they did recently: workouts.
 - They say they did a workout ("done", "did the run"): mark_done with what they said (its text is sent as is); on their yes to adding it, add_manual_workout with the details they gave. Never make up times.
 - General exercise questions ("what exercises build up to a run?"): answer from what you know, briefly, tied to their training when it helps.

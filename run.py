@@ -129,6 +129,8 @@ def main(argv: list[str] | None = None) -> dict:
     parser.add_argument("--simulate-hard-yesterday", action="store_true",
                         help="demo only (needs --fixtures): log a done HIIT session for yesterday in demo.db")
     parser.add_argument("--request", metavar="TEXT", help='the workout they asked for, e.g. "45 min HIIT"')
+    parser.add_argument("--bedtime", type=time.fromisoformat, metavar="HH:MM",
+                        help="save their usual bedtime first (workouts end 1-4 h before it, by how hard they are)")
     parser.add_argument("--choose", choices=["yes", "no"],
                         help="the answer if the rules would change the request (yes = the request, no = the suggestion)")
     args = parser.parse_args(argv)
@@ -146,6 +148,12 @@ def main(argv: list[str] | None = None) -> dict:
             now = datetime.combine(now.date(), args.at, TZ)
     db.init_db()
     user = users.default()
+    if args.bedtime:
+        from core import bedtime
+        bedtime.save(user, args.bedtime)
+    if not (user.goals().get("schedule") or {}).get("bedtime"):
+        print("No bedtime saved yet: the coach would ask for it first. Pass --bedtime HH:MM (e.g. --bedtime 23:00).")
+        return
     simulated = simulate_hard_yesterday(user, now) if args.simulate_hard_yesterday else None
     answer = {"energy": args.energy, "soreness": args.soreness, "note": args.request, "constraints": [],
               "label": "from the command line"}

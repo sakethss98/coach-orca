@@ -61,6 +61,7 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "core: a ★ scenario (must pass every live run)")
     config.addinivalue_line("markers", "real_mcp: uses the real MCP server instead of the scripted search results")
     config.addinivalue_line("markers", "real_check: the citation check asks the real model")
+    config.addinivalue_line("markers", "no_bedtime: the person has not told the coach a bedtime yet")
 
 
 def pytest_generate_tests(metafunc):
@@ -173,6 +174,27 @@ FAKE_SOURCES = [
     {"title": "Caffeine (test)", "url": GSSI_URLS["caffeine"], "section": "Dose", "year": 2022,
      "passage": "Test passage three says that a modest dose taken about an hour before helps many people."},
 ]
+
+
+TEST_BEDTIME = "23:00"
+
+
+@pytest.fixture(autouse=True)
+def stated_bedtime(request, monkeypatch):
+    """Everyone in a test has told the coach a bedtime (23:00: hard workouts end by 19:00, easier ones by 21:00,
+    walks by 22:00) unless the test is marked @no_bedtime (the coach then asks). A bedtime they save wins."""
+    if request.node.get_closest_marker("no_bedtime"):
+        return
+    real = users.User.goals
+
+    def with_bedtime(self):
+        rules = real(self)
+        schedule = rules.setdefault("schedule", {})
+        schedule.setdefault("bedtime", TEST_BEDTIME)
+        if schedule["bedtime"] is None:
+            schedule["bedtime"] = TEST_BEDTIME
+        return rules
+    monkeypatch.setattr(users.User, "goals", with_bedtime)
 
 
 @pytest.fixture(autouse=True)

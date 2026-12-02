@@ -203,3 +203,65 @@ def test_the_admin_cant_delete_from_chat(coach):
 def test_delete_window_is_ten_minutes():
     assert commands.DELETE_WINDOW == timedelta(minutes=10)
     assert isinstance(Coach(InMemorySaver()).agent.checkpointer, InMemorySaver)
+
+
+# --- the model provider failing (no credit, quota, outage) -------------------------------------------------------------
+
+def _no_credit():
+    import httpx
+    import openai
+    response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
+    return openai.RateLimitError("You have no credits remaining", response=response,
+                                 body={"code": "insufficient_quota", "message": "You have no credits remaining"})
+
+
+def test_a_failed_model_call_gets_a_fixed_line_and_alerts_the_admin(coach, monkeypatch):
+    from core.coach import MODEL_DOWN
+    from core import models
+    sam()
+    sent = []
+    alerts.set_sender(sent.append)
+
+    def fail(*a, **k):
+        try:
+            raise _no_credit()
+        except Exception as e:
+            raise RuntimeError("wrapped by the graph") from e
+    monkeypatch.setattr(coach.agent, "invoke", fail)
+    try:
+        reply, channel = say(coach, "222", "how did I sleep?", "m1")
+    finally:
+        alerts.set_sender(None)
+    assert reply == MODEL_DOWN and channel.sent[0][1] == MODEL_DOWN
+    assert sent == ["⚠️ model_down: RateLimitError insufficient_quota (user 2)"]
+    assert models.unavailable(ValueError("our bug")) is None
+
+
+def test_after_a_save_the_fixed_line_says_it_was_saved(coach, monkeypatch):
+    from core import changesets
+    from core.coach import MODEL_DOWN_SAVED
+    person = sam()
+
+    def save_then_fail(*a, **k):
+        row = db.add_food(person.id, "toast", {"est_calories": 200}, at(9))
+        changesets.record(person, at(9), "food_log", row["id"], None, row)
+        raise _no_credit()
+    monkeypatch.setattr(coach.agent, "invoke", save_then_fail)
+    alerts.set_sender(lambda text: None)
+    try:
+        reply, _ = say(coach, "222", "had toast, what's left for protein?", "m2")
+    finally:
+        alerts.set_sender(None)
+    assert reply == MODEL_DOWN_SAVED
+
+
+def test_our_own_bug_still_gets_the_failed_line(coach, monkeypatch):
+    from channels.base import FAILED
+    sam()
+    monkeypatch.setattr(coach.agent, "invoke", lambda *a, **k: (_ for _ in ()).throw(KeyError("x")))
+    alerts.set_sender(lambda text: None)
+    try:
+        reply, _ = say(coach, "222", "hi there, plan me something", "m3")
+    finally:
+        alerts.set_sender(None)
+    assert reply == FAILED.format(error="KeyError")

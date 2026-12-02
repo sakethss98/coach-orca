@@ -12,6 +12,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from core import changes, db
+from core.bedtime import BEDTIME_ASK
 from core.timeparse import resolve_dates
 from core.tools import READ, WRITE, Messages, access, as_json, turn
 from programs import library
@@ -377,15 +378,19 @@ def _too_late_today(t, template, p, key: tuple[str, str], amount, words: str) ->
     minutes = minutes_of({"discipline": key[0], "type": key[1], "amount": amount}, template, p)
     if not snap["window"]:
         return f"There's no time left today for {words}, so nothing changed."
-    if not snap.get("evening") or not minutes:
+    if not minutes:
         return None
+    if not snap["evening"].get("limits"):
+        return f"{BEDTIME_ASK} Nothing's added yet."
     st = template.session_type(key[0], key[1])
+    cls = ("hard" if st and (st.hard or st.intensity >= 4) else
+           "light" if st and st.intensity <= 2 else "moderate")
     found = evening_check([{"workout_type": "other", "duration_min": round(minutes)}], snap["window"], snap["evening"],
-                          t.day, words, hard=bool(st and (st.hard or st.intensity >= 4)))
+                          t.day, words, cls=cls)
     if "too_late_for" not in found:
         return None
     tomorrow = f" Tomorrow at {found['tomorrow'].split(' for ')[0]} would work." if found.get("tomorrow") else ""
-    return f"It's too close to bedtime for {words} today, so nothing changed.{tomorrow}"
+    return f"{found['why']}, so I didn't add {words} today.{tomorrow}"
 
 
 def _offer_extra(t, goal, template, days, p, on: date, key: tuple[str, str], amount) -> tuple[str, dict]:

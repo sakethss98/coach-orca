@@ -58,7 +58,7 @@ def test_nodes_in_order(temp_db, fake_llm, empty_calendar):
 
 
 def test_no_time_left_takes_rest_plan_without_an_llm_call(temp_db, fake_llm, empty_calendar):
-    now = fixtures_now(time(20, 45))                       # 15 min before 21:00: no usable time
+    now = fixtures_now(time(21, 45))      # 15 min before 22:00 (bedtime 23:00 less the 1 h for a walk): no usable time
     state = run_plan(build_graph(), users.default(), now, True, ANSWER)
     assert fake_llm.calls == []                            # no plan call at all
     assert state["plan_source"] == "code"
@@ -179,13 +179,13 @@ def test_an_unanswered_question_expires_after_two_hours_with_no_plan(temp_db, fa
 
 
 def test_a_request_with_no_time_left_says_it_did_not_fit(temp_db, fake_llm, empty_calendar):
-    state = plan_at(20, 45, request=HIIT)
+    state = plan_at(21, 45, request=HIIT)
     assert state["final_plan"]["workout_type"] == "rest"
     assert state["final_plan"]["why"] == "There's no free time left today for HIIT."
     assert fake_llm.calls == []
 
 
-@pytest.mark.parametrize("hour, minute, day", [(21, 30, date(2026, 10, 7)), (22, 30, date(2026, 10, 7)),
+@pytest.mark.parametrize("hour, minute, day", [(22, 0, date(2026, 10, 7)), (22, 30, date(2026, 10, 7)),
                                                (0, 30, date(2026, 10, 6)), (5, 0, date(2026, 10, 7))])
 def test_late_or_before_the_morning_is_rest_with_a_sleep_note(temp_db, fake_llm, empty_calendar, hour, minute, day):
     state = plan_at(hour, minute, request=HIIT)

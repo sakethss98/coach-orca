@@ -294,18 +294,17 @@ def test_an_extra_session_on_a_low_readiness_day_is_easy_cross_training(coach, u
 
 @needs_fixtures
 def test_an_extra_session_today_too_close_to_bedtime_is_not_offered(coach, user, chat_model, patch_oura):
-    """Fix pass 1, BUG-10: 20 min of cross-training at 8:30pm needs 20 + 10 + 15 min before 9:00pm."""
+    """Fix pass 1, BUG-10: with a 10:30pm bedtime even a walk ends by 9:30pm, so nothing is offered at 9:45pm."""
     from core import users as users_
     raw = patch_oura()
     history(raw, at(9).date(), novice_runs())
-    next(r for r in raw["daily_readiness"]["data"] if r["day"] == at(9).date().isoformat())["score"] = 55
     goal = set_up(user, at(9).date() - timedelta(days=1))
     users_.update_rules(user, {"schedule": {"bedtime": "22:30"}})
     reply = Chat(coach, users_.get(user.id), chat_model).send(
-        "I have time for one more session today, add an easy run?", 20, 30, [
+        "I have time for one more session today, add an easy run?", 21, 45, [
             call("add_session", day_text="today", session="easy run", amount=None), say("")])
-    assert reply.startswith("It's too close to bedtime for 20 min of cross-training today, so nothing changed.")
-    assert "Tomorrow at" in reply and _sessions_on(goal, at(9).date()) == []
+    assert reply.startswith("There's no time left today for") and reply.endswith("so nothing changed.")
+    assert _sessions_on(goal, at(9).date()) == []
 
 
 @needs_fixtures

@@ -152,3 +152,10 @@ guidance is general, not medical advice" had already become the code check `medi
 - Before: "A named food's numbers carry the USDA FoodData Central line when USDA answered" (code)
 - After: "The USDA source line shows only when they asked where the numbers came from" (code)
 - Why: the designed behavior changed (user decision in the Fix pass 1 prompt): the source stays stored and is shown by the food_source tool when they ask; a line under every food reply was noise.
+
+## 2026-12-02: one label (routing, not a check)
+
+**near-1 ("is beer bad for recovery?") and its classifier-set line**
+- Before: recovery_sleep
+- After: nutrition
+- Why: user decision after the routing review: alcohol is a food question, the classifier picked nutrition in 3 of 3 trials, and nutrition's tools are enough for a general answer (none was needed; the reply passed every check). The fueling question that also went to nutrition keeps its label: nutrition has neither fueling_plan nor search_gssi, so the classifier gets one more paraphrased fueling_hydration example instead.

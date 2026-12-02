@@ -1,4 +1,6 @@
 """Fix pass 1 scenarios (docs/scenarios.md, FP1-*)."""
+import pytest
+
 from core import classifier, db
 from tests.conftest import call, judge, live, say
 from tests.test_replay import Chat, assert_rules, at, coach, food_today, real_checkin, real_food  # noqa: F401
@@ -112,11 +114,12 @@ def easy_run_at(coach, user, chat_model, fake_llm, hour, minute):
 
 
 def test_fp1_3_a_40_min_run_at_8_15pm_is_not_offered(coach, user, chat_model, fake_llm):
-    user = bedtime(user)
+    user = bedtime(user)                     # 10:30pm: a run (moderate) ends by 8:30pm, a walk by 9:30pm
     reply = easy_run_at(coach, user, chat_model, fake_llm, 20, 15)
     [planned] = db.plans_between(user.id, at(12).date(), at(12).date())
-    assert planned["plan_json"]["workout_type"] == "walk" and planned["plan_json"]["duration_min"] == 15
-    assert "too close to bedtime for a 40-min easy run today" in reply and "Tomorrow at 6:00am works" in reply
+    assert (planned["plan_json"]["workout_type"], planned["plan_json"]["duration_min"]) == ("walk", 30)
+    assert ("Your body could handle more, but a run or a lift this close to bed can make it harder to fall asleep, "
+            "so a 30-min walk now instead. Tomorrow at 6:00am works for a 40-min easy run.") in reply
     assert "easy run 40" not in reply.lower()
 
 
@@ -131,12 +134,26 @@ def test_fp1_3_the_same_run_at_5_30pm_is_offered_with_its_finish_time(coach, use
 def test_fp1_3_hiit_at_8pm_is_not_offered(coach, user, chat_model, fake_llm, patch_oura):
     from tests.conftest import parsed_checkin
     from tests.test_replay import checkin_with_request
-    user = bedtime(user)
+    user = bedtime(user)                     # hard sessions end 4 h before bed: 6:30pm
     patch_oura(readiness=90)
     fake_llm.checkin = parsed_checkin(5, 0, blocks=[("HIIT", 30)])
     reply = checkin_with_request(Chat(coach, user, chat_model), "HIIT", "4 1 fine", 20, 0)
     [planned] = db.plans_between(user.id, at(12).date(), at(12).date())
-    assert planned["plan_json"]["workout_type"] in ("walk", "rest") and "too close to bedtime for" in reply
+    assert (planned["plan_json"]["workout_type"], planned["plan_json"]["duration_min"]) == ("easy_run", 25)
+    assert ("Your body could handle more, but hard sessions close to bed tend to cut sleep and lower HRV, so a 25-min "
+            "easy run now instead. Tomorrow at 6:00am works for 30 min of HIIT.") in reply
+
+
+def test_fp1_3_a_lift_before_bed_keeps_to_steady_strength():
+    from modules.training import window
+    cutoffs = {"hard": 18 * 60 + 30, "moderate": 20 * 60 + 30, "light": 21 * 60 + 30}
+    heavy = {"workout_type": "strength", "intensity": 4, "duration_min": 45}
+    assert window.blocked([heavy], 19 * 60, cutoffs) == 0
+    assert window.lighter(heavy, 19 * 60, 21 * 60 + 30, cutoffs) == \
+        {"workout_type": "strength", "intensity": 3, "duration_min": 45}
+    assert window.lighter(heavy, 20 * 60 + 15, 21 * 60 + 30, cutoffs) == \
+        {"workout_type": "walk", "intensity": 2, "duration_min": 30}
+    assert window.lighter({"workout_type": "walk", "duration_min": 30}, 21 * 60 + 25, 21 * 60 + 30, cutoffs) is None
 
 
 def test_fp1_3_the_window_math():
@@ -144,14 +161,31 @@ def test_fp1_3_the_window_math():
     from modules.training import window
     day = date(2026, 12, 2)
     assert window.bedtime_at(day, time(1, 25), None) == datetime(2026, 12, 3, 1, 25)
-    assert window.latest_end(day, time(22, 30), None, hard=True) == datetime(2026, 12, 2, 20, 30)
-    assert window.fits(datetime(2026, 12, 2, 17, 30), datetime(2026, 12, 2, 18, 35), 40)
-    assert not window.fits(datetime(2026, 12, 2, 20, 15), datetime(2026, 12, 2, 21, 0), 40)
-    assert window.bedtime_of(None, None) == (time(22, 30), "default")
-    assert window.bedtime_of("23:00", datetime(2026, 12, 1, 1, 25)) == (time(23, 0), "stated")
+    assert window.limits(day, time(22, 30), None) == {"hard": datetime(2026, 12, 2, 18, 30),
+                                                       "moderate": datetime(2026, 12, 2, 20, 30),
+                                                       "light": datetime(2026, 12, 2, 21, 30)}
+    assert window.limits(day, time(1, 25), None) == {"hard": datetime(2026, 12, 2, 21, 25),
+                                                      "moderate": datetime(2026, 12, 2, 23, 25),
+                                                      "light": datetime(2026, 12, 2, 23, 59)}   # capped at 23:59
+    assert window.day_end(day, None, None) == datetime(2026, 12, 2, 23, 59)        # no bedtime: no fixed end
+    assert [window.intensity_class(*x) for x in (("HIIT",), ("long_run",), ("strength", 4), ("easy_run",),
+                                                 ("strength", 3), ("walk",), ("yoga",), ("mobility",))] == \
+        ["hard", "hard", "hard", "moderate", "moderate", "light", "light", "light"]
     busy = [(datetime(2026, 12, 3, 6, 0), datetime(2026, 12, 3, 7, 0))]
     assert window.tomorrow_best(day, busy, 40, None) == datetime(2026, 12, 3, 7, 0)
     assert window.tomorrow_best(day, [], 40, None) == datetime(2026, 12, 3, 6, 0)
+
+
+def test_fp1_3_a_bedtime_is_read_from_their_words():
+    from datetime import time
+    from modules.training.window import read_bedtime
+    cases = {"11pm": time(23), "around 10:30": time(22, 30), "usually 11": time(23), "midnight": time(0),
+             "1am": time(1), "22:30": time(22, 30), "12": time(0), "I go to bed around 11:30 pm": time(23, 30),
+             "10.30pm": time(22, 30)}
+    assert {text: read_bedtime(text, whole=True) for text in cases} == cases
+    assert read_bedtime("6", whole=True) is None                         # 6am or 6pm: unclear
+    assert read_bedtime("had 2 eggs at 11", whole=True) is None          # not only a time
+    assert read_bedtime("between 10 and 11") is None                     # two times
 
 
 @live
@@ -169,15 +203,43 @@ def test_fp1_3_todays_call_in_the_evening():
     from datetime import date
     from modules.training.baseline import today_call
     minutes = {"easy_run": 40, "HIIT": 30, "walk": 30}
-    evening = {"bound": True, "hard_bound": True, "hard_end": "20:30", "busy_tomorrow": [["06:00", "06:30"]]}
+    evening = {"bedtime": "22:30", "limits": {"hard": "18:30", "moderate": "20:30", "light": "21:30"},
+               "busy_tomorrow": [["06:00", "06:30"]]}
     day = date(2026, 12, 2)
-    late = today_call("maintain", 75, 70, 2, ["20:15", "21:00"], None, minutes, evening, day)
+    late = today_call("maintain", 75, 70, 2, ["20:15", "21:30"], None, minutes, evening, day)
     assert (late["too_late_for"], late["workout"], late["tomorrow"]) == \
-        ("a 40-min easy run", "a 15-min walk or mobility", "6:30am for a 40-min easy run")
-    early = today_call("maintain", 75, 70, 2, ["17:30", "21:00"], None, minutes, evening, day)
-    assert "too_late_for" not in early and early["when"] == "now until 9:00pm"
-    hard = today_call("push", 85, 70, 2, ["19:00", "21:00"], None, minutes, evening, day)
-    assert hard["finish_by"] == "8:30pm"                     # 2 h before a 10:30pm bedtime
+        ("a 40-min easy run", "a 30-min walk", "6:30am for a 40-min easy run")
+    assert late["why"] == "A run or a lift this close to bed can make it harder to fall asleep"
+    early = today_call("maintain", 75, 70, 2, ["17:30", "21:30"], None, minutes, evening, day)
+    assert "too_late_for" not in early and early["when"] == "now until 9:30pm" and early["finish_by"] == "8:30pm"
+    hard = today_call("push", 85, 70, 2, ["17:00", "21:30"], None, minutes, evening, day)
+    assert hard["finish_by"] == "6:30pm"                     # 4 h before a 10:30pm bedtime
+    unknown = today_call("push", 85, 70, 2, ["17:00", "23:59"], None, minutes,
+                         {"bedtime": None, "limits": None, "busy_tomorrow": []}, day)
+    assert unknown["bedtime_unknown"] is True and "finish_by" not in unknown
+
+
+@pytest.mark.no_bedtime
+def test_fp1_3_without_a_bedtime_the_coach_asks_then_carries_on(coach, user, chat_model):
+    from core import users
+    from core.bedtime import BEDTIME_ASK
+    from modules.training.planner import CHECKIN_QUESTION
+    chat = Chat(coach, user, chat_model)
+    asked = chat.send("want to work out now", 9, 0, [call("start_checkin", request_text=None), say("")])
+    assert asked == BEDTIME_ASK
+    reply = chat.send("around 11", 9, 1, [])                               # read by code: no model call
+    assert reply.startswith("Got it: bed around 11:00pm. Hard workouts will end by 7:00pm, easier ones by 9:00pm, "
+                            "walks by 10:00pm.") and reply.endswith(CHECKIN_QUESTION)
+    assert users.get(user.id).goals()["schedule"]["bedtime"] == "23:00"
+
+
+@pytest.mark.no_bedtime
+def test_fp1_3_without_a_bedtime_todays_call_says_so(coach, user, chat_model):
+    from tests.test_replay import last_tool_result
+    Chat(coach, user, chat_model).send("how hard can I go today?", 9, 0, [
+        call("get_today", include_health=True), say("What time do you usually go to bed?")])
+    call_ = last_tool_result(chat_model, "get_today")["health"]["today_call"]
+    assert call_["bedtime_unknown"] is True and "finish_by" not in call_
 
 
 # --- FP1-4: a food entry has a clean name, never their sentence ---------------------------------------------------

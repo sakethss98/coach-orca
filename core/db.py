@@ -1374,6 +1374,14 @@ def add_change_item(user_id: int, set_id: int, table: str, row_id: int, before: 
                                                    None if after is None else json.dumps(after, default=str)))
 
 
+def saved_from(user_id: int, message_id: int) -> bool:
+    """Whether anything was saved from this message of theirs (its change set has items)."""
+    with connect() as conn:
+        return conn.execute("SELECT 1 FROM change_items i JOIN change_sets s ON s.id = i.set_id "
+                            "WHERE s.user_id = ? AND s.message_id = ? LIMIT 1", (user_id, message_id)).fetchone() \
+            is not None
+
+
 def change_sets_since(user_id: int, since: datetime) -> list[dict]:
     """Change sets made at `since` or later, newest first, each with its items
     ({"table", "row_id", "before", "after"}, in the order saved) and its message's text."""

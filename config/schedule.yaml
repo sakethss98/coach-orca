@@ -1,9 +1,24 @@
-# The time window for a workout offered now (Fix pass 1, BUG-10; modules/training/window.py).
-default_bedtime: "22:30"     # when we know neither their stated bedtime nor their usual one (Oura history)
-buffer_min:                  # finish this long before bed (evening exercise and sleep: Stutz 2019, Frimpong 2021)
-  easy: 45                   # easy and moderate sessions
-  hard: 120                  # HIIT, long runs, effort 4-5
-warm_up_min: 10              # a session fits when the time left >= its minutes + warm-up + margin
-margin_min: 15
-short_option_min: [10, 15]   # when it doesn't fit: a short walk or mobility now, only if there is time for it
+# The time for a workout offered now (Fix pass 1, BUG-10; modules/training/window.py; decided 2026-12-02).
+# Bedtime comes only from what they told us (onboarding, or asked the first time a timing decision needs it):
+# no default, no guess from the wearable, no fixed end of the day.
+
+# A session must END at least this long before their bedtime, by how hard it is.
+cutoff_before_bed_h:
+  hard: 4        # HIIT, intervals, heavy lifting, long run (or any effort 4-5). Leota et al., Nature Communications 2025
+  moderate: 2    # easy run, steady strength (effort 3). Frimpong et al., Sleep Medicine Reviews 2021
+  light: 1       # walk, mobility, yoga (effort 1-2). ours
+
+# One line of why, when a session doesn't fit before bed (said in plain words, then a lighter option or tomorrow).
+why:
+  hard: "Hard sessions close to bed tend to cut sleep and lower HRV"
+  moderate: "A run or a lift this close to bed can make it harder to fall asleep"
+  light: "It's close to your bedtime"
+
+# The lighter option offered now instead: a moderate one (an easy run, or steady strength for a lift) of at least
+# moderate_min minutes, else a walk (mobility stays mobility) of light_min to light_max minutes.
+lighter:
+  moderate_min: 20
+  light_min: 10
+  light_max: 30
+
 preferred: ["06:00", "08:00"]   # their preferred training time (default mornings): tomorrow's best start

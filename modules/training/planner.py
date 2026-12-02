@@ -36,8 +36,9 @@ from modules.training.baseline import compute_baseline, effective_band
 from modules.training.blocks import BLOCK_KEYS, blocks_of, pin_to_request, requested_blocks, types_of, with_blocks
 from modules.training.messages import format_consult
 from modules.training.policy import body_could_do_more, conflicts, policy_check, why_sentence
+from modules.training import window as bed_window
 from modules.training.schemas import Plan
-from today import day_context, fetch_oura, fetch_schedule, fixtures_now, sync_oura_completions
+from today import bedtime_of, day_context, fetch_oura, fetch_schedule, fixtures_now, sync_oura_completions
 
 CHECKIN_QUESTION = (
     "How's your energy (1-5) and soreness (0-5)? Anything else I should know?\n"
@@ -97,10 +98,11 @@ def new_thread_id(now: datetime) -> str:
 
 
 def is_late(user, day: date, now: datetime) -> bool:
-    """After the day's score cutoff (21:00) or before its morning (06:00). `day` is day_of(user, now), the
-    same day logic as food: a 00:30 check-in before that night's main sleep still belongs to yesterday,
-    which is past its cutoff; after it, it is before today's morning."""
-    return (now >= datetime.combine(day, user.score_cutoff, user.tz)
+    """Past the last time even a walk may end before their bedtime (light cutoff, modules/training/window.py; 23:59
+    without a bedtime) or before the day's morning (06:00). `day` is day_of(user, now), the same day logic as
+    food: a 00:30 check-in before that night's main sleep still belongs to yesterday, which is past its end; after
+    it, it is before today's morning."""
+    return (now >= bed_window.day_end(day, bedtime_of(user.goals()), user.tz)
             or now < datetime.combine(day, time(DAY_START_HOUR), user.tz))
 
 
@@ -261,17 +263,16 @@ def rest_plan(state: CoachState) -> dict:
     c, request = state["context"], state.get("request")
     follow_up = REST_QUESTION
     if state.get("late"):
-        cutoff = users.get(state["user_id"]).score_cutoff
         why, follow_up = LATE_WHY, LATE_FOLLOW_UP
-        reasoning = (f"Check-in at {c['now']}: after the {cutoff:%H:%M} cutoff or before the morning, "
+        reasoning = (f"Check-in at {c['now']}: too close to bedtime for any workout, or before the morning, "
                      "so no plan was generated.")
     elif request:
         why = f"There's no free time left today for {blocks_phrase(request)}."
         reasoning = (f"They asked for {blocks_phrase(request)}, but there's no free time left today after "
-                     f"{c['now']} (calendar and the 21:00 cutoff), so no plan was generated.")
+                     f"{c['now']} (calendar and bedtime), so no plan was generated.")
     else:
         why = "There's no free time left today."
-        reasoning = (f"No free time left today after {c['now']} (calendar and the 21:00 cutoff), "
+        reasoning = (f"No free time left today after {c['now']} (calendar and bedtime), "
                      "so no plan was generated.")
     return {
         "llm_plan": {**CODE_PLAN, "workout_type": "rest", "intensity": 1, "time_slot": "none", "duration_min": 0,

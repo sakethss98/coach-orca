@@ -22,7 +22,7 @@ def test_run_with_checkin_flags(temp_demo, capsys):
     assert state["checkin"]["energy"] == 4
     assert state["final_plan"]["time_slot"].startswith("07:00")
     out = capsys.readouterr().out
-    assert "Window:    07:00-21:00" in out and "Workout:" in out
+    assert "Window:    07:00-22:00" in out and "Workout:" in out
     assert db.db_path() == temp_demo / "demo.db"                      # fixtures runs never touch oura_coach.db
 
 

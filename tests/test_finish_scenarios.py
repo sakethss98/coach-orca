@@ -134,8 +134,8 @@ def test_h_5_how_hard_gets_codes_call_and_borderline_only_near_the_floor(coach, 
     chat = Chat(coach, user, chat_model)
     chat.send(HOW_HARD, 9, 0, [call("get_today", include_health=True), say("Go for it: HIIT now.")])
     call_ = last_tool_result(chat_model, "get_today")["health"]["today_call"]
-    assert call_ == {"effort": "hard", "workout": "30 min of HIIT", "from_program": False, "when": "now until 9:00pm",
-                     "borderline": False}                           # readiness 75, floor 70: a clear push day
+    assert call_ == {"effort": "hard", "workout": "30 min of HIIT", "from_program": False, "when": "now until 10:00pm",
+                     "borderline": False, "finish_by": "7:00pm"}    # readiness 75, floor 70: a clear push day; HIIT ends 4 h before 11pm
 
 
 def test_h_5_readiness_just_above_the_floor_is_borderline(coach, user, chat_model, patch_oura):

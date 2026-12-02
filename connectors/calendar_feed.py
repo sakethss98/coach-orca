@@ -104,8 +104,9 @@ def schedule_for(cal: icalendar.Calendar, day: date, tz=TZ) -> dict:
             all_day.append(summary)
             continue
         start, end = _to_local(event.start, tz), _to_local(event.end, tz)
-        # Clip to the planning window; skip events entirely outside it.
-        start, end = max(start, window_start), min(end, window_end)
+        # Clip to the day from its morning start to midnight (a workout may run until shortly before bed);
+        # skip events entirely outside it.
+        start, end = max(start, window_start), min(end, day_start + timedelta(days=1))
         if start < end:
             busy.append((start, end, summary))
 
@@ -113,7 +114,8 @@ def schedule_for(cal: icalendar.Calendar, day: date, tz=TZ) -> dict:
     return {
         "busy": busy,
         "all_day": all_day,
-        "free": free_slots([(s, e) for s, e, _ in busy], window_start, window_end),
+        "free": free_slots([(s, min(e, window_end)) for s, e, _ in busy if s < window_end], window_start,
+                           window_end),
     }
 
 

@@ -6,7 +6,7 @@ change gets one question first (`awaiting_confirm`, answered with confirm_overri
 2 hours it expires and nothing is planned). Plan messages and questions are built by code and sent as
 they are (artifact {"verbatim": text}).
 """
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Literal
 
 from langchain_core.runnables import RunnableConfig
@@ -14,14 +14,14 @@ from langchain_core.tools import tool
 
 from connectors.health import Health
 from connectors.manual import ManualSource
-from core import changes, changesets, db, voice
+from core import bedtime, changes, changesets, db, voice
 from core.config import CONSULT_TTL_MIN
 from core.labels import clock, clock_range, oura_label, workout_label, workout_phrase
 from core.timeparse import parse_clock_time
 from core.tools import GroupBy, Messages, as_json, range_for, range_label, turn, with_range_args
 from core.tools import READ, WRITE, access
 from langchain_core.messages import HumanMessage, ToolMessage
-from modules.training import checkin, history, planner
+from modules.training import checkin, history, planner, window
 from modules.training.activity import OURA_MATCHES, OURA_MATCH_SLACK
 from modules.training.blocks import blocks_of, default_minutes
 from modules.training.messages import format_plan, format_why, readiness_line
@@ -100,8 +100,24 @@ def start_checkin(request_text: str | None, config: RunnableConfig) -> tuple[str
         return _plan_reply(planner.run_plan(PLANNER, t.user, t.now, t.use_fixtures, SKIPPED))
     db.start_plan(t.user.id, t.day, planner.new_thread_id(t.now), t.now, t.session_id,
                   {"text": request_text} if request_text else None)
+    if bedtime.of(t.user) is None:               # timing a session needs their bedtime: asked once, then saved
+        return _ask_bedtime()
     text = f"{readiness_line(readiness)}\n{planner.CHECKIN_QUESTION}"
     return "Check-in question sent to them as is. Wait for their answer.", {"verbatim": text}
+
+
+def _ask_bedtime() -> tuple[str, dict]:
+    return ("Bedtime question sent to them as is; the check-in question follows their answer.",
+            {"verbatim": bedtime.BEDTIME_ASK})
+
+
+def checkin_question(t) -> str:
+    """The check-in question with today's readiness line (sent after their bedtime answer, when a check-in waits)."""
+    try:
+        readiness = _sync(t)["today"]["readiness_score"]
+    except Exception:
+        readiness = None
+    return f"{readiness_line(readiness)}\n{planner.CHECKIN_QUESTION}"
 
 
 @access(WRITE)
@@ -113,6 +129,10 @@ def submit_checkin(answer: str, config: RunnableConfig) -> tuple[str, dict]:
     expire_consults(t)
     pending = db.pending_plan(t.user.id)
     plan_id = pending["id"] if pending and pending["date"] == t.day.isoformat() else None
+    if bedtime.of(t.user) is None:
+        if plan_id is None:
+            db.start_plan(t.user.id, t.day, planner.new_thread_id(t.now), t.now, t.session_id, None)
+        return _ask_bedtime()
     request_text = ((pending["requested_json"] or {}).get("text") if plan_id else None)
     try:
         parsed = checkin.parse(answer, request_text, t.user.id)
@@ -133,6 +153,10 @@ def plan_workout(request: str | None, config: RunnableConfig) -> tuple[str, dict
     check-in, if any). request: the workout they asked for, exactly as written ("strength"), or null."""
     t = turn(config)
     expire_consults(t)
+    if bedtime.of(t.user) is None and not planner.is_late(t.user, t.day, t.now):
+        db.start_plan(t.user.id, t.day, planner.new_thread_id(t.now), t.now, t.session_id,
+                      {"text": request} if request else None)
+        return _ask_bedtime()
     latest = db.latest_checkin(t.user.id, t.day)
     if latest:
         answer = {"energy": latest["energy"], "soreness": latest["soreness"], "note": request or latest["note"],
@@ -354,5 +378,29 @@ def training_load(config: RunnableConfig, weeks: int = 4) -> str:
                     **({} if health.connected(t.user) else {"wearable": "not connected: chat-logged workouts only"})})
 
 
+def after_bedtime(t, bedtime_: time) -> str:
+    """Save their bedtime and say what it means; when a check-in was waiting for it, its question follows."""
+    bedtime.save(t.user, bedtime_)
+    text = bedtime.confirmation(bedtime_, t.day, t.user.tz)
+    pending = db.pending_plan(t.user.id)
+    if pending and pending["date"] == t.day.isoformat():
+        text += "\n" + checkin_question(t)
+    return text
+
+
+@access(WRITE)
+@tool(response_format="content_and_artifact")
+def save_bedtime(time_text: str, config: RunnableConfig) -> tuple[str, dict]:
+    """Save their usual bedtime when they tell it ("I go to bed around 11", "usually 10:30pm", "midnight").
+    time_text: the time exactly as they wrote it. Workouts are timed to end well before it. The text is sent to
+    them as is."""
+    t = turn(config)
+    found = window.read_bedtime(time_text)
+    if found is None:
+        return as_json({"saved": False, "could_not_read": time_text}), {}
+    return as_json({"saved": True, "bedtime": found.strftime("%H:%M"), "sent_as_is": True}), \
+        {"verbatim": after_bedtime(t, found), "wrote": True}
+
+
 TOOLS = [start_checkin, submit_checkin, plan_workout, confirm_override, mark_done, add_manual_workout, explain_plan,
-         workouts, training_load]
+         workouts, training_load, save_bedtime]
