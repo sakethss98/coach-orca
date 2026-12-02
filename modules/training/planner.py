@@ -46,7 +46,7 @@ CHECKIN_QUESTION = (
 )
 REST_QUESTION = "Want a 10-minute stretch you can do anytime?"
 LATE_WHY = "It's late, so no workout now."
-LATE_FOLLOW_UP = "Get some sleep and check in again in the morning."
+LATE_FOLLOW_UP = "Get some sleep, and tell me how you feel in the morning."
 EXERCISE_COUNT = range(5, 7)   # a strength plan lists 5-6 exercises
 # The fields of a plan built by code (a request, a rest day) before the coach or the rules fill them in.
 CODE_PLAN = {"why": "", "reasoning": "", "food_before": "", "food_after": "", "follow_up": "", "exercises": [],

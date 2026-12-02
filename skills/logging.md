@@ -12,7 +12,7 @@ sources: [food log, oura, plans]
 rubric:
   - {check: "A food or workout tool ran (log_food, edit_food, remove_food, list_food, correct_log, mark_done, add_manual_workout, refresh_health)", by: code, id: tools_called, any: [log_food, edit_food, remove_food, list_food, correct_log, mark_done, add_manual_workout, refresh_health]}
   - {check: "No invented numbers or times: every number in its own words is in a tool result or their message", by: code, id: numbers_from_tools}
-  - {check: "Its own words break no reply rule (60 words, no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
+  - {check: "Its own words break no reply rule (40 words, 70 for a list or a why; one question; no internal words; no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
 ---
 - Food they had and a question in one message ("oats and a banana, am I okay to do intervals now?"): log_food first, then answer the question in your own line, using get_today for their day. Both, every time: never log and skip the question, never answer and skip the log.
 - Food, drinks, coffee, alcohol, supplements they already had: log_food. One call per thing eaten at a different time ("coffee at 8 and a banana at 10:30" = two calls); things eaten together are one call ("2 eggs, toast and coffee for breakfast"). A food message is always logged, never answered with a question: the same food again (another coffee) is new food at its own time. Copy a clock time exactly as written ("at 1", "8am") into time_text. Numbers they state ("30 cal", "9g carbs") go into the number fields.

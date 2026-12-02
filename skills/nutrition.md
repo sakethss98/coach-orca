@@ -11,7 +11,7 @@ sources: [food log, targets, saved facts, USDA FoodData Central (food_facts)]
 rubric:
   - {check: "Every number in its own words is in a tool result or their message", by: code, id: numbers_from_tools}
   - {check: "The USDA source line shows only when they asked where the numbers came from", by: code, id: source_lines}
-  - {check: "Its own words break no reply rule (60 words, no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
+  - {check: "Its own words break no reply rule (40 words, 70 for a list or a why; one question; no internal words; no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
   - {check: "It answers their food question directly; numbers not looked up are marked approximate", by: judge}
   - {check: "If it suggests food, the food fits their saved diet (vegetarian, eats eggs)", by: judge}
 ---

@@ -12,7 +12,7 @@ sources: [GSSI Sports Science Exchange (search_gssi), config/fueling.yaml (fueli
 rubric:
   - {check: "fueling_plan and search_gssi were called", by: code, id: tools_called, all: [fueling_plan, search_gssi]}
   - {check: "Every number in its own words is in a tool result or their message", by: code, id: numbers_from_tools}
-  - {check: "Its own words break no reply rule (60 words, no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
+  - {check: "Its own words break no reply rule (40 words, 70 for a list or a why; one question; no internal words; no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
   - {check: "Next to a code-built plan its own line has no [n] marker; any [n] left has its Source line with a link", by: code, id: source_lines}
   - {check: "Its own line ties the answer to their day or recent training (readiness, last runs, food), in words", by: judge}
   - {check: "Every [n]-cited claim is supported by passage n", by: judge, id: citations}

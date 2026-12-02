@@ -97,7 +97,7 @@ def test_e_3_and_e_11_todays_session_is_the_programs_run_then_strength(coach, us
 
 def test_with_a_program_running_a_training_message_also_gets_the_programs_skill(coach, user, chat_model, runner):
     chat = Chat(coach, user, chat_model)
-    chat.send("what's my plan today?", 9, 0, [say("Check in first.")])          # labeled training
+    chat.send("what's my plan today?", 9, 0, [say("Tell me how you feel first.")])          # labeled training
     assert "goal_status" not in chat_model.last_offered                           # no program: training alone
     set_up(user, at(9).date() - timedelta(days=1))
     chat.send("what's my plan today?", 9, 30, [say("Today is an easy run.")])

@@ -171,3 +171,10 @@ guidance is general, not medical advice" had already become the code check `medi
 - Before: suggest_meal was called; "Meal ideas are 2-3 one-line options with rough protein, then the pick" (`brainstorm_options`)
 - After: meal_recipe was called (the brainstorm check stays on the open requests: FP1-6, scenario 5)
 - Why: the designed behavior changed (user decision after the hand grading): right after a recipe, "make it higher protein" means that recipe revised, not a new list.
+
+## 2026-12-02: short and crisp (Fix pass 1, 3.1)
+
+**every skill's reply_rules check (code)**
+- Before: "Its own words break no reply rule (60 words, no source credit, no false claim, no offer it can't keep)"
+- After: "Its own words break no reply rule (40 words, 70 for a list or a why; one question; no internal words; no source credit, no false claim, no offer it can't keep)"
+- Why: the designed reply style changed (Fix pass 1 prompt, 3.1, from the beta review): about 40 words by default, longer only for a list they asked for or a "why?", at most one question, no internal words or phrases to type. The check runs the same reply rules the coach runs.

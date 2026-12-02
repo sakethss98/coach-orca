@@ -17,7 +17,7 @@ TARGETS = {"targets": {"calories": 2218, "protein_g": 126, "carbs_g": 290, "fat_
            "inputs": {}, "reason": None}
 REMAINING = {"calories": 1838, "protein_g": 101, "carbs_g": 262, "fiber_g": 26}
 INTERNAL = re.compile(r"\b[a-z]+_[a-z_]+\b|\bnull\b|\bwindow\b|\bfloor\b", re.I)
-DONE = 'Reply "done" when you finish, or I\'ll mark it from Oura if it records it.'
+DONE = "Tell me when you're done, or I'll mark it from Oura when it records it."
 
 
 def plan(**fields):
@@ -190,7 +190,7 @@ def test_why_with_old_string_overrides_still_works(temp_db):
     session_id = db.start_plan(1, date(2026, 10, 7), "t", datetime(2026, 10, 7, 7, tzinfo=TZ))
     db.finish_plan(session_id, {}, plan(), plan(), ["Old plain override text."], {})
     text = format_why(db.get_plan(session_id))
-    assert "Old plain override text." in text and "Check-in: skipped" in text
+    assert "Old plain override text." in text and "How you felt: not given" in text
 
 
 # --- several blocks, the consult question (M3.2 Phase 3) -------------------------------

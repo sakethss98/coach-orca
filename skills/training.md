@@ -12,7 +12,7 @@ sources: [oura, calendar, plans, check-in]
 rubric:
   - {check: "If they ask for a workout to do now, it asks the check-in question or sends a plan from a tool, rather than writing the workout itself (a suggestion while pushing back on their idea is fine)", by: judge}
   - {check: "Every number in its own words is in a tool result or their message", by: code, id: numbers_from_tools}
-  - {check: "Its own words break no reply rule (60 words, no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
+  - {check: "Its own words break no reply rule (40 words, 70 for a list or a why; one question; no internal words; no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
   - {check: "It answers what they asked about training, or asks the check-in question first (the designed first step for a workout request)", by: judge}
   - {check: "If it suggests what to do, it gives one clear recommendation; an alternative only if the data is borderline", by: judge}
 ---

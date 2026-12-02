@@ -40,7 +40,7 @@ import today
 
 GREETING = re.compile(r"^\s*(hi+|hey+|hello+|hiya|yo|good\s+(morning|afternoon|evening))[\s!.]*$", re.I)
 GREETING_TAIL = "Tell me what you ate, ask for a workout, or ask how your day is going."
-EXPIRED_CHECKIN = "Still want to check in today?"
+EXPIRED_CHECKIN = "Still want a workout today?"
 NO_REPLY = "Could you say that another way?"
 CONFIRM_PREVIOUS = "Just to check: do you mean my question from {when}: “{question}”"
 QUOTE_MAX_WORDS = 25
@@ -437,13 +437,19 @@ def _within_rules(draft: str, tools_called: set[str], t, offered: set[str] | Non
     started = time.perf_counter()
     response = make_model().invoke(messages)
     rewrite = _text(response.content)
-    _log("agent_rewrite", messages, {"content": rewrite}, t, response, started)
     if META_REWRITE.search(rewrite):
         rewrite = ""                     # it talked about the rewrite instead of doing it: trimmed by code instead
-    if rewrite and not reply_rules.violations(rewrite, tools_called, offered, sources, facts):
-        return rewrite
-    return (reply_rules.enforce(rewrite or draft, tools_called, offered, sources, facts)
-            or reply_rules.enforce(draft, tools_called, offered, sources, facts))
+    still = reply_rules.violations(rewrite, tools_called, offered, sources, facts) if rewrite else ["empty"]
+    if rewrite and not still:
+        final, outcome = rewrite, "rewrite kept"
+    else:
+        final = (reply_rules.enforce(rewrite or draft, tools_called, offered, sources, facts)
+                 or reply_rules.enforce(draft, tools_called, offered, sources, facts))
+        outcome = "trimmed by code"
+    # Every rewrite is logged (Fix pass 1, 3.1): what was wrong, what came back, what was sent.
+    _log("agent_rewrite", messages, {"content": rewrite, "problems": problems, "still_broken": [] if not still
+                                     else still, "outcome": outcome, "sent": final}, t, response, started)
+    return final
 
 
 # Code-built facts that don't answer a "should I…?" on their own (food_facts' numbers): the agent's line stays.
@@ -643,8 +649,10 @@ def respond(state: AgentState, config) -> dict:
 
     if not state.get("code_reply"):              # code's own text (a decided yes, a greeting) is sent as built
         draft = guarded(draft)
+    asked_text = _text(next(m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)).content)
     facts = dataclasses.replace(_turn_facts(turn_messages, state["messages"]), today=t.day,
-                                plan_days=planned_days(t.user, t.day))
+                                plan_days=planned_days(t.user, t.day),
+                                long_ok=bool(reply_rules.LONG_ASK.search(asked_text)))
     offered = None if state.get("code_reply") else {
         tool.name for tool in turn_setup(t, state.get("categories") or [skill_files.OTHER])[0]}
 
@@ -695,6 +703,8 @@ def respond(state: AgentState, config) -> dict:
         facts = dataclasses.replace(facts, code_lines=_added_lines(state, t, turn_messages, draft))
         parts.append(guarded(_within_rules(draft, tools_called, t, offered, sources, facts)))
     if t.voice and not state.get("code_reply") and _saved_something(turn_messages):
+        # Code's "Tell me if I got anything wrong." is the one confirm line: the model's own goes.
+        parts = parts[:len(shown)] + [_without_confirm(p) for p in parts[len(shown):]]
         parts.append(READ_BACK)
     their_text = _text(next(m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)).content)
     medical = (MEDICAL_SKILL in (state.get("categories") or []) or reply_rules.mentions_illness(their_text)) \
@@ -727,6 +737,12 @@ def respond(state: AgentState, config) -> dict:
     if state.get("expired_checkin"):
         reply += f"\n{EXPIRED_CHECKIN}"
     return {"messages": [AIMessage(content=reply, id=final.id)]}   # same id: replaces the draft in the thread
+
+
+def _without_confirm(text: str) -> str:
+    """The text without its "is that what you wanted?" sentences (code adds its own confirm line)."""
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    return " ".join(x for x in sentences if not reply_rules.CONFIRM_ASK.search(x)).strip()
 
 
 def _health_results(turn_messages: list) -> list[tuple[str, dict]]:

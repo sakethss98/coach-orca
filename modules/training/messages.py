@@ -5,7 +5,7 @@ from core.labels import PLAIN_METRIC, blocks_phrase, clock, clock_range, emoji, 
 from modules.nutrition.messages import kcal_protein
 from modules.training.blocks import blocks_of
 
-DONE_PROMPT = 'Reply "done" when you finish, or I\'ll mark it from Oura if it records it.'
+DONE_PROMPT = "Tell me when you're done, or I'll mark it from Oura when it records it."
 
 
 def _num(value, unit: str = "") -> str:
@@ -125,7 +125,7 @@ def _done_line(session: dict) -> str | None:
 def format_why(session: dict | None) -> str:
     """Everything behind the latest plan, in plain words."""
     if session is None:
-        return "No plan yet today. Say \"want to work out\" to get one."
+        return "No plan yet today. Want one now?"
     plan, d = session["plan_json"] or {}, session["details_json"] or {}
     when = clock(session["checkin_at"][11:16]) if session["checkin_at"] else "earlier"
     headline = "Rest" if plan.get("workout_type") == "rest" else _workout_line(plan, with_emoji=False)
@@ -136,10 +136,10 @@ def format_why(session: dict | None) -> str:
 
     checkin = d.get("checkin") or {}
     if checkin.get("energy") is None and checkin.get("soreness") is None:
-        lines.append("Check-in: skipped")
+        lines.append("How you felt: not given")
     else:
         note = f", \"{checkin['note']}\"" if checkin.get("note") else ""
-        lines.append(f"Check-in ({checkin.get('label', 'just now')}): energy {_num(checkin.get('energy'))}, "
+        lines.append(f"How you felt ({checkin.get('label', 'just now')}): energy {_num(checkin.get('energy'))}, "
                      f"soreness {_num(checkin.get('soreness'))}{note}")
     if d.get("comparison"):
         parts = []
@@ -151,7 +151,7 @@ def format_why(session: dict | None) -> str:
         lines.append("Oura: " + " · ".join(parts))
         lines.append(f"Recovery: {d['oura_band']['plain']}")
         if d["band"]["changed_by_checkin"]:
-            lines.append(f"Check-in: {d['band']['plain']}")
+            lines.append(f"How you felt: {d['band']['plain']}")
     if "window" in d:
         lines.append(f"Free: {_slot('-'.join(d['window']))}" if d["window"] else "Free: no time left today")
     if d.get("reasoning"):
@@ -159,7 +159,7 @@ def format_why(session: dict | None) -> str:
     overrides = session["override_reasons"] or []
     skipped = [o for o in overrides if isinstance(o, dict) and o["rule"] == "user_choice"]
     changes = _override_lines([o for o in overrides if o not in skipped])
-    lines.append("What code changed:" if changes else "Code changed nothing.")
+    lines.append("What my rules changed:" if changes else "My rules changed nothing.")
     lines += changes
     if skipped:
         lines.append("Rules you chose to skip:")

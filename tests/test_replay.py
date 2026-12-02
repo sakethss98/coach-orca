@@ -577,7 +577,7 @@ def test_7c_yes_twenty_minutes_later_in_a_new_session_is_still_answered(coach, u
     assert planned["plan_json"]["workout_type"] == "HIIT"
 
 
-EXPIRED_QUESTION = 'That question expired, so nothing was planned. Say "want to work out" to plan one now.'
+EXPIRED_QUESTION = 'That question expired, so nothing was planned. Want a workout now?'
 
 
 def test_7d_an_unanswered_question_expires_with_no_plan_and_no_score(coach, user, chat_model, fake_llm, patch_oura):
@@ -770,7 +770,7 @@ def test_25_skip_is_planned_and_labeled_skipped(coach, user, chat_model, fake_ll
     [planned] = plans_today(user)
     assert (planned["energy"], planned["soreness"], planned["details_json"]["checkin"]["label"]) == (None, None, "skipped")
     why = chat.send("why?", 7, 2, [call("explain_plan"), say("")])
-    assert "Check-in: skipped" in why
+    assert "How you felt: not given" in why
 
 
 # --- 13. "update from oura" (Phase 6) ----------------------------------------------------------

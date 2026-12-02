@@ -1,6 +1,8 @@
 import pytest
 """The reply rules (core/reply_rules.py): limits, internal terms, first-person claims."""
 from core.reply_rules import MAX_WORDS, TurnFacts, enforce, topics, violations
+from tests.conftest import say
+from tests.test_replay import coach  # noqa: F401  (fixture)
 
 
 def test_a_short_plain_reply_passes():
@@ -308,8 +310,8 @@ def test_more_carbs_next_to_a_plan_that_says_none_is_a_violation():
 def test_the_line_next_to_code_text_fits_the_words_left():
     from core.reply_rules import fit_words
     text = "Go for it this afternoon. It's a strong hit, so skip it if you sleep early. Tea is gentler."
-    assert fit_words(text, 25, 2) == "Go for it this afternoon. It's a strong hit, so skip it if you sleep early."
-    assert fit_words(text, 50, 2) == "Go for it this afternoon."
+    assert fit_words(text, 10, 2) == "Go for it this afternoon. It's a strong hit, so skip it if you sleep early."
+    assert fit_words(text, 30, 2) == "Go for it this afternoon."                  # 40 words in all (3.1)
 
 
 REHEARSAL = "Want me to remind you to check mileage or just go by how they feel?"   # seen in the demo rehearsal
@@ -329,3 +331,47 @@ def test_each_blocked_offer_unblocks_when_its_tool_exists_and_a_claim_needs_the_
     claim = "I'll remind you tomorrow at 7."
     assert any("claims" in p for p in violations(claim, set(), {"set_reminder"}))   # offered, not run: false claim
     assert violations(claim, {"set_reminder"}, {"set_reminder"}) == []
+
+
+# --- Fix pass 1, 3.1: short and crisp ------------------------------------------------------------------------------
+
+def test_forty_words_by_default_seventy_for_a_list_or_a_why():
+    from core.reply_rules import TurnFacts, violations
+    fifty = " ".join(["word"] * 49) + "."
+    assert "has 49 words (max 40)" in violations(fifty, set())
+    assert not any("words" in p for p in violations(fifty, set(), facts=TurnFacts(long_ok=True)))
+
+
+def test_one_question_at_most_and_code_keeps_the_first():
+    from core.reply_rules import enforce, violations
+    text = "Easy run today. Did you sleep well? Want strength after?"
+    assert "asks 2 questions (max 1: keep the one that matters)" in violations(text, set())
+    assert enforce(text, set()) == "Easy run today. Did you sleep well?"
+
+
+@pytest.mark.parametrize("text", ["Let's do a quick check-in first.", "My tools can't see that.",
+                                  "The classifier sent this to nutrition.", 'Say "want to work out" and I\'ll plan it.',
+                                  "Reply 'done' when you finish."])
+def test_internal_words_and_phrases_to_type_are_out(text):
+    from core.reply_rules import violations
+    assert violations(text, set()), text
+
+
+def test_one_did_i_get_that_right_line_at_most():
+    from core.reply_rules import enforce, violations
+    text = "Logged both. Is that what you wanted? Tell me if I got anything wrong."
+    assert "asks more than once whether it got things right (once at most)" in violations(text, {"log_food"})
+    assert enforce(text, {"log_food"}).count("?") <= 1 and "anything wrong" not in enforce(text, {"log_food"})
+
+
+def test_a_rewrite_is_logged_with_its_problems_and_outcome(coach, user, chat_model):
+    import json
+    from core import db
+    from tests.test_replay import Chat
+    long = " ".join(["word"] * 49) + "."
+    Chat(coach, user, chat_model).send("what's left to eat today", 10, 0, [say(long), say("About 118 g of protein.")])
+    with db.connect() as conn:
+        row = conn.execute("SELECT output_json FROM runs WHERE kind = 'agent_rewrite' ORDER BY id DESC").fetchone()
+    out = json.loads(row["output_json"])
+    assert out["problems"] == ["has 49 words (max 40)"] and out["outcome"] == "rewrite kept"
+    assert out["sent"] == "About 118 g of protein."

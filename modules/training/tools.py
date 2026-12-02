@@ -160,7 +160,7 @@ def plan_workout(request: str | None, config: RunnableConfig) -> tuple[str, dict
     latest = db.latest_checkin(t.user.id, t.day)
     if latest:
         answer = {"energy": latest["energy"], "soreness": latest["soreness"], "note": request or latest["note"],
-                  "constraints": [], "label": f"from your {clock(latest['checkin_at'][11:16])} check-in"}
+                  "constraints": [], "label": f"from what you told me at {clock(latest['checkin_at'][11:16])}"}
     else:
         answer = {**SKIPPED, "note": request}
     blocks = checkin.parse("", request, t.user.id)["request"] if request else None
@@ -197,8 +197,7 @@ def confirm_override(choice: Literal["yes", "no"], messages: Messages, config: R
     if pending is None:
         if db.expired_consult(t.user.id, t.day):
             return ("Sent to them as is: the question expired.",
-                    {"verbatim": 'That question expired, so nothing was planned. Say "want to work out" '
-                                 "to plan one now."})
+                    {"verbatim": "That question expired, so nothing was planned. Want a workout now?"})
         return as_json({"planned": False, "reason": "no question is waiting"}), {}
     return _plan_reply(planner.answer_consult(PLANNER, t.user, t.now, t.use_fixtures, pending, choice))
 

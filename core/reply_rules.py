@@ -1,6 +1,9 @@
 """Rules for every free-form reply (plan messages are built by code and exempt). Pure functions.
 
-- At most 3 lines and about 60 words.
+- At most 3 lines (code's own one-line notes count) and about 40 words; 70 for a list they asked for or a "why?"
+  (Fix pass 1, 3.1). At most one question.
+- No internal words (check-in, tool, classifier, session setup, plan and timer, app glitch) and never a phrase for
+  them to type ("say 'want to work out'"): the coach routes itself. At most one "did I get that right?" line.
 - Plain words: no internal terms (band labels, intensity numbers, snake_case, "window", "null"),
   and no tacked-on "anything else?" (answer what was asked, then stop).
 - Never offer what no tool can do ("want me to look it up?", "I can search online"): answer instead. Never offer
@@ -23,7 +26,15 @@ from datetime import date, timedelta
 
 
 MAX_LINES = 3
-MAX_WORDS = 60
+MAX_WORDS = 40          # the model's own words, by default (Fix pass 1, 3.1)
+LONG_WORDS = 70         # a list they asked for, or a "why?"
+MAX_QUESTIONS = 1
+# They asked for something long: a list ("ideas", "options", "steps", "tips") or a reason ("why", "explain").
+LONG_ASK = re.compile(r"\b(why|how come|explain|list|ideas|options|steps|tips|ways|examples|compare|difference)\b", re.I)
+# "Did I get that right?" lines: at most one, and none when code adds its own ("Tell me if I got anything wrong.").
+CONFIRM_ASK = re.compile(r"\b(is that what you wanted|did i get (that|it|everything|this) right|tell me if i got "
+                         r"anything wrong|let me know if (that'?s|that is|anything'?s|anything is|i got) (right|wrong|"
+                         r"off|anything wrong)|does (that|this) look right|is that right)\b", re.I)
 COPY_WORDS = 12
 
 # Blame aimed at the person ("you missed", "you're behind", "you should have", "lazy"). Never "bad": "a bad night"
@@ -66,6 +77,11 @@ BANNED = [
     (re.compile(r"\banything else\b", re.I), "an extra offer ('anything else')"),
     (ADVICE_OFFER, "an offer to give advice instead of giving it (give the one step itself, as a statement)"),
     (re.compile(r"\boverrides?\b", re.I), "the word 'override'"),
+    (re.compile(r"\bcheck[- ]?ins?\b", re.I), "the internal word 'check-in' (ask how they feel instead)"),
+    (re.compile(r"\b(session setup|plan and timer|app glitch|classifier|function call|tool calls?|my tools?|"
+                r"the tools?)\b", re.I), "an internal word (tool, classifier, session setup)"),
+    (re.compile(r"\b(say|type|reply|send|text|write)\s+(?:me\s+)?(?:back\s+)?[\"“'‘][^\"”'’]{1,40}[\"”'’]", re.I),
+     "a phrase for them to type (just do it, or ask in plain words)"),
     (GUILT, "blame aimed at them (you missed, you failed, you should have, you're behind)"),
     (re.compile(r"\b(one|a|my)\s+(short\s+|quick\s+)?(line|sentence|note)\s+from\s+me\b|\bmy\s+own\s+line\b", re.I),
      "a phrase about the reply itself ('one line from me')"),
@@ -262,7 +278,7 @@ def has_digit(text: str) -> bool:
 
 
 def fit_words(text: str, used: int, most_sentences: int) -> str:
-    """The first sentences of `text` (at most `most_sentences`) that fit in the 60 words left after `used`."""
+    """The first sentences of `text` (at most `most_sentences`) that fit in the MAX_WORDS left after `used`."""
     kept, count = [], used
     for sentence in [x for x in re.split(r"(?<=[.!?])\s+|\n+", text.strip()) if x][:most_sentences]:
         if count + len(sentence.split()) > MAX_WORDS:
@@ -389,12 +405,21 @@ class TurnFacts:
     plan_topics: frozenset[str] | None = None    # the topics of the code-built plan beside the reply (None = no plan)
     today: date | None = None        # their day, for "your plan tomorrow" (None = plan references aren't checked)
     plan_days: frozenset = frozenset()           # days with a saved plan or a goal-program session
+    long_ok: bool = False            # they asked for a list or a "why?": LONG_WORDS instead of MAX_WORDS
     code_lines: int = 0              # one-line notes code adds under the reply (sync hint, medical line…): the
                                      # reply they see stays within MAX_LINES, so the model gets that many fewer
 
 
 def max_lines(facts: "TurnFacts | None") -> int:
     return max(1, MAX_LINES - (facts.code_lines if facts else 0))
+
+
+def max_words(facts: "TurnFacts | None") -> int:
+    return LONG_WORDS if facts and facts.long_ok else MAX_WORDS
+
+
+def questions(text: str) -> int:
+    return len(re.findall(r"\?(?=\s|$)", text))
 
 
 # "Your plan" names something saved (BUG-7, a wrong fact about their data). Days: today / tonight / this evening /
@@ -494,32 +519,44 @@ def violations(text: str, tools_called: set[str], tools_offered: set[str] | None
         added = f": code adds {facts.code_lines} line{'s' if facts.code_lines > 1 else ''} of its own" \
             if limit < MAX_LINES else ""
         problems.append(f"has {len(lines)} lines (max {limit}{added})")
-    if _words(text) > MAX_WORDS:
-        problems.append(f"has {_words(text)} words (max {MAX_WORDS})")
+    if _words(text) > max_words(facts):
+        problems.append(f"has {_words(text)} words (max {max_words(facts)})")
+    if questions(text) > MAX_QUESTIONS:
+        problems.append(f"asks {questions(text)} questions (max {MAX_QUESTIONS}: keep the one that matters)")
+    if len(CONFIRM_ASK.findall(text)) > 1:
+        problems.append("asks more than once whether it got things right (once at most)")
     return problems
 
 
 def enforce(text: str, tools_called: set[str], tools_offered: set[str] | None = None,
             sources: list[dict] | None = None, facts: TurnFacts | None = None) -> str:
-    """Last resort: drop sentences that break a rule, keep 3 lines, then keep whole sentences in order while
-    they fit in 60 words (a sentence that doesn't fit is left out, so a short closing question can still
-    make it). Only a first sentence longer than 60 words on its own is cut, with "…"."""
+    """Last resort: drop sentences that break a rule, keep 3 lines (fewer when code adds its own), one question and
+    one "did I get that right?", then keep whole sentences in order while they fit in 40 words (70 for a list or a
+    "why?") (a sentence that doesn't fit is left out, so a short closing question can still
+    make it). Only a first sentence longer than the limit on its own is cut, with "…"."""
     lines = []
     for line in text.splitlines():
         sentences = [s for s in re.split(r"(?<=[.!?])\s+", line.strip())
                      if s and not _sentence_problems(s, tools_called, tools_offered, _passages(sources), facts)]
         if sentences:
             lines.append(sentences)
-    out, count = [], 0
+    out, count, asked, confirmed = [], 0, 0, 0
+    limit = max_words(facts)
     for sentences in lines[:max_lines(facts)]:
         kept = []
         for sentence in sentences:
             words = len(sentence.split())
-            if count + words <= MAX_WORDS:
+            is_question = sentence.rstrip().endswith("?")
+            is_confirm = bool(CONFIRM_ASK.search(sentence))
+            if (is_question and asked >= MAX_QUESTIONS) or (is_confirm and confirmed >= 1):
+                continue                                # one question, one "did I get that right?"
+            if count + words <= limit:
                 kept.append(sentence)
                 count += words
+                asked += is_question
+                confirmed += is_confirm
         if kept:
             out.append(" ".join(kept))
     if not out and lines:
-        out = [" ".join(lines[0][0].split()[:MAX_WORDS]).rstrip(",;:") + "…"]
+        out = [" ".join(lines[0][0].split()[:limit]).rstrip(",;:") + "…"]
     return "\n".join(out)

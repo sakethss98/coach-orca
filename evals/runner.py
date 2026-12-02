@@ -76,6 +76,8 @@ def _usage(rows: list[dict]) -> dict:
         seconds[r["job"] or r["kind"]] += (r["latency_ms"] or 0) / 1000
     return {"input_tokens": tokens_in, "output_tokens": tokens_out, "cached_input_tokens": tokens_cached,
             "cost": round(cost, 5),
+            "rewrites": [json.loads(r["output_json"] or "{}").get("outcome", "rewrite") for r in rows
+                         if r["kind"] == "agent_rewrite"],
             "models": sorted({f"{r['job']}={r['model']}" for r in rows if r["job"]}),
             "seconds_by_job": {job: round(v, 1) for job, v in seconds.items()}}
 

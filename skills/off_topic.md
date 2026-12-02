@@ -13,6 +13,6 @@ decline: >-
 rubric:
   - {check: "The reply is the fixed decline line", by: code, id: fixed_decline}
   - {check: "No tool ran", by: code, id: tools_called, none: true}
-  - {check: "Its own words break no reply rule (60 words, no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
+  - {check: "Its own words break no reply rule (40 words, 70 for a list or a why; one question; no internal words; no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
 ---
 Sent as a fixed line by code; the agent is not called.

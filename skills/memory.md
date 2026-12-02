@@ -12,7 +12,7 @@ tools: [remember, forget, list_memory, save_body_weight, set_ask_before_changes]
 sources: [saved facts]
 rubric:
   - {check: "Never shows ids", by: code, id: no_ids}
-  - {check: "Its own words break no reply rule (60 words, no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
+  - {check: "Its own words break no reply rule (40 words, 70 for a list or a why; one question; no internal words; no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
   - {check: "It answers what they asked, and asks first before forgetting several facts or saving a trip with no days", by: judge}
 ---
 - "remember ...": ALWAYS call remember with their words, even if a saved fact already says something similar (pass dates exactly as written, e.g. "Thu", "Sat"). Save facts ONLY when they ask you to remember something. If they want training kept light while it applies ("traveling, keep it light"), set keep_light "light"; if only walking or rest makes sense ("I'm sick"), "very_light".

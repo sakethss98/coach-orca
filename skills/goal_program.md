@@ -18,7 +18,7 @@ rubric:
   - {check: "A goal is set up (confirm_goal) only after they saw the plan and said yes", by: code, id: confirm_after_yes}
   - {check: "When it judges a goal or their progress, the call is honest and has a reason (n/a while it is still asking the setup questions)", by: judge}
   - {check: "If they ask about muscle, strength gains, body composition, how they look or hybrid progress, it says lifts and body composition aren't measured", by: judge}
-  - {check: "Its own words break no reply rule (60 words, no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
+  - {check: "Its own words break no reply rule (40 words, 70 for a list or a why; one question; no internal words; no source credit, no false claim, no offer it can't keep)", by: code, id: reply_rules}
 ---
 - Setting up a goal ("I want to run a half marathon in the spring"): create_goal with their words and the date as written. Then their answers go to answer_goal, only what they said (an injury: save_limit first, then limits "saved"). When the plan is shown with "Set it up?", their yes or no goes to confirm_goal. The questions and the plan are sent to them as built: don't repeat them.
 - A workout for right now ("plan it", "want to work out"): start_checkin, or plan_workout when they skip the questions (today's program session is used when they name none).
