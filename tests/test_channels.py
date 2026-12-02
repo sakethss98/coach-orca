@@ -66,11 +66,12 @@ def test_a_repeated_text_message_is_answered_once(coach, chat_model):
     assert len(db.food_between(1, at(0), at(23))) == 1
 
 
-def test_an_unknown_command_is_ignored_and_a_failure_alerts_the_admin(coach, monkeypatch):
+def test_an_unknown_command_gets_the_menu_and_a_failure_alerts_the_admin(coach, monkeypatch):
     me = str(users.default().telegram_chat_id or "1")
     with sqlite3.connect(db._db_path) as conn:
         conn.execute("UPDATE users SET telegram_chat_id = ? WHERE id = 1", (me,))
-    assert run(coach, text(me, "/nosuch", "c1"))[0] is None
+    reply, _ = run(coach, text(me, "/nosuch", "c1"))
+    assert reply.startswith("I don't have /nosuch. Here's what I do have:") and "/today: your day so far" in reply
     sent = []
     alerts.set_sender(sent.append)
     try:

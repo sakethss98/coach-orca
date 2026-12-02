@@ -168,6 +168,7 @@ def _policy_ctx(state: CoachState) -> dict:
         "limits": c.get("limits", []),
         "split_day": c.get("next_split_day"),
         "window": c["window"],
+        "evening": c.get("evening"),
     }
 
 

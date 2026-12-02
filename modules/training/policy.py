@@ -6,12 +6,14 @@ facts it needs, and returns the final plan plus a list of overrides. Each overri
 sentence for chat. A plan with several blocks (modules/training/blocks.py) has the type rules
 applied to each block; the day is hard if any block is.
 """
+from datetime import datetime, time, timedelta
 from functools import lru_cache
 
 import yaml
 
 from core.config import ROOT
-from core.labels import workout_label
+from core.labels import clock, workout_label, workout_phrase
+from modules.training import window as evening_window
 from modules.training.blocks import blocks_of, is_hard, with_blocks
 
 LIGHT_TYPES = {"walk", "mobility", "rest"}
@@ -19,9 +21,9 @@ WEEKEND = {5, 6}            # Saturday, Sunday
 MIN_BLOCK_MINUTES = 10      # a block cut shorter than this by the window is dropped
 # Rules that decide for reasons other than how recovered the body is.
 NON_BODY_RULES = {"checkin", "context_cap", "limit", "worked_out", "back_to_back", "weekly_cap", "long_run_weekday",
-                  "recent_food", "no_time"}
+                  "recent_food", "no_time", "bedtime"}
 # Rules that always apply, even when the person chose to skip the others.
-TIME_RULES = {"window", "no_time"}
+TIME_RULES = {"window", "no_time", "bedtime"}
 
 
 def to_minutes(hhmm: str) -> int:
@@ -104,9 +106,71 @@ def food_cap(recent_food: list[dict], caps: list[dict]) -> tuple[int, dict] | No
     return max_intensity, hit
 
 
-def _fit_window(plan: dict, blocks: list[dict], window: list[str] | None, overrides: list[dict]) -> list[dict]:
-    """Start inside the plan window (default: its start) and end before it closes. Too long: the last
-    blocks are cut (a block left under 10 min is dropped, but never the first one)."""
+def _tomorrow(ctx: dict, minutes: int) -> str | None:
+    """Tomorrow's best start for `minutes` inside their preferred time, between tomorrow's events ("6:00am")."""
+    day = ctx["day"] + timedelta(days=1)
+    busy = [(datetime.combine(day, time.fromisoformat(s)), datetime.combine(day, time.fromisoformat(e)))
+            for s, e in ctx["evening"]["busy_tomorrow"]]
+    best = evening_window.tomorrow_best(ctx["day"], busy, minutes, None)
+    return clock(best) if best else None
+
+
+def _fit_evening(plan: dict, blocks: list[dict], window: list[str], ctx: dict, overrides: list[dict]) -> list[dict] | None:
+    """In the evening (the window ends at bedtime minus the buffer or the day's end, not at an event) a session is
+    offered only whole, with 10 min of warm-up and 15 min to spare; hard blocks end 2 h before bed (BUG-10).
+    Whole blocks are kept in order while they fit. Nothing fits: a short walk (mobility stays mobility) now if
+    there is time for one, else rest, and tomorrow's best start. Returns the blocks, or None when the evening
+    doesn't bind (the plain clamp applies)."""
+    evening = ctx.get("evening")
+    if not evening:
+        return None
+    s = evening_window.settings()
+    spare = s["warm_up_min"] + s["margin_min"]
+    start = to_minutes(window[0])
+    hard = any(is_hard(b) for b in blocks)
+    if hard and evening["hard_end"] is None:
+        end = start                                        # past the hard limit already
+    else:
+        end = to_minutes(evening["hard_end"]) if hard else to_minutes(window[1])
+    if not (evening["hard_bound"] if hard else evening["bound"]):
+        return None
+    end = min(end, to_minutes(window[1]))
+    kept, used = [], 0
+    for b in blocks:
+        if used + b["duration_min"] + spare > end - start:
+            break
+        kept.append(b)
+        used += b["duration_min"]
+    if kept:
+        if len(kept) < len(blocks):
+            _add(overrides, "bedtime", f"Only {used} min fit before {_hhmm(end)} with warm-up and margin; "
+                                       "later blocks dropped.", "Shortened so you finish well before bed.")
+        plan["time_slot"] = f"{_hhmm(start)}-{_hhmm(start + used)}"
+        return kept
+    wanted = workout_phrase(blocks[0]["workout_type"], blocks[0]["duration_min"])
+    room = to_minutes(window[1]) - start
+    short = next((m for m in sorted(s["short_option_min"], reverse=True) if m + s["margin_min"] <= room), None)
+    tomorrow = _tomorrow(ctx, blocks[0]["duration_min"])
+    later = f" Tomorrow at {tomorrow} works for {wanted}." if tomorrow else ""
+    kind = "mobility" if blocks[0]["workout_type"] == "mobility" else "walk"
+    if short:
+        _add(overrides, "bedtime", f"{blocks[0]['workout_type']} {blocks[0]['duration_min']} min + {spare} min "
+                                   f"doesn't fit before {_hhmm(end)}; {short}-min {kind} now.",
+             f"It's too close to bedtime for {wanted} today, so a {short}-min {kind} now instead.{later}",
+             changes_type=blocks[0]["workout_type"] != kind)
+        plan["time_slot"] = f"{_hhmm(start)}-{_hhmm(start + short)}"
+        return [{"workout_type": kind, "intensity": 1, "duration_min": short}]
+    _add(overrides, "bedtime", f"Nothing fits before {_hhmm(end)}; rest.",
+         f"It's too close to bedtime for {wanted} today.{later}", changes_type=True)
+    plan["time_slot"] = "none"
+    return [{"workout_type": "rest", "intensity": 1, "duration_min": 0}]
+
+
+def _fit_window(plan: dict, blocks: list[dict], window: list[str] | None, overrides: list[dict],
+                ctx: dict | None = None) -> list[dict]:
+    """Start inside the plan window (default: its start) and end before it closes. In the evening the session must
+    fit whole (`_fit_evening`); before an event, too long means the last blocks are cut (a block left under 10 min is
+    dropped, but never the first one)."""
     if window is None:
         _add(overrides, "no_time", "No free time left today; rest.", "There's no free time left today.",
              changes_type=any(b["workout_type"] != "rest" for b in blocks))
@@ -115,15 +179,11 @@ def _fit_window(plan: dict, blocks: list[dict], window: list[str] | None, overri
     if all(b["workout_type"] == "rest" for b in blocks):
         plan["time_slot"] = "none"
         return [{**blocks[0], "duration_min": 0}]
+    evening = _fit_evening(plan, blocks, window, ctx or {}, overrides)   # code picks the start: the window's
+    if evening is not None:
+        return evening
     window_start, window_end = to_minutes(window[0]), to_minutes(window[1])
-    try:
-        start = to_minutes(plan["time_slot"].split("-")[0])
-    except ValueError:
-        start = None
-    if start is None or not window_start <= start < window_end:
-        _add(overrides, "window", f"Time {plan['time_slot']} is outside the plan window {window[0]}-{window[1]}; "
-                                  f"starts at {window[0]}.", "Moved to start when you're free.")
-        start = window_start
+    start = window_start            # code picks the time (Fix pass 1): every plan is for now, at the window's start
     total, available = sum(b["duration_min"] for b in blocks), window_end - start
     if total > available:
         _add(overrides, "window", f"Duration {total} min does not fit before {window[1]}; "
@@ -259,7 +319,8 @@ def policy_check(plan: dict, ctx: dict, user_choice: bool = False) -> tuple[dict
       recent_food ([{minutes_ago, calories}]), recent_food_caps (goals.yaml list),
       context_caps ([{text, cap}]: saved facts asking to keep it light today; 3 = light, 2 = very light),
       limits ([{body_area, avoid, cap}]: saved injuries and limits covering today), split_day (strength's split),
-      window (["HH:MM", "HH:MM"] | None: from now until the next event)
+      window (["HH:MM", "HH:MM"] | None: from now until the next event, capped at bedtime minus the easy buffer),
+      evening (today.evening_now facts, or None: bedtime, easy_end, hard_end, bound, hard_bound, busy_tomorrow)
     """
     plan, overrides = dict(plan), []
     blocks = blocks_of(plan)
@@ -267,7 +328,7 @@ def policy_check(plan: dict, ctx: dict, user_choice: bool = False) -> tuple[dict
     if user_choice:
         overrides = [_skipped(o) for o in overrides]
         blocks = blocks_of(plan)
-    blocks = _fit_window(plan, blocks, ctx["window"], overrides)
+    blocks = _fit_window(plan, blocks, ctx["window"], overrides, ctx)
     return with_blocks(plan, blocks), overrides
 
 

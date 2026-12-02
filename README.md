@@ -119,7 +119,7 @@ Redraw both with `python scripts/draw_graph.py`; explore them with `langgraph de
 
 ## What you can say
 
-Plain messages or voice notes; the only commands are `/start` and `/help` (`/connect`, and `/status` for the admin).
+Plain messages or voice notes, plus a menu of commands answered by code (`core/commands.py`): `/today` (your day so far), `/plan` (today's workout), `/goals`, `/memory` (what the coach knows), `/settings`, `/help` and `/delete` (everything about you, after a yes). `/start`, `/connect`, and `/status` and `/crash` for the admin. Some replies come with buttons; a press reads like typed words. An unknown command gets the menu; a photo or sticker gets a short note; a known person never gets silence.
 
 | You send | What happens |
 | --- | --- |

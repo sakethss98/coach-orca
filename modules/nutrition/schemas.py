@@ -45,6 +45,9 @@ class FoodItems(BaseModel):
     entry_type: Literal["meal", "snack", "drink", "supplement"]
     confidence: Literal["low", "med", "high"]
     items: list[FoodItem] = Field(min_length=1)
+    dish: str | None = Field(default=None, description='the whole entry as a short clean dish name, 1-4 words, the '
+                                                       'way a menu says it ("tofu wrap", "poha and chai"); never '
+                                                       'their sentence ("with everything", "I had")')
 
 
 class Portion(BaseModel):

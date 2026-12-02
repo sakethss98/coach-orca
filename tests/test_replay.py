@@ -512,13 +512,13 @@ def checkin_with_request(chat, request_text, answer, hour, minute=0):
 
 def test_6_run_plus_strength_is_one_plan_with_two_blocks_that_fits(coach, user, chat_model, fake_llm):
     fake_llm.checkin = parsed_checkin(5, 0, blocks=[("easy_run", None), ("strength", None)])
-    reply = checkin_with_request(Chat(coach, user, chat_model), None, "5 0 give me run + strength", 20, 0)
+    reply = checkin_with_request(Chat(coach, user, chat_model), None, "5 0 give me run + strength", 19, 0)
     [planned] = plans_today(user)
     assert (planned["energy"], planned["soreness"]) == (5, 0)                     # soreness 0 accepted
     plan = planned["plan_json"]
     assert [b["workout_type"] for b in plan["blocks"]] == ["easy_run", "strength"]
-    assert plan["time_slot"] == "20:01-21:00" and plan["duration_min"] == 59      # cut to fit before 21:00
-    assert reply.startswith(PLAN_STARTS) and "Easy run 40 min + 🏋️ Strength (Push) 19 min" in reply
+    assert plan["time_slot"] == "19:01-20:26" and plan["duration_min"] == 85      # both whole, done before 21:00
+    assert reply.startswith(PLAN_STARTS) and "Easy run 40 min + 🏋️ Strength (Push) 45 min" in reply
 
 
 # --- 7. a request the rules would change: one question ------------------------------------------
@@ -2305,6 +2305,9 @@ COVERAGE = {
     "M5B-9": ("test_m5b_9_a_repeated_delivery_logs_once", "test_live_m5b_9_a_repeated_delivery"),
     "M5B-10": ("test_m5b_10_the_transcriber_down_says_so_and_saves_nothing", "test_live_m5b_10_the_transcriber_refuses"),
     "FP1-1": ("test_fp1_1_a_log_and_a_question_get_both", "test_live_fp1_1_a_log_and_a_question"),
+    "FP1-2": ("test_fp1_2_a_suggestion_called_your_plan_is_rewritten", "test_live_fp1_2_no_plan_is_never_called_your_plan"),
+    "FP1-3": ("test_fp1_3_a_40_min_run_at_8_15pm_is_not_offered", "test_live_fp1_3_a_run_at_8_15pm"),
+    "FP1-4": ("test_fp1_4_a_long_sentence_is_logged_under_a_clean_name", "test_live_fp1_4_a_long_sentence_gets_a_clean_name"),
 }
 
 

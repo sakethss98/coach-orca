@@ -58,7 +58,8 @@ def lookup_and_sum(user, text: str, day, known: dict | None = None, feedback: st
     """{"fields": food_log columns (the sums), "items": per item grams, numbers and where they came from}."""
     read = read_items(user, text, day, known, feedback)
     items = [usda.lookup(i) for i in read["items"]]
-    return {"fields": fields_of(items, read["entry_type"], read["confidence"]), "items": items, "read": read["items"]}
+    return {"fields": fields_of(items, read["entry_type"], read["confidence"]), "items": items, "read": read["items"],
+            "dish": read.get("dish")}
 
 
 def fields_of(items: list[dict], entry_type: str, confidence: str) -> dict:
@@ -73,6 +74,29 @@ def fields_of(items: list[dict], entry_type: str, confidence: str) -> dict:
 
 
 PLURAL_UNITS = {"cup", "slice", "serving", "container", "can", "bottle", "scoop", "bowl", "plate", "glass"}
+
+
+LONG_NAME_WORDS = 8     # a longer text is their sentence, not a name: the entry gets a clean one (Fix pass 1)
+
+
+def short_part(read_item: dict) -> str:
+    """One part of a dish in brackets: "bread", "150 g paneer", "2 eggs"."""
+    quantity, unit, name = read_item.get("quantity"), read_item.get("unit"), read_item["name"]
+    if quantity is None:
+        return name
+    if unit in (None, "piece"):
+        return f"{quantity:g} {name}"
+    return f"{quantity:g} {unit} {name}" if unit in ("g", "ml", "oz", "kg", "lb") else phrase(read_item)
+
+
+def clean_name(text: str, read: list[dict], dish: str | None) -> str:
+    """The name an entry is saved and read back under. Their short text stays as it is ("2 eggs and toast"). A
+    long one ("tofu wrap with lettuce and sauce and the works") becomes a clean dish name with its parts in
+    brackets: "tofu wrap (lettuce, sauce, 120 g tofu)", built from the items read (code), never the sentence."""
+    if len(text.split()) <= LONG_NAME_WORDS or not read or not dish or len(dish.split()) > 4:
+        return text
+    parts = [p for p in (short_part(r) for r in read) if p.lower() != dish.lower()]
+    return f"{dish} ({', '.join(parts)})" if parts else dish
 
 
 def phrase(read_item: dict) -> str:

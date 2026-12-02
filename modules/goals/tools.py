@@ -368,6 +368,26 @@ def _why_lighter(error: str) -> str:
     return "To keep the week safe"
 
 
+def _too_late_today(t, template, p, key: tuple[str, str], amount, words: str) -> str | None:
+    """The code text when a session added today wouldn't fit before bed, else None."""
+    import today as today_
+    from modules.training.baseline import evening_check
+    from programs.validate import minutes_of
+    snap = today_.snapshot(t.user, t.now, t.use_fixtures, allow_stale=True)
+    minutes = minutes_of({"discipline": key[0], "type": key[1], "amount": amount}, template, p)
+    if not snap["window"]:
+        return f"There's no time left today for {words}, so nothing changed."
+    if not snap.get("evening") or not minutes:
+        return None
+    st = template.session_type(key[0], key[1])
+    found = evening_check([{"workout_type": "other", "duration_min": round(minutes)}], snap["window"], snap["evening"],
+                          t.day, words, hard=bool(st and (st.hard or st.intensity >= 4)))
+    if "too_late_for" not in found:
+        return None
+    tomorrow = f" Tomorrow at {found['tomorrow'].split(' for ')[0]} would work." if found.get("tomorrow") else ""
+    return f"It's too close to bedtime for {words} today, so nothing changed.{tomorrow}"
+
+
 def _offer_extra(t, goal, template, days, p, on: date, key: tuple[str, str], amount) -> tuple[str, dict]:
     """A session that takes the week past their usual days a week: offered as good news toward their goal, for that
     week only (their days a week don't change), and kept easy. The safety rules pick what it can be: on a
@@ -403,6 +423,10 @@ def _offer_extra(t, goal, template, days, p, on: date, key: tuple[str, str], amo
         return _sent({"changed": False}, f"I can't fit an extra session there: {service._plain_error(error)} "
                                          "Nothing changed.")
     words = _extra_words(template, k, amt)
+    if on == t.day:                       # today: only if it still fits before bed (BUG-10)
+        late = _too_late_today(t, template, p, k, amt, words)
+        if late:
+            return _sent({"changed": False}, late)
     if reason is None and first_errors:
         reason = _why_lighter(first_errors[0])
     week = next(d for d in trial if d["date"] == on)["week"]

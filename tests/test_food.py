@@ -29,7 +29,7 @@ def test_no_food_logged_gives_zero_entries():
 
 def test_no_food_day_plans_normally():
     # Food is left out of the decision: a hard plan on a good day is not capped.
-    proposed = plan("HIIT", 5, "06:00-06:40", 40)
+    proposed = plan("HIIT", 5, "06:30-07:10", 40)                    # at the window's start (code's time)
     final, overrides = policy_check(proposed, ctx(readiness=88, recent_food=[]))
     assert final == proposed
     assert overrides == []
@@ -57,7 +57,7 @@ def test_stated_numbers_replace_the_estimate_and_are_recorded(user, fake_llm):
     assert (row["est_calories"], row["est_carbs_g"], row["est_protein_g"]) == (30, 9, 20)
     assert user_numbers(row) == {"est_calories", "est_carbs_g"}
     assert "calories = 30, carbs_g = 9" in fake_llm.calls[-1][1]                 # the estimate is told
-    assert confirm_entry(row) == "Logged poppi soda: 30 kcal, 9 g carbs (your numbers); about 20 g protein."
+    assert confirm_entry(row) == "Logged: poppi soda. 30 kcal, 9 g carbs (your numbers); ~20 g protein."
 
 
 def test_numbers_only_edit_changes_the_same_row_without_a_new_estimate(user, fake_llm):

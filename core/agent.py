@@ -19,14 +19,14 @@ import json
 import logging
 import re
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from connectors.health import Health
-from core import changes, changesets, chat_sessions, citations, classifier, db, memory, models, reply_rules, score
+from core import changes, changesets, chat_sessions, citations, classifier, db, freshness, memory, models, reply_rules, score
 from core import skills as skill_files
 from core.config import CONSULT_TTL_MIN
 from core.day import day_of
@@ -97,6 +97,7 @@ class AgentState(MessagesState):
     code_reply: bool        # this turn's reply was built by code (greeting, confirmation): no reply rules
     categories: list[str]   # this turn's skills (core/classifier.py), or ["other"]
     decide_change: str | None  # "yes" / "no": a bare answer to the coach's "I'll <change>. OK?" (code applies it)
+    fresh: dict | None      # a data question: the wearable refetched if stale, for the reply's lines (core/freshness)
 
 
 def all_tools() -> list:
@@ -190,7 +191,7 @@ def ingest(state: AgentState, config) -> dict:
     message = _text(state["messages"][-1].content)
     first_message = sum(isinstance(m, HumanMessage) for m in state["messages"]) == 1
     previous = chat_sessions.previous_question(t.user, t.session_id, t.now) if t.session_id and first_message else None
-    return {"greeting": bool(GREETING.match(message)), "expired_checkin": expired, "code_reply": False,
+    return {"greeting": bool(GREETING.match(message)), "expired_checkin": expired, "code_reply": False, "fresh": None,
             "confirm_previous": chat_sessions.needs_confirming(previous, message, t.now),
             "decide_change": _change_answer(t, state["messages"], message)}
 
@@ -329,7 +330,13 @@ def classify(state: AgentState, config) -> dict:
     if not categories:
         db.add_unclassified(t.user.id, t.now, message, route["reason"])
         categories = [skill_files.OTHER]
-    return {"categories": categories}
+    fresh = None
+    if categories != ["off_topic"] and freshness.wanted(message, categories):
+        try:                                   # never blocks the message: the agent then reads what is cached
+            fresh = freshness.before_answer(t.user, t.day, t.now, t.use_fixtures)
+        except Exception as e:
+            log.warning("Refreshing the wearable failed: %s", type(e).__name__)
+    return {"categories": categories, "fresh": fresh}
 
 
 def decline(state: AgentState, config) -> dict:
@@ -492,6 +499,20 @@ def _saved_something(turn_messages: list) -> bool:
     return saved
 
 
+def planned_days(user, day: date, ahead: int = 7) -> frozenset:
+    """Days from `day` with something saved to call "your plan": a planned workout, or a goal-program session.
+    Read after the turn's tools, so a plan made this turn counts."""
+    days = {date.fromisoformat(p["date"]) if isinstance(p["date"], str) else p["date"]
+            for p in db.plans_between(user.id, day, day + timedelta(days=ahead))}
+    if "goals" in user.enabled_modules:
+        from modules.goals import service
+        found = service.active(user)
+        if found:
+            days |= {d["date"] for d in found[2] if day <= d["date"] <= day + timedelta(days=ahead)
+                     and any(s.get("status") not in ("removed", "skipped") for s in d.get("sessions", []))}
+    return frozenset(days)
+
+
 def _turn_facts(turn_messages: list, messages: list) -> reply_rules.TurnFacts:
     """What this turn's tools settled: a log saved (and they asked nothing, and no write was refused), and the
     fueling plan's carb_load."""
@@ -597,8 +618,10 @@ def respond(state: AgentState, config) -> dict:
             text = reply_rules.own_line(citations.mark_urls(text, sources))   # no numbers: the plan has them
         return text
 
-    draft = guarded(draft)
-    facts = _turn_facts(turn_messages, state["messages"])
+    if not state.get("code_reply"):              # code's own text (a decided yes, a greeting) is sent as built
+        draft = guarded(draft)
+    facts = dataclasses.replace(_turn_facts(turn_messages, state["messages"]), today=t.day,
+                                plan_days=planned_days(t.user, t.day))
     offered = None if state.get("code_reply") else {
         tool.name for tool in turn_setup(t, state.get("categories") or [skill_files.OTHER])[0]}
 
@@ -669,10 +692,19 @@ def respond(state: AgentState, config) -> dict:
     if sources:     # a [n] stays only on a claim its passages state (else the sentence is the coach's own)
         reply = citations.check_markers(citations.mark_urls(reply, sources), sources, t.user.id)[0]
     reply = citations.finish(reply, sources, code_sources)   # clean [n] markers + the source lines, by code
-    data_lines = list(dict.fromkeys(m.artifact["source_line"] for m in turn_messages if isinstance(m, ToolMessage)
-                                    and isinstance(m.artifact, dict) and m.artifact.get("source_line")))
-    if data_lines:     # where food numbers came from ("Numbers: USDA FoodData Central (…)"), by code
-        reply = reply.rstrip() + "".join(f"\n{line}" for line in data_lines)
+    # Where food numbers came from stays stored (artifact and food_log.nutrition_json) and is shown only when they
+    # ask (food_source, Fix pass 1): no "Numbers: USDA…" line under every food reply.
+    results = []
+    for m in turn_messages:
+        if isinstance(m, ToolMessage) and m.name in freshness.HEALTH_TOOLS:
+            try:
+                results.append((m.name, json.loads(m.content)))
+            except (TypeError, ValueError):
+                pass
+    fresh_lines = [] if state.get("code_reply") else freshness.lines(
+        state.get("fresh"), their_text, reply, freshness.health_numbers(results), t.now, t.user.tz)
+    if fresh_lines:    # "as of", what changed, the sync hint or the evening-nap note, by code
+        reply = reply.rstrip() + "".join(f"\n{line}" for line in fresh_lines)
     if state.get("expired_checkin"):
         reply += f"\n{EXPIRED_CHECKIN}"
     return {"messages": [AIMessage(content=reply, id=final.id)]}   # same id: replaces the draft in the thread

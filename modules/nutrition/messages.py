@@ -85,16 +85,17 @@ def food_answer(text: str, items: list[dict], totals: dict) -> str:
 
 
 def confirm_entry(row: dict, time_stated: bool = False, verb: str = "Logged") -> str:
-    """One short line, e.g. "Logged poha at 8:05am: about 300 kcal, 10 g protein." Numbers they stated are
-    shown as theirs: "Updated poppi soda: 30 kcal, 9 g carbs, 3 g fiber (your numbers); about 0 g protein." """
+    """One short line, e.g. "Logged: poha at 8:05am. ~300 kcal, ~10 g protein." ("~" = an estimate; none when
+    every item was looked up). Numbers they stated are shown as theirs:
+    "Updated: poppi soda. 30 kcal, 9 g carbs, 3 g fiber (your numbers); ~0 g protein." """
     when = f" at {clock(row['timestamp'][11:16])}" if time_stated else ""
     theirs = set(json.loads(row.get("user_numbers_json") or "[]"))
     stated = [fmt.format(row[c]) for c, fmt in NUMBER_TEXT if c in theirs]
-    estimated = [fmt.format(row[c] or 0) for c, fmt in NUMBER_TEXT[:2] if c not in theirs]
-    about = "" if all_looked_up(items_of(row)) else "about "
+    about = "" if all_looked_up(items_of(row)) else "~"
+    estimated = [about + fmt.format(row[c] or 0) for c, fmt in NUMBER_TEXT[:2] if c not in theirs]
     parts = ([", ".join(stated) + " (your numbers)"] if stated else []) + (
-        [about + ", ".join(estimated)] if estimated else [])
-    return f"{verb} {row['raw_text']}{when}: {'; '.join(parts)}."
+        [", ".join(estimated)] if estimated else [])
+    return f"{verb}: {row['raw_text']}{when}. {'; '.join(parts)}."
 
 
 def _portions(portions: list[dict]) -> str:

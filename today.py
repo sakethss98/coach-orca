@@ -18,7 +18,7 @@ from core import db, memory
 from core.config import DAY_END_HOUR, DAY_START_HOUR, TZ
 from core.day import day_bounds, day_of
 from modules.nutrition.targets import daily_targets, nutrition_settings, recent_food, remaining
-from modules.training import activity
+from modules.training import activity, window
 from modules.training.baseline import compute_baseline, effective_band, food_totals
 
 DAILY_ACTIVITY_KEYS = ["activity_score", "steps", "active_calories", "high_activity_min", "medium_activity_min"]
@@ -44,10 +44,12 @@ def fetch_oura(user, day: date, use_fixtures: bool, now: datetime | None = None,
 def fetch_schedule(user, day: date, use_fixtures: bool) -> dict:
     calendar, source = fixture_calendar() if use_fixtures else calendar_for(user)
     sched = schedule_for(calendar, day, user.tz)
+    tomorrow = schedule_for(calendar, day + timedelta(days=1), user.tz)      # the same feed: no second fetch
     return {
         "busy": [[_hm(s), _hm(e), title] for s, e, title in sched["busy"]],
         "all_day": sched["all_day"],
         "free": [[_hm(s), _hm(e)] for s, e in sched["free"]],
+        "busy_tomorrow": [[_hm(s), _hm(e)] for s, e, _ in tomorrow["busy"]],
         "source": source,
     }
 
@@ -63,6 +65,30 @@ def window_now(schedule: dict, day: date, now: datetime) -> list[str] | None:
     busy = [(_at(day, s, tz), _at(day, e, tz)) for s, e, _ in schedule["busy"]]
     window = plan_window(busy, now, _at(day, f"{DAY_START_HOUR:02d}:00", tz), _at(day, f"{DAY_END_HOUR:02d}:00", tz))
     return [_hm(window[0]), _hm(window[1])] if window else None
+
+
+def evening_now(user, schedule: dict, day: date, now: datetime, raw_window: list[str] | None, oura: dict,
+                goals: dict) -> tuple[list[str] | None, dict | None]:
+    """(the plan window capped at bedtime minus the easy buffer, the evening facts the policy and today_call use).
+    "bound": the window ends at the evening limit or the day's end, not at a calendar event (only then does a
+    session have to fit whole, with its warm-up and margin; before an event the old clamp applies)."""
+    if raw_window is None:
+        return None, None
+    from core.score import usual_bedtime_of
+    tz = now.tzinfo
+    stated = (goals.get("schedule") or {}).get("bedtime")
+    bedtime, source = window.bedtime_of(stated, usual_bedtime_of(user, oura) if oura.get("history") else None)
+    start, raw_end = _at(day, raw_window[0], tz), _at(day, raw_window[1], tz)
+    ends = window.evening(day, now, raw_end, bedtime, tz)
+    event_starts = {s for s, _, _ in schedule["busy"]}
+    facts = {"bedtime": _hm(window.bedtime_at(day, bedtime, tz)), "bedtime_from": source,
+             "easy_end": _hm(ends["easy"]), "hard_end": _hm(ends["hard"]) if ends["hard"] > start else None,
+             "bound": raw_window[1] not in event_starts or ends["easy"] < raw_end,
+             "hard_bound": ends["hard"] < raw_end or raw_window[1] not in event_starts,
+             "busy_tomorrow": schedule.get("busy_tomorrow", [])}
+    if ends["easy"] <= start:
+        return None, facts
+    return [raw_window[0], _hm(ends["easy"])], facts
 
 
 def _public(item: dict) -> dict:
@@ -133,11 +159,13 @@ def day_context(user, day: date, now: datetime, oura: dict, schedule: dict, band
 
     food_today = food_on(user, day)
     totals = {"yesterday": food_totals(food_on(user, day - timedelta(days=1))), "today": food_totals(food_today)}
+    capped, evening = evening_now(user, schedule, day, now, window_now(schedule, day, now), oura, goals)
     targets = daily_targets(oura["body"], nutrition_settings(user))
 
     return {
         "now": _hm(now),
-        "window": window_now(schedule, day, now),
+        "window": capped,
+        "evening": evening,
         "activity_today": [_public(i) for i in today_items],
         "activity_yesterday": [_public(i) for i in yesterday_items],
         "worked_out_today": activity.worked_out(today_items, band, rules),

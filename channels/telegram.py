@@ -7,13 +7,14 @@ a webhook on the host). Slow work (Oura, calendar, OpenAI, SQLite) runs in async
 import asyncio
 import logging
 import traceback
+from datetime import datetime, timezone
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Update
+from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Update
 from telegram.constants import ParseMode
-from telegram.ext import Application, ContextTypes, MessageHandler, filters
+from telegram.ext import Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters
 
 from channels.base import Audio, Button, Inbound, receive
-from core import alerts, citations
+from core import alerts, citations, commands
 from core.coach import Coach
 from core.config import env, redact
 
@@ -55,10 +56,19 @@ class TelegramChannel:
         self.bot = bot
 
     async def send(self, address: str, text: str, buttons: list[Button] | None = None) -> None:
-        markup = InlineKeyboardMarkup([[InlineKeyboardButton(b.label, callback_data=b.data) for b in buttons]]) \
-            if buttons else None
+        markup = InlineKeyboardMarkup(keyboard(buttons)) if buttons else None
         await self.bot.send_message(chat_id=int(address), text=html(text), parse_mode=ParseMode.HTML,
                                     link_preview_options=LinkPreviewOptions(is_disabled=True), reply_markup=markup)
+
+
+def keyboard(buttons: list[Button]) -> list[list[InlineKeyboardButton]]:
+    """One row for up to two buttons, else rows of two."""
+    keys = [InlineKeyboardButton(b.label, callback_data=b.data[:64]) for b in buttons]
+    return [keys] if len(keys) <= 2 else [keys[i:i + 2] for i in range(0, len(keys), 2)]
+
+
+# The menu Telegram shows next to the text box (set at start). /connect, /status and /crash still work, unlisted.
+MENU = [("start", "set up or see your details")] + commands.MENU
 
 
 AUDIO_TYPES = {"audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/m4a": "m4a",
@@ -88,9 +98,28 @@ def inbound(update: Update) -> Inbound:
                    first_name=update.effective_user.first_name if update.effective_user else None)
 
 
+def pressed(update: Update) -> Inbound:
+    """A button press reads like their typed words: the button's data is the text."""
+    query = update.callback_query
+    return Inbound(channel="telegram", address=str(update.effective_chat.id), message_id=f"cb:{query.id}",
+                   sent_at=datetime.now(timezone.utc), text=query.data,          # the press time, not the message's
+                   first_name=update.effective_user.first_name if update.effective_user else None)
+
+
 def make_handlers(coach: Coach, status=None):
     async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await receive(coach, TelegramChannel(context.bot), inbound(update), status)
+
+    async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Answer Telegram (the spinner stops), take the buttons off that message so it can't be pressed twice,
+        then handle the press like their typed words."""
+        query = update.callback_query
+        await query.answer()
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception as error:                     # an old message may no longer be editable: not fatal
+            logger.info("couldn't remove the buttons (%s)", type(error).__name__)
+        await receive(coach, TelegramChannel(context.bot), pressed(update), status)
 
     async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Errors outside receive() (it handles its own): logged and sent to the admin."""
@@ -99,20 +128,26 @@ def make_handlers(coach: Coach, status=None):
                      "".join(traceback.format_exception(type(error), error, error.__traceback__)))
         await asyncio.to_thread(alerts.exception, error, "the Telegram handler")
 
-    return on_message, on_error
+    return on_message, on_button, on_error
 
 
 def build_application(coach: Coach, status=None, webhook: bool = False) -> Application:
     """The bot with its handler. Private chats only; receive() resolves the sender to a known user and ignores
     everyone else (an unknown chat can only join with "/start <invite code>", scripts/invite.py). With `webhook`,
     updates come from server.py's endpoint (no polling Updater)."""
-    on_message, on_error = make_handlers(coach, status)
+    on_message, on_button, on_error = make_handlers(coach, status)
     private = filters.ChatType.PRIVATE
-    builder = Application.builder().token(env("TELEGRAM_BOT_TOKEN"))
+
+    async def post_init(app: Application) -> None:
+        await app.bot.set_my_commands([BotCommand(name, what) for name, what in MENU])
+
+    builder = Application.builder().token(env("TELEGRAM_BOT_TOKEN")).post_init(post_init)
     if webhook:
         builder = builder.updater(None)
     application = builder.build()
-    # Text (commands included), voice notes and audio files: receive() sorts them out, the same for every channel.
-    application.add_handler(MessageHandler((filters.TEXT | filters.VOICE | filters.AUDIO) & private, on_message))
+    # Every private message (text and commands, voice notes, audio, and photos, stickers or files, which get a short
+    # "text and voice notes" answer) and every button press go to receive(), the same for every channel.
+    application.add_handler(MessageHandler(private & ~filters.StatusUpdate.ALL, on_message))
+    application.add_handler(CallbackQueryHandler(on_button))
     application.add_error_handler(on_error)
     return application

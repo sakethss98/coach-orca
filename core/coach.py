@@ -3,15 +3,16 @@
 Every message is logged to the user's chat session (core/chat_sessions.py); text goes to the agent
 (core/agent.py) on that session's thread, and so does a voice note's transcript (marked source=voice). Messages the coach sends first (scheduled jobs: `handle_event`) go
 into the same session and thread, so their answer is read with the coach's message in view.
-Commands: /start, /help, /connect, and /status (the admin only).
+Commands: core/commands.py (the menu), /connect, and /status and /crash (the admin only).
 """
 from datetime import datetime
 
 from langchain_core.messages import AIMessage, HumanMessage
 
 from connectors.oura import latest_day, load_fixtures
-from core import chat_sessions, voice
+from core import chat_sessions, commands, voice
 from core.agent import build_agent
+from core.replies import Reply
 from core.tools import CORE_HELP
 from modules.registry import enabled_modules
 
@@ -82,19 +83,43 @@ class Coach:
             return fixed("nothing heard", NOT_HEARD)
         return self.handle_text(user, text, msg_time, source="voice")
 
-    def handle_command(self, user, command: str, msg_time: datetime, status=None) -> str | None:
-        """The reply to a command, or None for one this user may not use (/status is the admin's only)."""
-        if command in ADMIN_ONLY and not is_admin(user):
-            return None
+    def handle_command(self, user, command: str, msg_time: datetime, status=None, args: str = "") -> Reply:
+        """The reply to a command (core/commands.py), answered by code. A command the menu doesn't have, and
+        /status or /crash from anyone but the admin, gets the menu."""
+        if command not in commands.COMMANDS and not (command in ADMIN_ONLY and is_admin(user)):
+            reply = commands.unknown(command)
+            return self._command_exchange(user, msg_time, command, args, lambda now: reply)
         if command == "crash":
             raise RuntimeError("forced by /crash (the alert test)")
-        if command == "status":
-            reply = status() if status else "Status is only available in the running server."
-        elif command == "connect":
-            reply = CONNECT
-        else:
-            reply = START if command == "start" else help_text(user)
-        return self._exchange(user, msg_time, f"/{command}", lambda session, now: reply)
+        if command == "delete":
+            now = self.clock(user, msg_time)
+            reply, deleted = commands.delete_reply(user, args, now, is_admin(user),
+                                                   getattr(self.agent, "checkpointer", None))
+            if deleted:
+                return reply                      # nothing is logged: there is no one to log it for any more
+            return self._command_exchange(user, msg_time, command, args, lambda now: reply)
+        builders = {
+            "status": lambda now: Reply(status() if status else "Status is only available in the running server."),
+            "connect": lambda now: Reply(CONNECT),
+            "start": lambda now: Reply(START),
+            "help": lambda now: Reply(help_text(user)),
+            "today": lambda now: Reply(commands.today_text(user, now, self.use_fixtures)),
+            "plan": lambda now: commands.plan_reply(user, now, self.use_fixtures),
+            "goals": lambda now: commands.goals_reply(user, now, self.use_fixtures),
+            "memory": lambda now: Reply(commands.memory_text(user, now)),
+            "settings": lambda now: commands.settings_reply(user, self.use_fixtures),
+        }
+        return self._command_exchange(user, msg_time, command, args, builders[command])
+
+    def _command_exchange(self, user, msg_time: datetime, command: str, args: str, build) -> Reply:
+        """Log the command and its reply in their chat session, like any message (buttons aren't logged)."""
+        built = {}
+
+        def reply_for(session, now):
+            built["reply"] = build(now)
+            return built["reply"].text
+        self._exchange(user, msg_time, f"/{command}" + (f" {args}" if args else ""), reply_for)
+        return built["reply"]
 
     def handle_event(self, user, text: str, at: datetime) -> None:
         """A message the coach sends first (built by code): logged in their chat session and added to that
@@ -116,4 +141,5 @@ def is_admin(user) -> bool:
 def help_text(user) -> str:
     """What I can do, from the user's enabled modules, in plain words."""
     lines = [line for module in enabled_modules(user) for line in module.help_lines()] + CORE_HELP
-    return "Just message me in plain words:\n" + "\n".join(f"- {line}" for line in lines)
+    return ("Just message me in plain words:\n" + "\n".join(f"- {line}" for line in lines)
+            + "\n\nOr use the menu:\n" + commands.menu_lines())

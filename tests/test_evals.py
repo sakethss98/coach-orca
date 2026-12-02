@@ -79,8 +79,8 @@ def test_source_lines_for_markers_and_usda():
     assert checks.source_lines(turn(cited))[0] == "yes"
     assert checks.source_lines(turn("Carbs help [1]."))[0] == "no"
     usda = [result("food_facts", json.dumps({"from_usda": True}), {"verbatim": "x", "source_line": "Numbers: USDA FoodData Central (Olive oil)"})]
-    assert checks.source_lines(turn("x", usda))[0] == "no"
-    assert checks.source_lines(turn("x\nNumbers: USDA FoodData Central (Olive oil)", usda))[0] == "yes"
+    assert checks.source_lines(turn("x", usda))[0] == "yes"                    # Fix pass 1: shown only when asked
+    assert checks.source_lines(turn("x\nNumbers: USDA FoodData Central (Olive oil)", usda))[0] == "no"
     assert checks.source_lines(turn("Fine."))[0] == "n/a"
 
 

@@ -7,7 +7,7 @@ examples:
   - "correction, it's 30 cal"
   - "I did 49 min HIIT at 10:37"
   - "no, it was 2 eggs and a banana"
-tools: [log_food, edit_food, remove_food, list_food, correct_log, mark_done, add_manual_workout, refresh_health, get_today]
+tools: [log_food, edit_food, remove_food, list_food, correct_log, mark_done, add_manual_workout, refresh_health, get_today, food_source]
 sources: [food log, oura, plans]
 rubric:
   - {check: "A food or workout tool ran (log_food, edit_food, remove_food, list_food, correct_log, mark_done, add_manual_workout, refresh_health)", by: code, id: tools_called, any: [log_food, edit_food, remove_food, list_food, correct_log, mark_done, add_manual_workout, refresh_health]}

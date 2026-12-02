@@ -234,7 +234,7 @@ def _today_call(t, snap: dict, messages: list) -> dict:
         program = service.today_request(t.user, t.day)
     return today_call(snap["band"]["band"], snap["oura"]["today"]["readiness_score"],
                       snap["goals"]["schedule"]["readiness_floor"], t.day.weekday(), snap["window"], program,
-                      DEFAULT_MINUTES)
+                      DEFAULT_MINUTES, snap.get("evening"), t.day)
 
 
 @access(READ)

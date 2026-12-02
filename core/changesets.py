@@ -166,11 +166,13 @@ def correct(t, fixes: list[dict], add_food: list[str], message: str) -> dict:
             text = (fix.get("new_text") or row["raw_text"]).strip()
             stated = {c: row[c] for c in food.user_numbers(row)} | given if not fix.get("new_text") else given
             found = food.lookup_and_sum(t.user, text, datetime.fromisoformat(row["timestamp"]).date(), stated)
+            text = food.clean_name(text, found["read"], found.get("dish"))
             ops.append({"op": "update", "table": table, "id": row["id"], "item": item["id"],
                         "fields": {"raw_text": text, **_food_fields(found, stated),
                                    "updated_at": t.now.isoformat(timespec="seconds")}})
         for text in add_food:
             found = food.lookup_and_sum(t.user, text, when.date())
+            text = food.clean_name(text, found["read"], found.get("dish"))
             ops.append({"op": "insert", "table": "food_log", "row": {
                 "timestamp": when.isoformat(timespec="seconds"), "raw_text": text.strip(), **_food_fields(found, {}),
                 "logged_at": t.now.isoformat(timespec="seconds")}})

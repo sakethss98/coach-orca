@@ -19,7 +19,7 @@ You get a JSON block with:
 Fill in:
 - workout_type: HIIT, easy_run, long_run, strength, walk, mobility, or rest.
 - intensity: 1 (very easy) to 5 (all-out).
-- time_slot: "HH:MM-HH:MM", starting now (or a bit later if they just ate) and ending before `free_until` ends. "none" for rest.
+- time_slot: "HH:MM-HH:MM" starting now ("none" for rest). Code sets the real start and end (now, and before bedtime), so never mention a clock time in why or the food lines.
 - duration_min: minutes, must fit (for several parts: the total).
 - blocks: only when `requested` has several parts (e.g. a 20-min easy run, then 30 min of strength): each part with workout_type, intensity and duration_min, in their order. Otherwise []. A warm-up or cool-down is part of the workout, never a separate block.
 - why: ONE plain sentence, at most 1-2 key numbers. Example: "Your readiness is 82 and HRV is above your usual, so it's a good day to push."

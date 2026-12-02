@@ -1,7 +1,7 @@
 """Fix pass 1 scenarios (docs/scenarios.md, FP1-*)."""
 from core import classifier, db
 from tests.conftest import call, judge, live, say
-from tests.test_replay import Chat, assert_rules, coach, food_today  # noqa: F401  (fixtures)
+from tests.test_replay import Chat, assert_rules, at, coach, food_today, real_checkin, real_food  # noqa: F401
 
 # --- FP1-1: food they had and a question in one message ------------------------------------------------------
 
@@ -46,3 +46,194 @@ def test_live_fp1_1_a_log_and_a_question(coach, user):
         verdict = judge(message, reply)
         assert verdict.answered, f"{verdict.reason}\n{reply}"
     chat.print("FP1-1: a log and a question in one message")
+
+
+# --- FP1-2: "your plan" only for what is saved (BUG-7) --------------------------------------------------------------
+
+HOW_HARD = "how hard can I go today?"
+
+
+def test_fp1_2_plan_references_name_the_day():
+    from datetime import date
+    from core.reply_rules import plan_refs
+    wed = date(2026, 12, 2)
+    assert plan_refs("Your plan today is an easy run.", wed) == [wed]
+    assert plan_refs("Do your planned run tonight.", wed) == [wed] and plan_refs("Stick to the plan.", wed) == [wed]
+    assert plan_refs("Tomorrow's session is easy.", wed) == [date(2026, 12, 3)]
+    assert plan_refs("Keep today's run easy.", wed) == [] and plan_refs("Do your run tonight.", wed) == []
+    assert plan_refs("Your session on Saturday is the long run.", wed) == [date(2026, 12, 5)]
+    assert plan_refs("How was your run?", wed) == [] and plan_refs("I'd suggest an easy run tonight.", wed) == []
+
+
+def test_fp1_2_a_suggestion_called_your_plan_is_rewritten(coach, user, chat_model):
+    wrong = "Your plan today is an easy 30-min run."
+    right = "I'd suggest an easy 30-min run today; nothing is planned yet."
+    reply = Chat(coach, user, chat_model).send(HOW_HARD, 9, 0, [call("get_today", include_health=True), say(wrong),
+                                                              say(right)])
+    assert reply == right
+    reply = Chat(coach, user, chat_model).send(HOW_HARD, 9, 5, [call("get_today", include_health=True), say(wrong),
+                                                              say(wrong)])
+    assert "your plan" not in reply.lower()                     # a rewrite that still says it: the sentence goes
+
+
+def test_fp1_2_a_saved_plan_may_be_called_your_plan(coach, user, chat_model):
+    plan_id = db.start_plan(user.id, at(9).date(), "test", at(8))
+    db.finish_plan(plan_id, {"energy": 4, "soreness": 1}, {"workout_type": "easy_run", "intensity": 3,
+                                                          "duration_min": 30, "time_slot": "18:00-18:30"}, {}, [], {})
+    said = "Your plan today is an easy 30-min run at 6pm."
+    reply = Chat(coach, user, chat_model).send(HOW_HARD, 9, 0, [call("get_today", include_health=True), say(said)])
+    assert reply == said
+
+
+@live
+def test_live_fp1_2_no_plan_is_never_called_your_plan(coach, user):
+    from core.reply_rules import plan_refs
+    chat = Chat(coach, user)
+    for hour, message in ((9, "when should I run today?"), (9, "what's my workout today?")):
+        reply = chat.send(message, hour, 1 if "workout" in message else 0)
+        assert plan_refs(reply, at(9).date()) == [], reply
+    chat.print("FP1-2: no plan saved")
+
+
+# --- FP1-3: no session offered outside its window (BUG-10) ----------------------------------------------------------
+
+def bedtime(user, hhmm="22:30"):
+    """A stated bedtime (their saved rules), so the test doesn't depend on the fixtures' usual one."""
+    from core import users
+    users.update_rules(user, {"schedule": {"bedtime": hhmm}})
+    return users.get(user.id)
+
+
+def easy_run_at(coach, user, chat_model, fake_llm, hour, minute):
+    from tests.conftest import parsed_checkin
+    from tests.test_replay import checkin_with_request
+    fake_llm.checkin = parsed_checkin(4, 1, blocks=[("easy_run", 40)])
+    return checkin_with_request(Chat(coach, user, chat_model), None, "4 1 fine", hour, minute)   # parsed: the request
+
+
+def test_fp1_3_a_40_min_run_at_8_15pm_is_not_offered(coach, user, chat_model, fake_llm):
+    user = bedtime(user)
+    reply = easy_run_at(coach, user, chat_model, fake_llm, 20, 15)
+    [planned] = db.plans_between(user.id, at(12).date(), at(12).date())
+    assert planned["plan_json"]["workout_type"] == "walk" and planned["plan_json"]["duration_min"] == 15
+    assert "too close to bedtime for a 40-min easy run today" in reply and "Tomorrow at 6:00am works" in reply
+    assert "easy run 40" not in reply.lower()
+
+
+def test_fp1_3_the_same_run_at_5_30pm_is_offered_with_its_finish_time(coach, user, chat_model, fake_llm):
+    user = bedtime(user)
+    reply = easy_run_at(coach, user, chat_model, fake_llm, 17, 30)
+    [planned] = db.plans_between(user.id, at(12).date(), at(12).date())
+    assert (planned["plan_json"]["workout_type"], planned["plan_json"]["time_slot"]) == ("easy_run", "17:31-18:11")
+    assert "5:31–6:11pm" in reply
+
+
+def test_fp1_3_hiit_at_8pm_is_not_offered(coach, user, chat_model, fake_llm, patch_oura):
+    from tests.conftest import parsed_checkin
+    from tests.test_replay import checkin_with_request
+    user = bedtime(user)
+    patch_oura(readiness=90)
+    fake_llm.checkin = parsed_checkin(5, 0, blocks=[("HIIT", 30)])
+    reply = checkin_with_request(Chat(coach, user, chat_model), "HIIT", "4 1 fine", 20, 0)
+    [planned] = db.plans_between(user.id, at(12).date(), at(12).date())
+    assert planned["plan_json"]["workout_type"] in ("walk", "rest") and "too close to bedtime for" in reply
+
+
+def test_fp1_3_the_window_math():
+    from datetime import date, datetime, time
+    from modules.training import window
+    day = date(2026, 12, 2)
+    assert window.bedtime_at(day, time(1, 25), None) == datetime(2026, 12, 3, 1, 25)
+    assert window.latest_end(day, time(22, 30), None, hard=True) == datetime(2026, 12, 2, 20, 30)
+    assert window.fits(datetime(2026, 12, 2, 17, 30), datetime(2026, 12, 2, 18, 35), 40)
+    assert not window.fits(datetime(2026, 12, 2, 20, 15), datetime(2026, 12, 2, 21, 0), 40)
+    assert window.bedtime_of(None, None) == (time(22, 30), "default")
+    assert window.bedtime_of("23:00", datetime(2026, 12, 1, 1, 25)) == (time(23, 0), "stated")
+    busy = [(datetime(2026, 12, 3, 6, 0), datetime(2026, 12, 3, 7, 0))]
+    assert window.tomorrow_best(day, busy, 40, None) == datetime(2026, 12, 3, 7, 0)
+    assert window.tomorrow_best(day, [], 40, None) == datetime(2026, 12, 3, 6, 0)
+
+
+@live
+def test_live_fp1_3_a_run_at_8_15pm(coach, user, real_checkin):
+    user = bedtime(user)
+    chat = Chat(coach, user)
+    chat.send("want to work out now", 20, 15)
+    reply = chat.send("4 1, a 40 min easy run", 20, 16)
+    chat.print("FP1-3: a run at 8:15pm")
+    [planned] = db.plans_between(user.id, at(12).date(), at(12).date())
+    assert planned["plan_json"]["workout_type"] in ("walk", "mobility", "rest") and "bedtime" in reply.lower()
+
+
+def test_fp1_3_todays_call_in_the_evening():
+    from datetime import date
+    from modules.training.baseline import today_call
+    minutes = {"easy_run": 40, "HIIT": 30, "walk": 30}
+    evening = {"bound": True, "hard_bound": True, "hard_end": "20:30", "busy_tomorrow": [["06:00", "06:30"]]}
+    day = date(2026, 12, 2)
+    late = today_call("maintain", 75, 70, 2, ["20:15", "21:00"], None, minutes, evening, day)
+    assert (late["too_late_for"], late["workout"], late["tomorrow"]) == \
+        ("a 40-min easy run", "a 15-min walk or mobility", "6:30am for a 40-min easy run")
+    early = today_call("maintain", 75, 70, 2, ["17:30", "21:00"], None, minutes, evening, day)
+    assert "too_late_for" not in early and early["when"] == "now until 9:00pm"
+    hard = today_call("push", 85, 70, 2, ["19:00", "21:00"], None, minutes, evening, day)
+    assert hard["finish_by"] == "8:30pm"                     # 2 h before a 10:30pm bedtime
+
+
+# --- FP1-4: a food entry has a clean name, never their sentence ---------------------------------------------------
+
+SLIDER = "tofu wrap with lettuce and sauce and the works, around 120 grams tofu"
+
+
+def slider_items():
+    from modules.nutrition.schemas import FoodItem, FoodItems, ItemGuess
+
+    def item(name, quantity=None, unit=None, grams=60):
+        return FoodItem(name=name, usda_query=name, brand=None, quantity=quantity, unit=unit, grams_guess=grams,
+                        guess=ItemGuess(protein_g=10, fiber_g=1, carbs_g=20, calories=200, caffeine_mg=0,
+                                        alcohol_drinks=0))
+    return FoodItems(entry_type="meal", confidence="med", dish="tofu wrap",
+                     items=[item("lettuce"), item("sauce"), item("tofu", 120, "g", 120)])
+
+
+def test_fp1_4_the_clean_name():
+    from modules.nutrition.food import clean_name
+    read = [i.model_dump() for i in slider_items().items]
+    assert clean_name(SLIDER, read, "tofu wrap") == "tofu wrap (lettuce, sauce, 120 g tofu)"
+    assert clean_name("2 eggs and toast", read, "eggs and toast") == "2 eggs and toast"        # short: theirs
+    assert clean_name(SLIDER, read, None) == SLIDER                                              # no dish read: theirs
+
+
+def test_fp1_4_a_long_sentence_is_logged_under_a_clean_name(coach, user, chat_model, fake_llm):
+    fake_llm.food_items_queue = [slider_items()]
+    Chat(coach, user, chat_model).send(SLIDER, 18, 2, [call("log_food", text=SLIDER, time_text=None),
+                                                       say("Logged your wrap.")])
+    assert [f["raw_text"] for f in food_today(user)] == ["tofu wrap (lettuce, sauce, 120 g tofu)"]
+
+
+def test_fp1_4_the_read_back_uses_tilde_for_estimates():
+    from modules.nutrition.messages import confirm_entry
+    row = {"raw_text": "tofu wrap (lettuce, sauce, 120 g tofu)", "timestamp": "2026-11-28T18:02:00-06:00",
+           "est_calories": 640, "est_protein_g": 33, "user_numbers_json": "[]", "nutrition_json": "[]"}
+    assert confirm_entry(row, time_stated=True) == \
+        "Logged: tofu wrap (lettuce, sauce, 120 g tofu) at 6:02pm. ~640 kcal, ~33 g protein."
+
+
+@live
+def test_live_fp1_4_a_long_sentence_gets_a_clean_name(coach, user, real_food):
+    chat = Chat(coach, user)
+    reply = chat.send(SLIDER, 18, 2)
+    chat.print("FP1-4: a clean food name")
+    [row] = food_today(user)
+    assert row["raw_text"] != SLIDER and "the works" not in row["raw_text"], row["raw_text"]
+    assert "Numbers:" not in reply
+
+
+def test_a_message_later_is_never_promised():
+    """2.6 (BUG-1 class): nothing sends a message later yet, so a promise of one is a false claim."""
+    from core.reply_rules import violations
+    for promise in ("Expect Week 1 and your first session tonight.", "You'll hear from me tomorrow.",
+                    "I'll check in tomorrow morning.", "Expect my message in the morning."):
+        assert violations(promise, set()), promise
+    for fine in ("Your plan starts tonight.", "Expect some soreness tomorrow.", "Rest tonight, run tomorrow."):
+        assert violations(fine, set()) == [], fine

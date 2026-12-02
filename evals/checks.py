@@ -122,8 +122,8 @@ PLAN_TOOLS_WITH_AMOUNTS = {"fueling_plan", "save_body_weight"}      # core/agent
 
 
 def source_lines(t: Turn, **_):
-    """Next to a code-built plan, no [n] at all (G-4); otherwise each [n] has its Source line, and a USDA lookup
-    its Numbers line."""
+    """Next to a code-built plan, no [n] at all (G-4); otherwise each [n] has its Source line. A USDA source shows
+    only when they asked for it (food_source, Fix pass 1): never a "Numbers: USDA" line under a food reply."""
     body = "\n".join(line for line in t.reply.splitlines() if not CODE_LINE.match(line.strip()))
     markers = sorted(set(re.findall(r"\[(\d+)\]", body)))
     beside_plan = any(r["name"] in PLAN_TOOLS_WITH_AMOUNTS and isinstance(r.get("artifact"), dict)
@@ -132,13 +132,13 @@ def source_lines(t: Turn, **_):
         return "no", f"[n] marker(s) {markers} next to a code-built plan"
     usda = any(isinstance(r.get("artifact"), dict) and r["artifact"].get("source_line") for r in t.tool_results) \
         or '"from_usda": true' in t.tool_text()
-    if not markers and not usda:
-        return "n/a", "no [n] marker and nothing from USDA"
+    if usda and "Numbers: USDA FoodData Central" in t.reply and "food_source" not in t.tools:
+        return "no", "a USDA source line they didn't ask for"
+    if not markers:
+        return ("yes", "no source line they didn't ask for") if usda else ("n/a", "no [n] marker and nothing from USDA")
     # citations.finish numbers the lines ("Source [2]: …") when there are several or an Amounts line; else "Source: …"
     missing = [n for n in markers if not re.search(rf"^Source(?: \[{n}\])?: .*https?://", t.reply, re.M)]
-    if usda and "Numbers: USDA FoodData Central" not in t.reply:
-        missing.append("the USDA FoodData Central line")
-    return ("no", f"missing: {missing}") if missing else ("yes", "every marker and lookup has its line")
+    return ("no", f"missing: {missing}") if missing else ("yes", "every marker has its line")
 
 
 def no_ids(t: Turn, **_):

@@ -14,3 +14,4 @@ For the entry:
 - entry_type: meal, snack, drink, or supplement. Pick the closest one.
 - You may get numbers they stated (e.g. calories = 30, carbs_g = 9). Code uses them exactly; keep your guesses consistent with them.
 - confidence: "high" when items and amounts are clear, "med" when amounts are guessed, "low" when the text is vague.
+- dish: the whole entry as a short clean name, 1-4 words, as a menu would say it ("tofu wrap", "poha and chai", "protein shake"). Never copy their sentence or filler words ("with everything", "I just had").

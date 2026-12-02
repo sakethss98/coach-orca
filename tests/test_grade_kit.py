@@ -2,7 +2,7 @@
 from core import models
 from evals import grading
 
-ITEMS = [{"id": "real-01", "message": "had a paneer slider", "at": "19:02", "source": "voice", "history": []},
+ITEMS = [{"id": "real-01", "message": "had a tofu wrap", "at": "19:02", "source": "voice", "history": []},
          {"id": "G-1", "case": {"turns": [{"text": "dinner ideas", "at": "18:00"},
                                           {"text": "make it higher protein", "at": "18:02"}]}}]
 

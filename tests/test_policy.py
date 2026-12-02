@@ -18,7 +18,7 @@ def band(level="push", oura=None, plain="Your readiness and HRV look good."):
 
 
 def ctx(**changes):
-    """Neutral context: good readiness, nothing done yet, easy week, free 06:00-09:00."""
+    """Neutral context: good readiness, nothing done yet, easy week, free 06:30-09:00 (now is 06:30)."""
     base = {
         "day": WEDNESDAY,
         "readiness": 82,
@@ -30,7 +30,7 @@ def ctx(**changes):
         "max_hard_days_per_week": 2,
         "recent_food": [],
         "recent_food_caps": CAPS,
-        "window": ["06:00", "09:00"],
+        "window": ["06:30", "09:00"],
     }
     base.update(changes)
     if isinstance(base["band"], str):
@@ -191,16 +191,17 @@ def test_strictest_food_cap_wins():
 
 # --- plan window ------------------------------------------------------------
 
-def test_time_outside_window_moves_to_window_start_and_duration_is_clamped():
+def test_a_plan_starts_at_the_window_start_and_too_long_is_clamped():
     final, overrides = policy_check(plan(time_slot="10:00-14:00", duration_min=240), ctx())
-    assert final["time_slot"] == "06:00-09:00"
-    assert final["duration_min"] == 180
-    assert len(overrides) == 2
+    assert final["time_slot"] == "06:30-09:00"
+    assert final["duration_min"] == 150
+    assert [o["rule"] for o in overrides] == ["window"]
 
 
-def test_start_inside_window_is_kept():
+def test_the_models_start_time_is_ignored():
+    """Fix pass 1: code picks every time; a plan is for now, so it starts at the window's start."""
     final, overrides = policy_check(plan(time_slot="07:30-08:15", duration_min=45), ctx())
-    assert final["time_slot"] == "07:30-08:15"
+    assert final["time_slot"] == "06:30-07:15"
     assert overrides == []
 
 
@@ -317,9 +318,11 @@ def test_the_day_is_hard_if_any_block_is_and_every_hard_block_is_downgraded():
 
 
 def test_too_long_cuts_the_last_block_and_drops_one_under_10_min():
-    final, _ = policy_check(two_blocks(("easy_run", 3, 40), ("strength", 3, 30), "08:00-09:10"), ctx())
+    final, _ = policy_check(two_blocks(("easy_run", 3, 40), ("strength", 3, 30), "08:00-09:10"),
+                            ctx(window=["08:00", "09:00"]))
     assert [(b["workout_type"], b["duration_min"]) for b in final["blocks"]] == [("easy_run", 40), ("strength", 20)]
-    final, _ = policy_check(two_blocks(("easy_run", 3, 55), ("strength", 3, 30), "08:00-09:25"), ctx())
+    final, _ = policy_check(two_blocks(("easy_run", 3, 55), ("strength", 3, 30), "08:00-09:25"),
+                            ctx(window=["08:00", "09:00"]))
     assert "blocks" not in final and final["duration_min"] == 55 and final["time_slot"] == "08:00-08:55"
 
 
@@ -333,7 +336,8 @@ def test_user_choice_keeps_the_request_and_records_each_skipped_rule():
 
 
 def test_user_choice_still_fits_the_clock():
-    final, overrides = policy_check(plan("HIIT", 5, "08:30-09:30", 60), ctx(readiness=64), user_choice=True)
+    final, overrides = policy_check(plan("HIIT", 5, "08:30-09:30", 60), ctx(readiness=64, window=["08:30", "09:00"]),
+                                    user_choice=True)
     assert final["time_slot"] == "08:30-09:00"
     assert overrides[-1]["rule"] == "window"
     final, _ = policy_check(plan("HIIT", 5), ctx(window=None), user_choice=True)
@@ -347,8 +351,8 @@ def test_conflicts_are_type_changes_or_a_hard_day_made_easy_never_the_clock():
     asked = plan("strength", 5, "06:30-07:00", 30)                  # hard by intensity only
     final, overrides = policy_check(asked, ctx(band="maintain"))
     assert final["workout_type"] == "strength" and conflicts(asked, final, overrides)
-    asked = plan("easy_run", 3, "10:00-11:00", 60)                  # only the clock changed
-    final, overrides = policy_check(asked, ctx())
+    asked = plan("easy_run", 3, "10:00-11:00", 60)                  # only the clock changed (cut to fit)
+    final, overrides = policy_check(asked, ctx(window=["08:30", "09:00"]))
     assert overrides and conflicts(asked, final, overrides) == []
 
 

@@ -1,0 +1,9 @@
+# The time window for a workout offered now (Fix pass 1, BUG-10; modules/training/window.py).
+default_bedtime: "22:30"     # when we know neither their stated bedtime nor their usual one (Oura history)
+buffer_min:                  # finish this long before bed (evening exercise and sleep: Stutz 2019, Frimpong 2021)
+  easy: 45                   # easy and moderate sessions
+  hard: 120                  # HIIT, long runs, effort 4-5
+warm_up_min: 10              # a session fits when the time left >= its minutes + warm-up + margin
+margin_min: 15
+short_option_min: [10, 15]   # when it doesn't fit: a short walk or mobility now, only if there is time for it
+preferred: ["06:00", "08:00"]   # their preferred training time (default mornings): tomorrow's best start

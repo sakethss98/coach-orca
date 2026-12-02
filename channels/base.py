@@ -18,17 +18,13 @@ from datetime import datetime
 from typing import Awaitable, Callable, Protocol
 
 from core import alerts, db, users, voice
+from core.commands import NON_TEXT
+from core.replies import Button, Reply, buttons_of, text_of  # noqa: F401  (Button: adapters import it from here)
 
-COMMANDS = ("start", "help", "connect", "status", "crash")   # everything else is plain language; status, crash: admin
 FAILED = "Sorry, that failed ({error}). Details are in the bot log."
+NO_REPLY = "Sorry, I lost track of that one. Can you send it again?"
 
 log = logging.getLogger("oura-coach")
-
-
-@dataclass(frozen=True)
-class Button:
-    label: str
-    data: str           # what comes back when it is pressed (Part F feedback)
 
 
 class Channel(Protocol):
@@ -85,13 +81,12 @@ def address_of(user, channel: str) -> str | None:
     return user.telegram_chat_id if channel == "telegram" else None
 
 
-async def _reply_for(coach, inbound: Inbound, user, status) -> str | None:
+async def _reply_for(coach, inbound: Inbound, user, status) -> str | Reply | None:
     command = command_of(inbound.text)
     if command is not None:
-        if command not in COMMANDS:
-            return None                       # an unknown command: ignored, as before
         log.info("command /%s (user %d)", command, user.id)
-        return await asyncio.to_thread(coach.handle_command, user, command, inbound.sent_at, status)
+        args = inbound.text.split(None, 1)[1] if len(inbound.text.split(None, 1)) > 1 else ""
+        return await asyncio.to_thread(coach.handle_command, user, command, inbound.sent_at, status, args)
     if inbound.audio is not None:
         log.info("voice note received (user %d, %s s)", user.id, inbound.audio.seconds)
         audio = None
@@ -105,12 +100,14 @@ async def _reply_for(coach, inbound: Inbound, user, status) -> str | None:
     if inbound.text:
         log.info("message received (%d chars, user %d)", len(inbound.text), user.id)
         return await asyncio.to_thread(coach.handle_text, user, inbound.text, inbound.sent_at)
-    return None
+    log.info("a message with no text or voice (user %d)", user.id)
+    return NON_TEXT                           # a photo, a sticker, a file: say what works
 
 
 async def receive(coach, channel: Channel, inbound: Inbound, status=None) -> str | None:
-    """Handle one inbound message and send the reply. Returns the reply sent, or None when nothing was sent
-    (an unknown sender, a repeat delivery, an unknown command, a command this user may not use)."""
+    """Handle one inbound message and send the reply. Returns the reply text sent, or None when nothing was sent:
+    only for an unknown sender or a repeat delivery. A known person always gets an answer: if a path ever ends
+    with nothing to say, they get NO_REPLY and the admin an alert."""
     user = await asyncio.to_thread(sender, inbound)
     if user is None:
         user = await asyncio.to_thread(join, inbound)
@@ -127,6 +124,14 @@ async def receive(coach, channel: Channel, inbound: Inbound, status=None) -> str
                   "".join(traceback.format_exception(type(error), error, error.__traceback__)))
         await asyncio.to_thread(alerts.exception, error, f"a {inbound.channel} message")
         reply = FAILED.format(error=type(error).__name__)
-    if reply is not None:
-        await channel.send(inbound.address, reply)
-    return reply
+    text = text_of(reply)
+    if not text or not text.strip():
+        log.error("no reply for a message (user %d)", user.id)
+        await asyncio.to_thread(alerts.alert, "no_reply", f"a {inbound.channel} message got no reply (user {user.id})")
+        reply = text = NO_REPLY
+    try:
+        await channel.send(inbound.address, text, buttons_of(reply) or None)
+    except Exception as error:
+        log.error("sending a reply failed: %s", type(error).__name__)
+        await asyncio.to_thread(alerts.exception, error, f"sending a {inbound.channel} reply")
+    return text

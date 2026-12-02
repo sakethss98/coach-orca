@@ -293,6 +293,22 @@ def test_an_extra_session_on_a_low_readiness_day_is_easy_cross_training(coach, u
 
 
 @needs_fixtures
+def test_an_extra_session_today_too_close_to_bedtime_is_not_offered(coach, user, chat_model, patch_oura):
+    """Fix pass 1, BUG-10: 20 min of cross-training at 8:30pm needs 20 + 10 + 15 min before 9:00pm."""
+    from core import users as users_
+    raw = patch_oura()
+    history(raw, at(9).date(), novice_runs())
+    next(r for r in raw["daily_readiness"]["data"] if r["day"] == at(9).date().isoformat())["score"] = 55
+    goal = set_up(user, at(9).date() - timedelta(days=1))
+    users_.update_rules(user, {"schedule": {"bedtime": "22:30"}})
+    reply = Chat(coach, users_.get(user.id), chat_model).send(
+        "I have time for one more session today, add an easy run?", 20, 30, [
+            call("add_session", day_text="today", session="easy run", amount=None), say("")])
+    assert reply.startswith("It's too close to bedtime for 20 min of cross-training today, so nothing changed.")
+    assert "Tomorrow at" in reply and _sessions_on(goal, at(9).date()) == []
+
+
+@needs_fixtures
 def test_an_extra_session_that_breaks_a_safety_rule_is_not_offered(coach, user, chat_model, plan):
     long_day = next(d["date"] for d in db.program_days(plan["id"]) if d["week"] == 1 and d.get("anchor"))
     saturday = long_day - timedelta(days=1)         # novice: rest the day before the long run
@@ -335,7 +351,7 @@ READ_ARGS = {"get_today": {"include_health": True}, "get_score": {"day": None}, 
              "health_range": {"days_back": 7}, "food_totals": {"days_back": 7}, "training_load": {},
              "list_memory": {}, "goal_today": {}, "goal_status": {}, "direction_check": {}, "refresh_health": {},
              "suggest_meal": {"meal": "dinner", "ingredients": None, "constraints": None},
-             "fueling_plan": {"day_text": "Saturday", "minutes": 75}}
+             "fueling_plan": {"day_text": "Saturday", "minutes": 75}, "food_source": {"entry_id": 1, "food": None}}
 
 
 def test_every_read_tool_shows_a_second_person_only_their_own_data(user, empty_calendar, patch_oura, fake_llm):

@@ -79,7 +79,7 @@ def test_m5b_1_a_clear_food_note_is_saved_and_read_back(coach, user, chat_model,
     heard.texts = ["had 2 eggs and toast for breakfast"]
     reply = VoiceChat(coach, user, chat_model).note(8, 0, [
         call("log_food", text="2 eggs and toast", time_text=None), say("Logged 2 eggs and toast.")])
-    assert reply == f"Logged 2 eggs and toast at 8:00am: about 450 kcal, 20 g protein.\n\n{READ_BACK}"   # every number
+    assert reply == f"Logged: 2 eggs and toast at 8:00am. ~450 kcal, ~20 g protein.\n\n{READ_BACK}"   # every number
     assert entries(user) == [("2 eggs and toast", 450)]
     session = db.latest_chat_session(1)
     said = db.session_messages(session["id"])
@@ -116,7 +116,7 @@ def test_m5b_2_food_sleep_and_a_question_in_one_reply(coach, user, chat_model, h
     reply = VoiceChat(coach, user, chat_model).note(8, 0, [
         call("log_food", text="2 idli with sambar and a chai", time_text=None),
         call("get_today", include_health=True), say(answer)])
-    assert reply == (f"Logged 2 idli with sambar and a chai at 8:00am: about 450 kcal, 20 g protein.\n\n{answer}\n\n"
+    assert reply == (f"Logged: 2 idli with sambar and a chai at 8:00am. ~450 kcal, ~20 g protein.\n\n{answer}\n\n"
                      f"{READ_BACK}")
     assert entries(user) == [("2 idli with sambar and a chai", 450)]
     own_rules(reply)
@@ -148,12 +148,12 @@ def test_m5b_3_an_implausible_amount_is_held_and_a_yes_saves_it(coach, user, cha
     heard.texts = ["had 3 eggs and 500 g paneer for lunch"]
     chat = VoiceChat(coach, user, chat_model)
     reply = chat.note(12, 30, [call("log_food", text="3 eggs and 500 g paneer", time_text=None), say("")])
-    assert reply == f"Logged 3 eggs at 12:30pm: about 210 kcal, 18 g protein. {HELD}"   # no read-back line: it asks
+    assert reply == f"Logged: 3 eggs at 12:30pm. ~210 kcal, ~18 g protein. {HELD}"   # no read-back line: it asks
     assert entries(user) == [("3 eggs", 210)]                                  # the paneer is not saved
     calls = len(chat_model.seen)
     saved = chat.send("yes", 12, 31)
     assert len(chat_model.seen) == calls                                       # a bare yes: decided in code
-    assert saved == "Logged 500 g of paneer at 12:30pm: about 1600 kcal, 90 g protein."
+    assert saved == "Logged: 500 g of paneer at 12:30pm. ~1600 kcal, ~90 g protein."
     assert entries(user) == [("3 eggs", 210), ("500 g of paneer", 1600)]
 
 
@@ -230,7 +230,7 @@ def test_m5b_5_no_its_x_ends_as_if_x_was_logged(coach, user, chat_model, heard, 
     fake_llm.food_queue = [{"est_calories": 300, "est_protein_g": 14}]
     reply = chat.send("no, it was 2 eggs and a banana", 8, 2, [
         call("correct_log", fixes=[{"kind": "food", "id": row["id"], "new_text": "2 eggs and a banana"}]), say("")])
-    assert reply == "Fixed 2 eggs and a banana: about 300 kcal, 14 g protein. Protein today is now 14 g."
+    assert reply == "Fixed: 2 eggs and a banana. ~300 kcal, ~14 g protein. Protein today is now 14 g."
     [fixed] = food_today(user)
     assert fixed["id"] == row["id"] and fixed["timestamp"] == row["timestamp"]       # same entry, same time
     fake_llm.food_queue = [{"est_calories": 300, "est_protein_g": 14}]
@@ -245,7 +245,7 @@ def test_a_numbers_only_fix_keeps_the_words_and_their_earlier_numbers(coach, use
     [row] = food_today(user)
     reply = chat.send("no, it's 30 cal and 3g fiber", 10, 2, [
         call("correct_log", fixes=[{"kind": "food", "id": row["id"], "calories": 30, "fiber_g": 3}]), say("")])
-    assert reply == ("Fixed poppi soda: 30 kcal, 9 g carbs, 3 g fiber (your numbers); about 20 g protein. "
+    assert reply == ("Fixed: poppi soda. 30 kcal, 9 g carbs, 3 g fiber (your numbers); ~20 g protein. "
                      "Protein today is now 20 g.")
     [fixed] = food_today(user)
     assert (fixed["raw_text"], fixed["est_calories"], fixed["est_carbs_g"], fixed["est_fiber_g"]) == \
@@ -303,7 +303,7 @@ def test_m5b_6_correcting_one_item_leaves_the_rest(coach, user, chat_model, hear
     facts = db.list_memory(1)
     reply = chat.send("no, it was a black coffee", 10, 47, [
         call("correct_log", fixes=[{"kind": "food", "id": coffee["id"], "new_text": "a black coffee"}]), say("")])
-    assert reply.startswith("Fixed a black coffee: about 450 kcal, 20 g protein.")
+    assert reply.startswith("Fixed: a black coffee. ~450 kcal, ~20 g protein.")
     coffee_now, banana_now = food_today(user)
     assert coffee_now["raw_text"] == "a black coffee" and banana_now == banana      # the banana is untouched
     assert db.list_memory(1) == facts                                               # so is the saved fact
@@ -329,8 +329,8 @@ def test_m5b_7_two_same_dish_entries_and_the_correction_asks_which(coach, user, 
     chat = VoiceChat(coach, user, chat_model)
     logged = chat.note(13, 5, [call("log_food", text="2 eggs", time_text="eight"),
                                call("log_food", text="2 eggs", time_text="one"), say("")])
-    assert logged == ("Logged 2 eggs at 8:00am: about 450 kcal, 20 g protein.\n\n"          # spoken times read,
-                      f"Logged 2 eggs at 1:00pm: about 450 kcal, 20 g protein.\n\n{READ_BACK}")   # both read back
+    assert logged == ("Logged: 2 eggs at 8:00am. ~450 kcal, ~20 g protein.\n\n"          # spoken times read,
+                      f"Logged: 2 eggs at 1:00pm. ~450 kcal, ~20 g protein.\n\n{READ_BACK}")   # both read back
     first, second = food_today(user)
     asked = chat.send("no, it was 3 eggs", 13, 6, [
         call("correct_log", fixes=[{"kind": "food", "id": first["id"], "new_text": "3 eggs"}]), say("")])
@@ -338,7 +338,7 @@ def test_m5b_7_two_same_dish_entries_and_the_correction_asks_which(coach, user, 
     assert food_today(user) == [first, second]                                      # nothing changed
     fixed = chat.send("the 8am one", 13, 7, [
         call("correct_log", fixes=[{"kind": "food", "id": first["id"], "new_text": "3 eggs"}]), say("")])
-    assert fixed.startswith("Fixed 3 eggs")
+    assert fixed.startswith("Fixed: 3 eggs")
     assert [f["raw_text"] for f in food_today(user)] == ["3 eggs", "2 eggs"]
 
 
@@ -412,7 +412,7 @@ def test_m5b_9_a_repeated_delivery_logs_once(coach, user, chat_model, heard, mon
     note = deliver(coach, user, "tg-501")
     first = asyncio.run(receive(coach, channel, note))
     again = asyncio.run(receive(coach, channel, note))                       # a retried webhook
-    assert first.startswith("Logged 2 eggs and toast") and again is None
+    assert first.startswith("Logged: 2 eggs and toast") and again is None
     assert len(channel.sent) == 1 and heard.calls == 1 and entries(user) == [("2 eggs and toast", 450)]
 
 

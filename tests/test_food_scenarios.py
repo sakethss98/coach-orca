@@ -36,16 +36,16 @@ def test_f_1_a_branded_item_is_answered_and_logged_with_the_same_numbers(coach, 
     fake_llm.food_items_queue = [CHOBANI_ITEMS]
     chat = Chat(coach, user, chat_model)
     answer = chat.send(CHOBANI_Q, 9, 0, [call("food_facts", text=CHOBANI), say("")])
-    assert answer == ("A Chobani plain Greek yogurt (150 g): about 14 g protein, 81 kcal, 5 g carbs, 0 g fiber.\n"
-                      "Numbers: USDA FoodData Central (Yogurt, Greek, nonfat, plain, CHOBANI); amount estimated for "
-                      "a Chobani plain Greek yogurt")
+    assert answer == "A Chobani plain Greek yogurt (150 g): about 14 g protein, 81 kcal, 5 g carbs, 0 g fiber."
     logged = chat.send("had one at 9", 9, 5, [call("log_food", text=CHOBANI, time_text="9"),
                                                 say("Logged it: about 81 kcal, 14 g protein.")])
     [row] = food_today(user)
     assert row["est_protein_g"] == pytest.approx(14.3) and row["est_calories"] == pytest.approx(81.0)
     assert [k for k, _ in fake_llm.calls].count("food") == 1             # read once: the same items both times
-    assert logged.endswith("Numbers: USDA FoodData Central (Yogurt, Greek, nonfat, plain, CHOBANI); amount "
-                           "estimated for a Chobani plain Greek yogurt")
+    assert "Numbers:" not in logged                                      # the source only when they ask
+    asked = chat.send("how did you get that?", 9, 6, [call("food_source", entry_id=row["id"], food=None), say("")])
+    assert asked == ("The numbers for a Chobani plain Greek yogurt come from USDA FoodData Central (Yogurt, Greek, "
+                     "nonfat, plain, CHOBANI); amount estimated for a Chobani plain Greek yogurt.")
 
 
 def test_f_2_a_mixed_dish_is_looked_up_item_by_item_and_summed_by_code(coach, user, chat_model, fake_llm, usda):
@@ -57,8 +57,11 @@ def test_f_2_a_mixed_dish_is_looked_up_item_by_item_and_summed_by_code(coach, us
     assert [i["grams"] for i in items] == [200, 158, 14] and all(i["source"] == SOURCE for i in items)
     assert row["est_protein_g"] == pytest.approx(sum(i["numbers"]["protein_g"] for i in items), abs=0.11)
     assert row["est_calories"] == pytest.approx(sum(i["numbers"]["calories"] for i in items), abs=0.11)
-    assert reply.endswith("Numbers: USDA FoodData Central (Chicken, broilers or fryers, breast, meat only, cooked, "
-                          "roasted · Rice, white, cooked, no added fat · Olive oil)")
+    assert "Numbers:" not in reply                                         # stored, shown only when asked
+    asked = Chat(coach, user, chat_model).send("how did you get that?", 12, 31, [
+        call("food_source", entry_id=row["id"], food=None), say("")])
+    assert asked.endswith("come from USDA FoodData Central (Chicken, broilers or fryers, breast, meat only, cooked, "
+                          "roasted · Rice, white, cooked, no added fat · Olive oil).")
 
 
 def test_f_3_the_server_down_gives_approximate_numbers_and_no_usda_line(coach, user, chat_model, fake_llm):
@@ -73,7 +76,7 @@ def test_f_1_the_coach_never_names_the_source_in_its_own_words(coach, user, chat
     fake_llm.food_items_queue = [CHOBANI_ITEMS]
     reply = Chat(coach, user, chat_model).send(CHOBANI_Q, 9, 0, [
         call("food_facts", text=CHOBANI), say("According to USDA, it's a great protein snack.")])
-    assert reply.count(SOURCE) == 1 and "According to" not in reply          # only the code's line names it
+    assert SOURCE not in reply and "According to" not in reply              # it never names the source itself
 
 
 # --- live (the pinned server, the real model) --------------------------------------------------------------
@@ -84,7 +87,7 @@ def test_live_f_1_branded_item(coach, user, real_food):
     answer = chat.send(CHOBANI_Q, 9, 0)
     chat.send("had one at 9", 9, 5)                      # the same conversation (sessions end after 15 quiet minutes)
     chat.print("scenario F-1: a branded item")
-    assert "Numbers: USDA FoodData Central (" in answer
+    assert "Numbers:" not in answer
     [row] = food_today(user)
     assert f"{row['est_protein_g']:.0f} g protein" in answer                # the same numbers, answered and logged
 
@@ -97,7 +100,7 @@ def test_live_f_2_mixed_dish(coach, user, real_food):
     [row] = food_today(user)
     items = __import__("json").loads(row["nutrition_json"])
     assert len(items) == 3 and sum(1 for i in items if i["source"] == SOURCE) >= 2
-    assert "Numbers: USDA FoodData Central (" in reply
+    assert "Numbers:" not in reply
 
 
 @live

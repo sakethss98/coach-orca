@@ -1868,3 +1868,39 @@ def set_meta(key: str, value: str | None) -> None:
         else:
             conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = "
                          "excluded.value", (key, value))
+
+
+# --- deleting a person (Fix pass 1, /delete) ---------------------------------------------------------------------
+
+# Rows that belong to a person through a parent row, not a user_id column: (table, column, parent table).
+CHILD_ROWS = [("direction_rules", "direction_id", "direction_goals"), ("goal_answers", "goal_id", "goals"),
+              ("program_adjustments", "goal_id", "goals"), ("program_days", "goal_id", "goals"),
+              ("plan_blocks_done", "plan_id", "plans")]
+
+
+def last_message(user_id: int, role: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM messages WHERE user_id = ? AND role = ? ORDER BY id DESC LIMIT 1",
+                           (user_id, role)).fetchone()
+    return dict(row) if row else None
+
+
+def delete_user_data(user_id: int) -> list[str]:
+    """Everything about one person, in one transaction: every table with a user_id column (food, plans, goals,
+    memory, messages, the classifier's review store, model runs with their prompts, wearable tokens, settings...),
+    the rows hanging off their goals and plans, the invite they used, and the user row itself.
+    Returns their chat threads, for the caller to delete from the checkpoint store."""
+    with connect() as conn:
+        threads = [r[0] for r in conn.execute("SELECT thread_id FROM chat_sessions WHERE user_id = ?", (user_id,))]
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        for table, column, parent in CHILD_ROWS:
+            if table in tables and parent in tables:
+                conn.execute(f"DELETE FROM {table} WHERE {column} IN (SELECT id FROM {parent} WHERE user_id = ?)",
+                             (user_id,))
+        for table in tables:
+            columns = {r[1] for r in conn.execute(f'PRAGMA table_info("{table}")')}
+            if "user_id" in columns:
+                conn.execute(f'DELETE FROM "{table}" WHERE user_id = ?', (user_id,))
+        conn.execute("DELETE FROM invites WHERE used_by = ?", (user_id,))
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    return threads

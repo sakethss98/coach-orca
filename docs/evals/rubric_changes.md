@@ -145,3 +145,10 @@ guidance is general, not medical advice" had already become the code check `medi
 - Before: edit_food was called
 - After: edit_food or correct_log was called
 - Why: "actually it was 2 bananas" right after the log is what correct_log was built for (M5 B3, change sets); the case predates it.
+
+## 2026-12-02: the USDA line only when asked (Fix pass 1, 2.5)
+
+**nutrition**
+- Before: "A named food's numbers carry the USDA FoodData Central line when USDA answered" (code)
+- After: "The USDA source line shows only when they asked where the numbers came from" (code)
+- Why: the designed behavior changed (user decision in the Fix pass 1 prompt): the source stays stored and is shown by the food_source tool when they ask; a line under every food reply was noise.

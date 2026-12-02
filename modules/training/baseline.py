@@ -2,6 +2,8 @@
 
 Pure functions only (no I/O), so they are easy to unit test.
 """
+from datetime import date, timedelta
+
 from core.labels import PLAIN_METRIC, clock, workout_phrase
 
 # How far from the 7-day average counts as "above"/"below".
@@ -96,22 +98,56 @@ EASY_TYPES = {"walk", "mobility", "rest"}
 
 
 def today_call(band: str, readiness: int | None, floor: int, weekday: int, window: list[str] | None,
-               program: list[dict] | None, minutes: dict) -> dict:
-    """{"effort", "workout" (plain words), "when", "borderline", "from_program"}. program: today's goal-program
-    sessions ([{workout_type, duration_min}]) — they are the recommendation; the band's steer is only the fallback.
-    On a recovery day a hard program session gives way to a walk (the program moves it). minutes: default lengths."""
+               program: list[dict] | None, minutes: dict, evening: dict | None = None,
+               day: date | None = None) -> dict:
+    """{"effort", "workout" (plain words), "when", "borderline", "from_program"}, and in the evening "finish_by",
+    or "too_late_for" + "tomorrow" when the session doesn't fit before bed (modules/training/window.py, BUG-10).
+    program: today's goal-program sessions ([{workout_type, duration_min}]) — they are the recommendation; the
+    band's steer is only the fallback. On a recovery day a hard program session gives way to a walk (the program
+    moves it). minutes: default lengths."""
     def phrase(workout_type, mins=None):
         return workout_phrase(workout_type, mins or minutes.get(workout_type, 30))
 
     if program and not (band == "recover" and any(b["workout_type"] not in EASY_TYPES for b in program)):
-        workout, from_program = " then ".join(phrase(b["workout_type"], b.get("duration_min")) for b in program), True
+        blocks = [{"workout_type": b["workout_type"], "duration_min": b.get("duration_min") or
+                   minutes.get(b["workout_type"], 30)} for b in program]
+        from_program = True
     else:
         steer = {"push": "long_run" if weekday >= 5 else "HIIT", "maintain": "easy_run", "recover": "walk"}[band]
-        workout, from_program = phrase(steer), False
+        blocks, from_program = [{"workout_type": steer, "duration_min": minutes.get(steer, 30)}], False
+    workout = " then ".join(phrase(b["workout_type"], b["duration_min"]) for b in blocks)
     points = THRESHOLDS["readiness_score"][1]
-    return {"effort": BAND_EFFORT[band], "workout": workout, "from_program": from_program,
+    call = {"effort": BAND_EFFORT[band], "workout": workout, "from_program": from_program,
             "when": f"now until {clock(window[1])}" if window else "no free time left today",
             "borderline": readiness is not None and abs(readiness - floor) < points}
+    if window and evening and day:
+        call.update(evening_check(blocks, window, evening, day, workout))
+    return call
+
+
+def evening_check(blocks: list[dict], window: list[str], evening: dict, day: date, workout: str,
+                  hard: bool | None = None) -> dict:
+    """The evening check for a session offered now: {} (fits, the window's end is the limit), {"finish_by"} (fits,
+    a hard session ends earlier), or {"too_late_for", "workout" (a short walk or mobility now, or rest), "when",
+    "tomorrow"}. `hard`: given by the caller (a program session), else from the block types."""
+    from datetime import datetime, time
+    from modules.training import window as w
+    if hard is None:
+        hard = any(w.is_hard(b["workout_type"]) for b in blocks)
+    if not (evening["hard_bound"] if hard else evening["bound"]):
+        return {}
+    start = datetime.combine(day, time.fromisoformat(window[0]))
+    end_text = evening["hard_end"] if hard else window[1]
+    total = sum(b["duration_min"] for b in blocks)
+    end = datetime.combine(day, time.fromisoformat(min(end_text or window[0], window[1])))
+    if w.fits(start, end, total):     # "when" already says the window's end; a hard session may need to end earlier
+        return {"finish_by": clock(end)} if end < datetime.combine(day, time.fromisoformat(window[1])) else {}
+    busy = [(datetime.combine(day + timedelta(days=1), time.fromisoformat(s)),
+             datetime.combine(day + timedelta(days=1), time.fromisoformat(e))) for s, e in evening["busy_tomorrow"]]
+    tomorrow = w.tomorrow_best(day, busy, total, None)
+    short = w.short_option(start, datetime.combine(day, time.fromisoformat(window[1])))
+    return {"too_late_for": workout, "workout": f"a {short}-min walk or mobility" if short else "rest",
+            "when": "now" if short else "tonight", "tomorrow": f"{clock(tomorrow)} for {workout}" if tomorrow else None}
 
 
 def effective_band(oura_band: dict, checkin: dict | None, rules: dict) -> dict:

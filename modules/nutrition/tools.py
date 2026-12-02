@@ -24,7 +24,8 @@ from core import changes
 from core.tools import (READ, SENT, WRITE, GroupBy, Messages, access, as_json, ids_shown, range_for, range_label,
                         turn, with_range_args)
 from modules.nutrition import caffeine, fueling, fueling_foods, history, meals
-from modules.nutrition.food import edit_food as change_food, fields_of, lookup_and_sum, phrase, save_found, stated
+from modules.nutrition.food import (clean_name, edit_food as change_food, fields_of, lookup_and_sum, phrase,
+                                    save_found, stated)
 from modules.nutrition.messages import confirm_entry, food_answer, items_of, source_line
 from modules.nutrition.targets import dish_key
 from modules.training.baseline import food_totals
@@ -160,6 +161,7 @@ def log_food(text: str, time_text: str | None, state: Messages, config: Runnable
     when = eaten_at or t.now
     given = stated(_numbers(calories, protein_g, carbs_g, fiber_g, caffeine_mg))
     found = found_all = lookup_and_sum(t.user, text, when.date(), given)
+    text = clean_name(text, found["read"], found.get("dish"))     # a name, never their sentence (Fix pass 1)
     # A voice note can be misheard: an item past config/voice.yaml `plausible` is asked about, not saved (numbers
     # they stated are theirs, so they are never held).
     held = [n for n, item in enumerate(found["items"]) if t.voice and not given and _implausible(item)]
@@ -525,5 +527,27 @@ def save_body_weight(weight: float, unit: Literal["kg", "lb"], state: Messages,
                      "carb_load": redone.get("carb_load")}), artifact)
 
 
+@access(READ)
+@tool(response_format="content_and_artifact")
+def food_source(entry_id: int | None, food: str | None, config: RunnableConfig) -> tuple[str, dict]:
+    """Where a food's numbers came from, only when they ask ("how did you get that?", "where's that number
+    from?"): entry_id = a logged entry's id shown in this conversation, or food = the food they asked about with
+    food_facts, in the same words. The text is sent to them as is."""
+    t = turn(config)
+    if entry_id is not None:
+        row = db.get_food(t.user.id, entry_id)
+        if row is None:
+            return as_json({"found": False, "entry_id": entry_id}), {}
+        items, name = items_of(row), row["raw_text"]
+    elif food:
+        items, name = lookup_and_sum(t.user, food, t.day)["items"], food
+    else:
+        return as_json({"found": False}), {}
+    line = source_line(items)
+    text = (f"The numbers for {name} come from {line.removeprefix('Numbers: ')}." if line else
+            f"The numbers for {name} are a rough estimate from typical portions (no match in USDA FoodData Central).")
+    return as_json({"found": True, "sent_as_is": True}), {"verbatim": text}
+
+
 TOOLS = [log_food, edit_food, list_food, remove_food, suggest_meal, meal_recipe, food_range, fueling_plan,
-         save_body_weight, food_facts]
+         save_body_weight, food_facts, food_source]

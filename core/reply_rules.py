@@ -19,6 +19,7 @@
 import json
 import re
 from dataclasses import dataclass
+from datetime import date, timedelta
 
 
 MAX_LINES = 3
@@ -118,6 +119,13 @@ CLAIMS = [
     (re.compile(_I_WILL + _REMIND + r"\b", re.I), {"set_reminder"}),       # true only when that tool ran
     (re.compile(_I_WILL + r"(resend|send|check back|ping|follow up|text you|message you|get back|recalc\w*|"
                           r"calculate|work out|redo)\b", re.I), set()),
+    # A message later (BUG-1 class, Fix pass 1 2.6): nothing sends one yet. "Expect Week 1 and your first session
+    # tonight" was promised on Nov 28 and never came. Allowed once a scheduled message exists (its tool name).
+    (re.compile(r"\b(expect|look out for|watch for)\b[^.!?\n]{0,20}\b(week \d|(your|my|a|the) (first )?(session|plan|"
+                r"workout|message|reminder|note|check-in))\b[^.!?\n]{0,40}\b(tonight|tomorrow|this evening|in the "
+                r"morning|later( today)?|soon)\b|\byou['’]ll (hear from me|get (a|my|the|your)\b[^.!?\n]{0,40}\b(tonight|"
+                r"tomorrow|in the morning|later))\b|" + _I_WILL + r"check in (with you )?(tonight|tomorrow|in the "
+                r"morning|later|when you wake)\b", re.I), {"schedule_message"}),
 ]
 
 
@@ -379,6 +387,38 @@ class TurnFacts:
     after_log: bool = False          # something was logged and they asked nothing: confirm and stop
     carb_load: bool | None = None    # fueling_plan's day before: False = no extra carbs (None = not in the plan)
     plan_topics: frozenset[str] | None = None    # the topics of the code-built plan beside the reply (None = no plan)
+    today: date | None = None        # their day, for "your plan tomorrow" (None = plan references aren't checked)
+    plan_days: frozenset = frozenset()           # days with a saved plan or a goal-program session
+
+
+# "Your plan" names something saved (BUG-7, a wrong fact about their data). Days: today / tonight / this evening /
+# tomorrow / a weekday; "your plan", "the plan" and "today's run" with no day mean today.
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_DAY = r"(today|tonight|this (?:morning|afternoon|evening)|tomorrow|(?:on )?(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*)"
+# Only words that mean something saved: "your run tonight" may be the run they just asked about.
+PLAN_REF = re.compile(
+    rf"\b(?:your|the)\s+(?:plan|session|(?:planned|scheduled)\s+(?:run|workout|session))\b"
+    rf"(?:\s+(?:for\s+)?{_DAY}\b)?"
+    rf"|\b(today|tonight|tomorrow)['’]s\s+(?:plan|session|planned\s+(?:run|workout))\b", re.I)
+PLAN_NEEDS_DAY = re.compile(r"\bsession\b", re.I)
+
+
+def plan_refs(text: str, today: date) -> list[date]:
+    """The days a text calls a saved plan ("your plan tonight" -> today, "the plan for Saturday" -> that Saturday,
+    "your planned run" -> today). "Your session" with no day isn't counted: it may be one they did."""
+    days = []
+    for match in PLAN_REF.finditer(text):
+        word = (match.group(1) or match.group(2) or "").lower().removeprefix("on ").strip()
+        if not word and PLAN_NEEDS_DAY.search(match.group(0)) and not re.search(r"plann|schedul", match.group(0), re.I):
+            continue
+        if word in ("", "today", "tonight") or word.startswith("this "):
+            days.append(today)
+        elif word == "tomorrow":
+            days.append(today + timedelta(days=1))
+        else:
+            ahead = (WEEKDAYS.index(word[:3]) - today.weekday()) % 7
+            days.append(today + timedelta(days=ahead))
+    return days
 
 
 # After a log the reply confirms and stops: a question or an offer ("want me to correct it?") makes their next
@@ -396,6 +436,11 @@ def _sentence_problems(sentence: str, tools_called: set[str], tools_offered: set
     problems = [f"uses {what}" for pattern, what in BANNED if pattern.search(sentence)]
     if facts and facts.after_log and LOG_OFFERS.search(sentence):
         problems.append("asks or offers something after logging: confirm what was logged and stop")
+    if facts and facts.today and facts.plan_topics is None:          # beside a fueling plan, "the plan" is that one
+        missing = [d for d in plan_refs(sentence, facts.today) if d not in facts.plan_days]
+        if missing:
+            when = "today" if missing[0] == facts.today else f"{missing[0]:%A}"
+            problems.append(f"calls it their plan, but no plan is saved for {when}: say it's a suggestion")
     if facts and facts.carb_load is False and MORE_CARBS.search(sentence) and not NOT_NEEDED.search(sentence):
         problems.append("tells them to add or load carbs, but the plan says no extra carbs are needed")
     if facts and facts.plan_topics is not None and not sentence.rstrip().endswith("?"):     # a question is fine

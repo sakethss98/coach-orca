@@ -234,11 +234,11 @@ def test_status_lists_uptime_syncs_backup_jobs_and_mcp(temp_db):
 def test_status_is_the_admins_only(temp_db):
     coach_ = Coach()
     sam = users.get(db.add_user("222", "Sam"))
-    assert coach_.handle_command(sam, "status", at(9), lambda: "secret status") is None
-    assert coach_.handle_command(users.default(), "status", at(9), lambda: "the status") == "the status"
+    assert "secret" not in coach_.handle_command(sam, "status", at(9), lambda: "secret status").text   # the menu
+    assert coach_.handle_command(users.default(), "status", at(9), lambda: "the status").text == "the status"
     with pytest.raises(RuntimeError):
         coach_.handle_command(users.default(), "crash", at(9))      # the admin's forced error (the alert test)
-    assert coach_.handle_command(sam, "crash", at(9)) is None
+    assert coach_.handle_command(sam, "crash", at(9)).text.startswith("I don't have /crash.")
 
 
 # --- the coach speaks first -------------------------------------------------------------------------------
