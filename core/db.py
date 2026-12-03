@@ -205,6 +205,23 @@ CREATE TABLE IF NOT EXISTS questions_asked (
     PRIMARY KEY (user_id, question)
 );
 
+-- Onboarding v2 (core/onboarding.py): each answer saved the moment it's given, and where they are in the questions.
+CREATE TABLE IF NOT EXISTS profile (
+    user_id     INTEGER NOT NULL,
+    key         TEXT NOT NULL,
+    value_json  TEXT NOT NULL,
+    source      TEXT NOT NULL DEFAULT 'user',     -- user | default (filled in by "just give me the plan")
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (user_id, key)
+);
+CREATE TABLE IF NOT EXISTS onboarding (
+    user_id     INTEGER PRIMARY KEY,
+    status      TEXT NOT NULL,                    -- asking | review | done
+    retries     INTEGER NOT NULL DEFAULT 0,       -- unclear answers to the current question
+    started_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
 -- Goal programs (modules/goals): a goal, the answers it was built from, its days, and every change to them.
 CREATE TABLE IF NOT EXISTS goals (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1372,6 +1389,36 @@ def add_change_item(user_id: int, set_id: int, table: str, row_id: int, before: 
                      "VALUES (?, ?, ?, ?, ?, ?)", (user_id, set_id, table, row_id,
                                                    None if before is None else json.dumps(before, default=str),
                                                    None if after is None else json.dumps(after, default=str)))
+
+
+# --- onboarding v2 (core/onboarding.py) --------------------------------------
+
+def profile_answers(user_id: int) -> dict:
+    """{key: value} of everything they answered in onboarding."""
+    with connect() as conn:
+        rows = conn.execute("SELECT key, value_json FROM profile WHERE user_id = ?", (user_id,)).fetchall()
+    return {r["key"]: json.loads(r["value_json"]) for r in rows}
+
+
+def set_profile(user_id: int, key: str, value, source: str = "user", when: datetime | None = None) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO profile (user_id, key, value_json, source, updated_at) VALUES (?, ?, ?, ?, ?) "
+                     "ON CONFLICT(user_id, key) DO UPDATE SET value_json = excluded.value_json, "
+                     "source = excluded.source, updated_at = excluded.updated_at",
+                     (user_id, key, json.dumps(value), source, _iso(when or datetime.now(TZ))))
+
+
+def onboarding_state(user_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM onboarding WHERE user_id = ?", (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def set_onboarding(user_id: int, status: str, now: datetime, retries: int = 0) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO onboarding (user_id, status, retries, started_at, updated_at) VALUES (?, ?, ?, ?, ?) "
+                     "ON CONFLICT(user_id) DO UPDATE SET status = excluded.status, retries = excluded.retries, "
+                     "updated_at = excluded.updated_at", (user_id, status, retries, _iso(now), _iso(now)))
 
 
 def saved_from(user_id: int, message_id: int) -> bool:

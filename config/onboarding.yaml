@@ -1,0 +1,148 @@
+# Onboarding v2 (Fix pass 1, 3.4; core/onboarding.py). One question per message, in this order; buttons where the
+# answer is a choice, and typed answers always work too. Each answer is saved the moment it's given (table profile),
+# so onboarding resumes where it stopped and never asks twice. A step with `when` is asked only if an earlier answer
+# matches. "Just give me the plan" at any step fills the rest with each step's `default` (said in one line); a step
+# without a default is skipped then, except `required` ones.
+#
+# kind: choice (a button or the same words), choice_or_text (a button, or their own words), number (min..max),
+#       date (a future date, or a button), weekday, minutes, zip (US, 5 digits), hours (work hours), days (workdays),
+#       time (a morning time), bedtime (8pm-3am), text (their words)
+
+just_the_plan: "just give me the plan|give me the plan|skip the rest|skip these|use the defaults|whatever you think"
+
+steps:
+  - key: goal
+    ask: "What are you training for?"
+    kind: choice_or_text
+    buttons: {"Half marathon": half_marathon, "Get stronger": strength, "Both: hybrid": hybrid, "Something else": other}
+    default: half_marathon
+    required: true
+
+  - key: event_date
+    when: {goal: [half_marathon, hybrid]}
+    ask: "When's the race? A date like Mar 1, or tap below."
+    kind: date
+    buttons: {"No date yet": none}
+    default: none
+
+  - key: level
+    ask: "How much do you train now?"
+    kind: choice
+    buttons: {"New to it": new, "Some": some, "Regularly": regular}
+    default: some
+
+  - key: days_per_week
+    ask: "How many days a week can you train?"
+    kind: number
+    range: [1, 7]
+    buttons: {"3": 3, "4": 4, "5": 5, "6": 6}
+    default: 5
+
+  - key: minutes_per_session
+    ask: "How long can a usual session be?"
+    kind: minutes
+    range: [15, 240]
+    buttons: {"30 min": 30, "45 min": 45, "60 min": 60, "90 min": 90}
+    default: 60
+
+  - key: long_session_day
+    when: {goal: [half_marathon, hybrid]}
+    ask: "Which day suits your long run?"
+    kind: weekday
+    buttons: {"Saturday": saturday, "Sunday": sunday}
+    default: saturday
+
+  - key: longest_session_min
+    when: {goal: [half_marathon, hybrid]}
+    ask: "How long can that long day be?"
+    kind: minutes
+    range: [30, 300]
+    buttons: {"60 min": 60, "75 min": 75, "90 min": 90, "2 h": 120}
+    default: 90
+
+  - key: equipment
+    ask: "Where do you work out?"
+    kind: choice
+    buttons: {"Gym": gym, "At home": home, "Outdoors only": none}
+    default: gym
+
+  - key: run_surface
+    when: {goal: [half_marathon, hybrid]}
+    ask: "Do you run outdoors or on a treadmill?"
+    kind: choice
+    buttons: {"Outdoors": outdoors, "Treadmill": treadmill, "Both": both}
+    default: outdoors
+
+  - key: zip
+    ask: "What's your ZIP code? I use it for your local weather and time zone."
+    kind: zip
+
+  - key: work_hours
+    ask: "What are your usual work hours?"
+    kind: hours
+    buttons: {"9am–5pm": "09:00-17:00", "8am–4pm": "08:00-16:00", "It varies": varies, "Not working": none}
+    default: "09:00-17:00"
+
+  - key: workdays
+    when: {work_hours: {not: [none, varies]}}
+    ask: "Which days do you work?"
+    kind: days
+    buttons: {"Mon–Fri": [mon, tue, wed, thu, fri], "Sun–Thu": [sun, mon, tue, wed, thu], "Every day": [mon, tue, wed, thu, fri, sat, sun]}
+    default: [mon, tue, wed, thu, fri]
+
+  - key: wake_time
+    ask: "What time do you usually wake up?"
+    kind: time
+    buttons: {"6:00am": "06:00", "6:30am": "06:30", "7:00am": "07:00", "7:30am": "07:30"}
+    default: "07:00"
+
+  - key: bedtime
+    ask: "And when do you usually go to bed?"
+    kind: bedtime
+    buttons: {"10:00pm": "22:00", "10:30pm": "22:30", "11:00pm": "23:00", "11:30pm": "23:30"}
+    default: "23:00"
+
+  - key: preferred_time
+    ask: "When do you like to train?"
+    kind: choice
+    buttons: {"Morning": morning, "Lunch": lunch, "Evening": evening}
+    default: morning
+
+  - key: limits
+    ask: "Any injuries or limits I should plan around?"
+    kind: text
+    buttons: {"None": none}
+    default: none
+
+  - key: diet
+    ask: "Any way you eat that I should know about?"
+    kind: choice_or_text
+    buttons: {"No restrictions": none, "Vegetarian": vegetarian, "Vegan": vegan}
+    default: none
+
+  - key: wearable
+    ask: "What do you track sleep or workouts with?"
+    kind: choice
+    buttons: {"Oura": oura, "Whoop": whoop, "Apple Watch": apple_watch, "Nothing": none}
+    default: none
+
+  - key: caffeine_tips
+    ask: "Want tips on when to have caffeine?"
+    kind: choice
+    buttons: {"Yes": true, "No": false}
+    default: false
+
+  - key: ask_before_changes
+    ask: "Should I check with you before I change your plan?"
+    kind: choice
+    buttons: {"Yes, ask me": true, "No, just do it": false}
+    default: true
+
+  - key: consent
+    ask: >-
+      Last one. I store your answers (including your ZIP code), what you log, our chats and the data you connect
+      (read only). Chats may be reviewed to improve the coach, voice notes go to a speech-to-text provider, and
+      /delete removes everything. OK?
+    kind: choice
+    buttons: {"I agree": true}
+    required: true

@@ -1,0 +1,179 @@
+"""Onboarding v2 (Fix pass 1, 3.4; core/onboarding.py, config/onboarding.yaml): one question at a time with buttons,
+each answer saved at once, resumable, never asked twice, defaults on "just give me the plan", a summary to confirm."""
+import pytest
+
+from core import db, onboarding, users
+from core.coach import START
+from core.replies import Reply
+from tests.conftest import needs_fixtures
+from tests.test_replay import at, coach  # noqa: F401  (fixture)
+
+pytestmark = needs_fixtures
+
+# Every step answered by pressing a button (its label comes back as their words), ZIP and long-run typed.
+PRESSES = {"goal": "Half marathon", "event_date": "No date yet", "level": "Some", "days_per_week": "4",
+           "minutes_per_session": "45 min", "long_session_day": "Sunday", "longest_session_min": "90 min",
+           "equipment": "Gym", "run_surface": "Outdoors", "zip": "60614", "work_hours": "9am–5pm",
+           "workdays": "Mon–Fri", "wake_time": "6:30am", "bedtime": "10:30pm", "preferred_time": "Morning",
+           "limits": "None", "diet": "Vegetarian", "wearable": "Whoop", "caffeine_tips": "Yes",
+           "ask_before_changes": "No, just do it", "consent": "I agree"}
+
+
+def newcomer(coach, minute=0) -> tuple:
+    person = users.get(db.add_user("777", "New"))
+    reply = coach.handle_command(person, "start", at(9, minute), args="INVITE1")
+    return person, reply
+
+
+def key_of(reply: Reply) -> str:
+    return next(s["key"] for s in onboarding.steps() if reply.text.endswith(s["ask"].strip()))
+
+
+def labels(reply: Reply) -> list[str]:
+    return [b.label for b in reply.buttons]
+
+
+def test_a_new_person_gets_one_question_with_buttons(coach):
+    _, reply = newcomer(coach)
+    assert reply.text.startswith(START) and reply.text.endswith("What are you training for?")
+    assert labels(reply) == ["Half marathon", "Get stronger", "Both: hybrid", "Something else"]
+
+
+def test_buttons_all_the_way_through_then_the_summary_and_settings(coach):
+    person, reply = newcomer(coach)
+    asked = []
+    for n in range(40):
+        if reply.buttons and reply.buttons[0].label == onboarding.LOOKS_RIGHT:
+            break
+        key = key_of(reply)
+        asked.append(key)
+        reply = coach.handle_text(person, PRESSES[key], at(9, 1 + n))
+    assert len(asked) == len(set(asked)) == len(PRESSES)                      # every step once, none twice
+    assert labels(reply) == [onboarding.LOOKS_RIGHT, onboarding.CHANGE]
+    assert reply.text.splitlines()[0] == "Training for a half marathon: 4 days a week, 45 min, long run 90 min on Sunday."
+    assert "Up at 6:30am, bed at 10:30pm, training in the morning, work Mon–Fri 9:00am–5:00pm." in reply.text
+    done = coach.handle_text(person, onboarding.LOOKS_RIGHT, at(10))
+    assert done.text == onboarding.DONE_TEXT and onboarding.state(person) == onboarding.DONE
+    person = users.get(person.id)
+    rules = person.goals()
+    assert rules["schedule"]["bedtime"] == "22:30" and rules["schedule"]["workdays"] == ["mon", "tue", "wed", "thu", "fri"]
+    assert rules["caffeine_tips"] is True and person.wearable == "whoop" and not person.ask_before_changes
+    assert db.profile_answers(person.id)["zip"] == "60614"
+
+
+def test_typed_answers_are_read_by_code(coach):
+    person, reply = newcomer(coach)
+    typed = {"goal": "run a half in the spring", "event_date": "Mar 1", "level": "Regularly", "days_per_week": "5 days",
+             "minutes_per_session": "an hour", "long_session_day": "sat", "longest_session_min": "1.5 hours",
+             "equipment": "at home", "run_surface": "both", "zip": "10001", "work_hours": "8:30 to 5",
+             "workdays": "mon-thu", "wake_time": "6", "bedtime": "around 11", "preferred_time": "evening"}
+    for n, (key, text) in enumerate(typed.items()):
+        assert key_of(reply) == key, (key, reply.text)
+        reply = coach.handle_text(person, text, at(9, 1 + n))
+    a = db.profile_answers(person.id)
+    assert (a["goal"], a["days_per_week"], a["minutes_per_session"], a["longest_session_min"]) == \
+        ("half_marathon", 5, 60, 90)                       # their words name a goal a template covers
+    assert (a["work_hours"], a["workdays"], a["wake_time"], a["bedtime"]) == \
+        ("08:30-17:00", ["mon", "tue", "wed", "thu"], "06:00", "23:00")
+    assert a["event_date"].endswith("-03-01")
+
+
+def test_an_unclear_answer_is_asked_once_more_then_skipped_with_a_default(coach):
+    person, reply = newcomer(coach)
+    for text in ("Half marathon", "No date yet", "Some"):
+        reply = coach.handle_text(person, text, at(9, 1))
+    assert key_of(reply) == "days_per_week"
+    again = coach.handle_text(person, "lots", at(9, 2))
+    assert again.text.startswith(onboarding.AGAIN) and key_of(again) == "days_per_week"
+    moved = coach.handle_text(person, "dunno", at(9, 3))
+    assert moved.text.startswith("No problem") and key_of(moved) == "minutes_per_session"
+    assert db.profile_answers(person.id)["days_per_week"] == 5                   # the default
+
+
+def test_a_zip_that_isnt_one_is_asked_again(coach):
+    person, reply = newcomer(coach)
+    for text in ("Get stronger", "Some", "3", "30 min", "Gym"):
+        reply = coach.handle_text(person, text, at(9, 1))
+    assert key_of(reply) == "zip"
+    again = coach.handle_text(person, "1234", at(9, 2))
+    assert again.text.startswith(onboarding.AGAIN) and key_of(again) == "zip"
+    assert key_of(coach.handle_text(person, "94110", at(9, 3))) == "work_hours"
+
+
+def test_just_give_me_the_plan_fills_the_rest_in_one_line(coach):
+    person, reply = newcomer(coach)
+    for text in ("Half marathon", "No date yet"):
+        reply = coach.handle_text(person, text, at(9, 1))
+    skipped = coach.handle_text(person, "just give me the plan", at(9, 2))
+    assert skipped.text.startswith("I'll assume 5 days a week, 60 min.") and key_of(skipped) == "zip"
+    after_zip = coach.handle_text(person, "60614", at(9, 3))
+    assert key_of(after_zip) == "consent"                                        # the one step that must be asked
+    summary = coach.handle_text(person, "I agree", at(9, 4))
+    assert labels(summary) == [onboarding.LOOKS_RIGHT, onboarding.CHANGE]
+    assert db.profile_answers(person.id)["bedtime"] == "23:00"
+
+
+def test_it_resumes_where_it_stopped_and_never_asks_twice(coach):
+    from langgraph.checkpoint.memory import InMemorySaver
+    from core.coach import Coach
+    person, reply = newcomer(coach)
+    for text in ("Get stronger", "Regularly"):
+        reply = coach.handle_text(person, text, at(9, 1))
+    later = Coach(InMemorySaver(), use_fixtures=True)                           # a restart in between
+    resumed = later.handle_command(person, "start", at(18))
+    assert key_of(resumed) == "days_per_week" == key_of(reply)
+
+
+def test_a_message_that_isnt_an_answer_goes_to_the_agent_and_the_question_follows(coach, chat_model):
+    from tests.conftest import say
+    person, reply = newcomer(coach)
+    reply = coach.handle_text(person, "Half marathon", at(9, 1))
+    chat_model.script = [say("About 10 g of protein.")]
+    answered = coach.handle_text(person, "what's left to eat today", at(9, 2))
+    assert answered.text.startswith("About 10 g of protein.") and answered.text.endswith(reply.text)
+    assert labels(answered) == labels(reply) and "event_date" not in db.profile_answers(person.id)
+
+
+def test_change_something_at_the_end(coach):
+    person, reply = newcomer(coach)
+    coach.handle_text(person, "Get stronger", at(9, 1))
+    coach.handle_text(person, "just give me the plan", at(9, 2))
+    coach.handle_text(person, "60614", at(9, 3))
+    coach.handle_text(person, "I agree", at(9, 4))
+    assert coach.handle_text(person, onboarding.CHANGE, at(9, 5)).text == onboarding.CHANGE_ASK
+    changed = coach.handle_text(person, "bedtime 11:30pm", at(9, 6))
+    assert changed.text.startswith("Changed.") and "bed at 11:30pm" in changed.text
+    assert users.get(person.id).goals()["schedule"]["bedtime"] == "23:30"
+
+
+@pytest.mark.parametrize("args", ["", "SOMECODE"])
+def test_people_already_using_the_coach_are_not_asked_again(coach, user, args):
+    reply = coach.handle_command(user, "start", at(9), args=args)
+    assert reply.text == START and onboarding.state(user) is None
+
+
+def test_a_dated_half_marathon_becomes_a_program_and_diet_a_fact(coach, patch_oura):
+    from core import memory
+    from evals.setups import history, novice_runs
+    from modules.goals import service
+    history(patch_oura(), at(9).date(), novice_runs())               # a few weeks of runs, like the goal tests
+    person, reply = newcomer(coach)
+    presses = {**PRESSES, "event_date": "Mar 1", "wearable": "Oura", "days_per_week": "4", "minutes_per_session": "60 min", "longest_session_min": "2 h"}
+    for n in range(40):
+        if reply.buttons and reply.buttons[0].label == onboarding.LOOKS_RIGHT:
+            break
+        reply = coach.handle_text(person, presses[key_of(reply)], at(9, 1 + n))
+    done = coach.handle_text(person, onboarding.LOOKS_RIGHT, at(10))
+    assert done.text.startswith(onboarding.DONE_TEXT)
+    found = service.active(person)
+    assert found and found[0]["event_date"].endswith("-03-01") and found[2]           # the plan's days are saved
+    assert [f["text"] for f in memory.facts(person)] == ["Vegetarian"]
+
+
+def test_no_date_means_no_program_yet(coach):
+    from modules.goals import service
+    person, reply = newcomer(coach)
+    for n, text in enumerate(("Half marathon", "No date yet", "just give me the plan", "60614", "I agree")):
+        reply = coach.handle_text(person, text, at(9, n + 1))
+    assert coach.handle_text(person, onboarding.LOOKS_RIGHT, at(9, 10)).text == onboarding.DONE_TEXT
+    assert service.active(person) is None

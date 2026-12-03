@@ -10,7 +10,7 @@ from datetime import datetime
 from langchain_core.messages import AIMessage, HumanMessage
 
 from connectors.oura import latest_day, load_fixtures
-from core import alerts, chat_sessions, commands, db, models, voice
+from core import alerts, chat_sessions, commands, db, models, onboarding, voice
 from core.agent import build_agent
 from core.replies import Reply
 from core.tools import CORE_HELP
@@ -58,8 +58,10 @@ class Coach:
         chat_sessions.log(user, session, now, "assistant", reply)
         return reply
 
-    def handle_text(self, user, text: str, msg_time: datetime, source: str = "text") -> str:
-        """Their message (typed, or a voice note's transcript with source "voice") through the agent."""
+    def handle_text(self, user, text: str, msg_time: datetime, source: str = "text") -> str | Reply:
+        """Their message (typed, or a voice note's transcript with source "voice") through the agent. While
+        onboarding is open, code reads it as the answer first (a Reply with buttons); a message that isn't an
+        answer goes to the agent, and the open question follows its reply."""
         def ask_agent(session, now):
             config = {"configurable": {"thread_id": session["thread_id"], "user_id": user.id,
                                        "now": now.isoformat(), "session_id": session["id"],
@@ -76,6 +78,21 @@ class Coach:
                 return MODEL_DOWN_SAVED if message and db.saved_from(user.id, message["id"]) else MODEL_DOWN
             self.last_state = result
             return result["messages"][-1].content
+        if onboarding.active(user):
+            built = {}
+
+            def answer(session, now):
+                built["reply"] = onboarding.handle(user, text, now, self.use_fixtures)
+                if built["reply"] is not None:
+                    return built["reply"].text
+                agent_reply = ask_agent(session, now)
+                question = onboarding.question_now(user)
+                built["reply"] = Reply(f"{agent_reply}\n\n{question.text}" if question else agent_reply,
+                                       question.buttons if question else ())
+                return built["reply"].text
+            self._exchange(user, msg_time, text, answer, "voice" if source == "voice" else None)
+            return built["reply"]
+
         return self._exchange(user, msg_time, text, ask_agent, "voice" if source == "voice" else None)
 
     def handle_voice(self, user, audio: bytes | None, filename: str, seconds: float | None,
@@ -117,7 +134,7 @@ class Coach:
         builders = {
             "status": lambda now: Reply(status() if status else "Status is only available in the running server."),
             "connect": lambda now: Reply(CONNECT),
-            "start": lambda now: Reply(START),
+            "start": lambda now: self._start(user, now, args),
             "help": lambda now: Reply(help_text(user)),
             "today": lambda now: Reply(commands.today_text(user, now, self.use_fixtures)),
             "plan": lambda now: commands.plan_reply(user, now, self.use_fixtures),
@@ -126,6 +143,15 @@ class Coach:
             "settings": lambda now: commands.settings_reply(user, self.use_fixtures),
         }
         return self._command_exchange(user, msg_time, command, args, builders[command])
+
+    def _start(self, user, now: datetime, args: str) -> Reply:
+        """/start: a person who just joined with an invite code starts onboarding (one question at a time); everyone
+        else gets the welcome. Existing people aren't asked again (not yet)."""
+        if args.strip() and onboarding.state(user) is None and not db.profile_answers(user.id) and user.id != 1:
+            return onboarding.start(user, now, START)
+        if onboarding.active(user):
+            return onboarding.question_now(user) or Reply(START)
+        return Reply(START)
 
     def _command_exchange(self, user, msg_time: datetime, command: str, args: str, build) -> Reply:
         """Log the command and its reply in their chat session, like any message (buttons aren't logged)."""
