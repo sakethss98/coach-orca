@@ -9,6 +9,14 @@ from tests.conftest import needs_fixtures
 from tests.test_replay import at, coach  # noqa: F401  (fixture)
 
 pytestmark = needs_fixtures
+from core.places import timezone_for as REAL_TZ  # noqa: E402  (the real lookup, for the test that serves responses)
+
+
+@pytest.fixture(autouse=True)
+def zip_lookup_works(monkeypatch):
+    """The ZIP's time zone lookup answers (Chicago) unless a test says otherwise."""
+    from core import places
+    monkeypatch.setattr(places, "timezone_for", lambda z: "America/Chicago")
 
 # Every step answered by pressing a button (its label comes back as their words), ZIP and long-run typed.
 PRESSES = {"goal": "Half marathon", "event_date": "No date yet", "level": "Some", "days_per_week": "4",
@@ -181,6 +189,8 @@ def test_no_date_means_no_program_yet(coach):
 
 def test_the_zip_sets_their_time_zone(coach, monkeypatch):
     import json
+    from core import places
+    monkeypatch.setattr(places, "timezone_for", REAL_TZ)
     from pathlib import Path
     from core import weather
     data = Path(__file__).parent / "data" / "nws" / "points.json"
@@ -192,3 +202,38 @@ def test_the_zip_sets_their_time_zone(coach, monkeypatch):
         reply = coach.handle_text(person, text, at(9, 1))
     coach.handle_text(person, "80202", at(9, 2))
     assert users.get(person.id).tz.key == "America/Denver"
+
+
+def test_when_the_time_zone_lookup_fails_twice_it_asks_with_buttons(coach, monkeypatch):
+    from core import places
+    calls = []
+    monkeypatch.setattr(places, "timezone_for", lambda z: calls.append(z))          # the lookup fails every time
+    person, reply = newcomer(coach)
+    for text in ("Get stronger", "Some", "3", "30 min", "Gym"):
+        reply = coach.handle_text(person, text, at(9, 1))
+    asked = coach.handle_text(person, "60614", at(9, 2))
+    assert len(calls) == 2 and key_of(asked) == "time_zone"                          # one retry, then ask
+    assert labels(asked) == ["Central", "Eastern", "Mountain", "Pacific", "Other"]
+    other = coach.handle_text(person, "Other", at(9, 3))
+    assert key_of(other) == "time_zone_other"
+    coach.handle_text(person, "Arizona", at(9, 4))
+    assert users.get(person.id).tz.key == "America/Phoenix"
+
+
+def test_the_admin_can_run_onboarding_again_for_one_person(coach, user):
+    from core.coach import Coach  # noqa: F401
+    from sqlite3 import connect
+    with connect(db._db_path) as conn:
+        conn.execute("UPDATE users SET telegram_chat_id = '111' WHERE id = 1")
+    me = users.default()
+    first = coach.handle_command(me, "onboard", at(9))
+    assert first.text.endswith("What are you training for?")                         # the admin, right away
+    person, _ = newcomer(coach)
+    coach.handle_text(person, "Get stronger", at(9, 1))
+    said = coach.handle_command(me, "onboard", at(9, 2), args=str(person.id))
+    assert said.text == f"Onboarding restarts for user {person.id} at their next message."
+    assert db.profile_answers(person.id) == {}
+    asked = coach.handle_text(person, "hi", at(9, 3))                                # not read as an answer
+    assert asked.text.endswith("What are you training for?") and db.profile_answers(person.id) == {}
+    refused = coach.handle_command(person, "onboard", at(9, 4))
+    assert refused.text.startswith("I don't have /onboard.")                         # not for anyone else

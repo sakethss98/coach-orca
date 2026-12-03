@@ -10,7 +10,7 @@ from datetime import datetime
 from langchain_core.messages import AIMessage, HumanMessage
 
 from connectors.oura import latest_day, load_fixtures
-from core import alerts, chat_sessions, commands, db, models, onboarding, voice
+from core import alerts, chat_sessions, commands, db, models, onboarding, users, voice
 from core.agent import build_agent
 from core.replies import Reply
 from core.tools import CORE_HELP
@@ -32,7 +32,8 @@ CONNECT = ("Connecting a wearable here is coming soon. Until then, tell me how y
 MODEL_DOWN = "I'm having trouble right now. Try again in a few minutes."
 MODEL_DOWN_SAVED = "I'm having trouble right now, but what you sent was saved. Ask me anything else in a few minutes."
 RECURSION_LIMIT = 25
-ADMIN_ONLY = {"status", "crash"}      # /crash: a forced error, to test the admin alert end to end
+ADMIN_ONLY = {"status", "crash", "onboard"}   # /crash: a forced error, to test the admin alert end to end; /onboard:
+                                               # onboarding again for one person ("/onboard" = the admin, "/onboard 7")
 
 
 class Coach:
@@ -78,10 +79,13 @@ class Coach:
                 return MODEL_DOWN_SAVED if message and db.saved_from(user.id, message["id"]) else MODEL_DOWN
             self.last_state = result
             return result["messages"][-1].content
-        if onboarding.active(user):
+        if onboarding.active(user) or onboarding.state(user) == onboarding.PENDING:
             built = {}
 
             def answer(session, now):
+                if onboarding.state(user) == onboarding.PENDING:      # restarted by the admin: ask, don't read it
+                    built["reply"] = onboarding.start(user, now)
+                    return built["reply"].text
                 built["reply"] = onboarding.handle(user, text, now, self.use_fixtures)
                 if built["reply"] is not None:
                     return built["reply"].text
@@ -135,6 +139,7 @@ class Coach:
             "status": lambda now: Reply(status() if status else "Status is only available in the running server."),
             "connect": lambda now: Reply(CONNECT),
             "start": lambda now: self._start(user, now, args),
+            "onboard": lambda now: self._onboard_again(user, now, args),
             "help": lambda now: Reply(help_text(user)),
             "today": lambda now: Reply(commands.today_text(user, now, self.use_fixtures)),
             "plan": lambda now: commands.plan_reply(user, now, self.use_fixtures),
@@ -152,6 +157,20 @@ class Coach:
         if onboarding.active(user):
             return onboarding.question_now(user) or Reply(START)
         return Reply(START)
+
+    def _onboard_again(self, admin, now: datetime, args: str) -> Reply:
+        """Admin only: clear one person's onboarding answers and ask again. Themselves: the first question now.
+        Someone else: their next message gets the first question (it isn't read as an answer)."""
+        target = admin if args.strip() in ("", "me") else None
+        if target is None:
+            try:
+                target = users.get(int(args.strip()))
+            except (ValueError, LookupError):
+                return Reply(f"No user {args.strip()!r}.")
+        onboarding.reset(target, now)
+        if target.id == admin.id:
+            return onboarding.start(target, now)
+        return Reply(f"Onboarding restarts for user {target.id} at their next message.")
 
     def _command_exchange(self, user, msg_time: datetime, command: str, args: str, build) -> Reply:
         """Log the command and its reply in their chat session, like any message (buttons aren't logged)."""

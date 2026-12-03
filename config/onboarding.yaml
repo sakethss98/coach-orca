@@ -77,6 +77,19 @@ steps:
     ask: "What's your ZIP code? I use it for your local weather and time zone."
     kind: zip
 
+  - key: time_zone                 # only when their ZIP's time zone couldn't be looked up (after one retry)
+    when: {time_zone_needed: [true]}
+    ask: "I couldn't look up your time zone. Which is it?"
+    kind: choice
+    buttons: {"Central": America/Chicago, "Eastern": America/New_York, "Mountain": America/Denver,
+              "Pacific": America/Los_Angeles, "Other": other}
+
+  - key: time_zone_other
+    when: {time_zone: [other]}
+    ask: "Which one?"
+    kind: choice
+    buttons: {"Arizona": America/Phoenix, "Alaska": America/Anchorage, "Hawaii": Pacific/Honolulu}
+
   - key: work_hours
     ask: "What are your usual work hours?"
     kind: hours

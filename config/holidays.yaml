@@ -1,0 +1,9 @@
+# Days off for everyone who works (decided 2026-12-02: these six, not all 11 federal holidays). A holiday is a day off
+# unless they say they're working ("I'm working today"). core/workdays.py computes the dates.
+holidays:
+  - {name: "New Year's Day", month: 1, day: 1}
+  - {name: Memorial Day, month: 5, weekday: mon, nth: last}
+  - {name: Independence Day, month: 7, day: 4}
+  - {name: Labor Day, month: 9, weekday: mon, nth: 1}
+  - {name: Thanksgiving, month: 11, weekday: thu, nth: 4}
+  - {name: Christmas Day, month: 12, day: 25}

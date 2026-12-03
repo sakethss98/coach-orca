@@ -22,7 +22,7 @@ from core.config import ROOT
 from core.labels import clock
 from core.replies import Button, Reply
 
-ASKING, REVIEW, DONE = "asking", "review", "done"
+ASKING, REVIEW, DONE, PENDING = "asking", "review", "done", "pending"   # pending: the admin restarted it
 LOOKS_RIGHT, CHANGE = "Looks right", "Change something"
 NOT_ANSWER = object()          # not an answer to the question (a question of theirs, a food log…): the agent's
 UNCLEAR = object()             # an answer code couldn't read: asked once more
@@ -215,9 +215,19 @@ def apply(user, key: str, value) -> None:
         users.update_rules(user, {"schedule": {key: value}})
     elif key == "zip":
         from core import places
-        tz = places.timezone_for(value)
+        tz = places.timezone_for(value) or places.timezone_for(value)        # one retry, then we ask: never a guess
         if tz:
             db.set_setting(user.id, "timezone", tz)
+        else:
+            db.set_profile(user.id, "time_zone_needed", True, "code")
+    elif key in ("time_zone", "time_zone_other") and value != "other":
+        db.set_setting(user.id, "timezone", value)
+
+
+def reset(user, now: datetime) -> None:
+    """Onboarding again (admin): their answers are cleared; settings and rules they set stay until answered anew."""
+    db.clear_profile(user.id)
+    db.set_onboarding(user.id, PENDING, now)
 
 
 def save(user, key: str, value, now: datetime, source: str = "user") -> None:

@@ -1407,6 +1407,11 @@ def profile_answers(user_id: int) -> dict:
     return {r["key"]: json.loads(r["value_json"]) for r in rows}
 
 
+def clear_profile(user_id: int) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM profile WHERE user_id = ?", (user_id,))
+
+
 def set_profile(user_id: int, key: str, value, source: str = "user", when: datetime | None = None) -> None:
     with connect() as conn:
         conn.execute("INSERT INTO profile (user_id, key, value_json, source, updated_at) VALUES (?, ?, ?, ?, ?) "
