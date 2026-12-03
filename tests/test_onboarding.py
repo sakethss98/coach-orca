@@ -61,7 +61,8 @@ def test_buttons_all_the_way_through_then_the_summary_and_settings(coach):
     assert reply.text.splitlines()[0] == "Training for a half marathon: 4 days a week, 45 min, long run 90 min on Sunday."
     assert "Up at 6:30am, bed at 10:30pm, training in the morning, work Mon–Fri 9:00am–5:00pm." in reply.text
     done = coach.handle_text(person, onboarding.LOOKS_RIGHT, at(10))
-    assert done.text == onboarding.DONE_TEXT and onboarding.state(person) == onboarding.DONE
+    assert done.text.startswith(onboarding.DONE_TEXT) and onboarding.state(person) in (onboarding.DONE,
+                                                                                         onboarding.STARTING)
     person = users.get(person.id)
     rules = person.goals()
     assert rules["schedule"]["bedtime"] == "22:30" and rules["schedule"]["workdays"] == ["mon", "tue", "wed", "thu", "fri"]
@@ -183,7 +184,7 @@ def test_no_date_means_no_program_yet(coach):
     person, reply = newcomer(coach)
     for n, text in enumerate(("Half marathon", "No date yet", "just give me the plan", "60614", "I agree")):
         reply = coach.handle_text(person, text, at(9, n + 1))
-    assert coach.handle_text(person, onboarding.LOOKS_RIGHT, at(9, 10)).text == onboarding.DONE_TEXT
+    assert coach.handle_text(person, onboarding.LOOKS_RIGHT, at(9, 10)).text.startswith(onboarding.DONE_TEXT)
     assert service.active(person) is None
 
 
@@ -265,3 +266,42 @@ def test_devices_are_picked_several_at_once_and_apple_watch_brings_its_token(coa
     assert done.text.startswith("Your shortcut token") and "Setup guide: " in done.text and "/guide/apple" in done.text
     person = users.get(person.id)
     assert person.goals()["devices"] == ["oura", "apple_watch"] and person.wearable == "oura"
+
+
+
+# --- the first day: [Start today] [Start tomorrow] --------------------------------------------------------------------
+
+def finished(coach, hour, minute=0):
+    """A person who goes through onboarding (defaults, wake 7:00, bed 11:00pm, no device) and says Looks right at
+    hour:minute; returns (person, the reply to Looks right)."""
+    person, _ = newcomer(coach)
+    for text in ("Get stronger", "just give me the plan", "60614", "I agree"):
+        coach.handle_text(person, text, at(hour, minute))
+    return person, coach.handle_text(person, onboarding.LOOKS_RIGHT, at(hour, minute))
+
+
+def test_late_evening_says_when_the_first_plan_comes(coach):
+    person, reply = finished(coach, 21, 30)                   # bed 11pm: no session fits before its cutoff
+    assert reply.text.endswith("Your first plan comes tomorrow at 7:00am.") and not reply.buttons
+    assert onboarding.state(person) == onboarding.DONE
+    from core import daily
+    assert daily.tick(users.get(person.id), at(21, 45), lambda r: None) == []      # nothing more today
+
+
+def test_midday_offers_today_and_start_today_asks_right_away(coach):
+    person, reply = finished(coach, 12)
+    assert reply.text.endswith(onboarding.START_ASK)
+    assert [b.label for b in reply.buttons] == [onboarding.START_TODAY, onboarding.START_TOMORROW]
+    started = coach.handle_text(person, onboarding.START_TODAY, at(12, 1))
+    assert started.text.startswith("Morning! How's your energy") and onboarding.state(person) == onboarding.DONE
+    from core import daily
+    assert daily.tick(users.get(person.id), at(12, 30), lambda r: None) == []      # asked once, not again
+
+
+def test_early_morning_and_a_typed_start_tomorrow(coach):
+    person, reply = finished(coach, 5, 30)
+    assert reply.buttons and reply.text.endswith(onboarding.START_ASK)
+    later = coach.handle_text(person, "start my plan tomorrow", at(5, 31))
+    assert later.text == "Your first plan comes tomorrow at 7:00am."
+    from core import daily
+    assert daily.tick(users.get(person.id), at(7, 0), lambda r: None) == []        # not today: tomorrow it is

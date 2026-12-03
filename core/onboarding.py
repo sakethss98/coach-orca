@@ -23,6 +23,10 @@ from core.labels import clock
 from core.replies import Button, Reply
 
 ASKING, REVIEW, DONE, PENDING = "asking", "review", "done", "pending"   # pending: the admin restarted it
+STARTING = "starting"          # set up: waiting for [Start today] [Start tomorrow]
+START_TODAY, START_TOMORROW = "Start today", "Start tomorrow"
+START_ASK = "When do you want to start?"
+FIRST_PLAN = "Your first plan comes tomorrow at {time}."
 LOOKS_RIGHT, CHANGE = "Looks right", "Change something"
 NOT_ANSWER = object()          # not an answer to the question (a question of theirs, a food log…): the agent's
 UNCLEAR = object()             # an answer code couldn't read: asked once more
@@ -53,7 +57,7 @@ def state(user) -> str | None:
 
 
 def active(user) -> bool:
-    return state(user) in (ASKING, REVIEW)
+    return state(user) in (ASKING, REVIEW, STARTING)
 
 
 # --- which question is next ---------------------------------------------------------------------------------------
@@ -275,6 +279,8 @@ def handle(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply 
     answers it, and coach.py adds the question after its reply)."""
     if state(user) == REVIEW:
         return _review(user, text, now, use_fixtures)
+    if state(user) == STARTING:
+        return _start_when(user, text, now, use_fixtures)
     answers = db.profile_answers(user.id)
     step = next_step(answers)
     if step is None:
@@ -353,6 +359,8 @@ def apple_guide_url() -> str:
 
 def question_now(user) -> Reply | None:
     """The open question (to repeat after the agent answered something else), or None."""
+    if state(user) == STARTING:
+        return Reply(START_ASK, (Button(START_TODAY, START_TODAY), Button(START_TOMORROW, START_TOMORROW)))
     if state(user) == REVIEW:
         return Reply(REVIEW_ASK, (Button(LOOKS_RIGHT, LOOKS_RIGHT), Button(CHANGE, CHANGE)))
     step = next_step(db.profile_answers(user.id)) if state(user) == ASKING else None
@@ -401,7 +409,8 @@ def _review(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply
     if _norm(text) == _norm(LOOKS_RIGHT) or re.fullmatch(r"\s*(yes|yep|yeah|looks (right|good)|correct|ok|okay)\W*",
                                                           text, re.I):
         db.set_onboarding(user.id, DONE, now)
-        return finish(users.get(user.id), now, use_fixtures)
+        done = finish(users.get(user.id), now, use_fixtures)
+        return _offer_start(users.get(user.id), done, now, use_fixtures)
     if _norm(text) == _norm(CHANGE):
         return Reply(CHANGE_ASK)
     for step in steps():                 # "bedtime 11:30pm", "4 days a week": a change to one answer
@@ -471,3 +480,81 @@ def _program(user, a: dict, now: datetime, use_fixtures: bool) -> str:
     if goal["status"] != "proposed":
         return text                       # it doesn't fit as asked: the choices, in code (answer_goal takes it from here)
     return f"{DONE_TEXT}\n\n{service.activate(user, goal, day, now, use_fixtures)}"
+
+
+
+# --- the first day: start today (if there's still time) or tomorrow -----------------------------------------------
+
+TODAY_WORDS = re.compile(r"\b(today|now|right away|tonight)\b", re.I)
+TOMORROW_WORDS = re.compile(r"\b(tomorrow|tmrw|in the morning)\b", re.I)
+
+
+def _first_plan_at(user, now: datetime) -> str:
+    from datetime import timedelta
+    from core import daily
+    from core.day import day_of
+    at = daily.send_time(user, day_of(user, now) + timedelta(days=1))
+    return clock(at) if at else "your wake time"
+
+
+def can_start_today(user, now: datetime, use_fixtures: bool = False) -> bool:
+    """There's still time today for the session today's plan would have (before its bedtime cutoff)."""
+    from core import day_plan
+    try:
+        return day_plan.facts(user, now, use_fixtures)["start"] is not None
+    except Exception:
+        return False
+
+
+def _offer_start(user, done: Reply, now: datetime, use_fixtures: bool) -> Reply:
+    """After "Looks right": [Start today] [Start tomorrow] when today still has time for a session; else when the
+    first plan comes."""
+    user = users.get(user.id)
+    if can_start_today(user, now, use_fixtures):
+        db.set_onboarding(user.id, STARTING, now)
+        return Reply(f"{done.text}\n\n{START_ASK}",
+                     (Button(START_TODAY, START_TODAY), Button(START_TOMORROW, START_TOMORROW)))
+    _not_today(user, now)
+    return Reply(f"{done.text}\n\n{FIRST_PLAN.format(time=_first_plan_at(user, now))}")
+
+
+def _not_today(user, now: datetime) -> None:
+    """Nothing more today: the day's question and plan count as given (the coach's day starts tomorrow)."""
+    from core.day import day_of
+    day = day_of(user, now)
+    for kind in ("daily_question", "day_plan"):
+        db.log_nudge(user.id, day, kind, "", "not_today", "they start tomorrow", now)
+
+
+def _start_when(user, text: str, now: datetime, use_fixtures: bool) -> Reply | None:
+    """[Start today]: today's question (or plan) right away, as the reply. [Start tomorrow] (or "start my plan
+    tomorrow"): when the first plan comes. Anything else: the agent, then the question again."""
+    today_, tomorrow = TODAY_WORDS.search(text), TOMORROW_WORDS.search(text)
+    if _norm(text) == _norm(START_TOMORROW) or (tomorrow and not today_):
+        db.set_onboarding(user.id, DONE, now)
+        _not_today(user, now)
+        return Reply(FIRST_PLAN.format(time=_first_plan_at(user, now)))
+    if _norm(text) == _norm(START_TODAY) or (today_ and not tomorrow):
+        db.set_onboarding(user.id, DONE, now)
+        return _today_now(user, now, use_fixtures)
+    return None
+
+
+def _today_now(user, now: datetime, use_fixtures: bool) -> Reply:
+    from core import daily, day_plan
+    from core.day import day_of
+    user = users.get(user.id)                     # onboarding just set their devices and settings
+    day = day_of(user, now)
+    ask = daily.asks(user, use_fixtures)
+    if ask:
+        hint = daily._from_watch(user, day, use_fixtures)
+        row = db.daily_checkin(user.id, day)
+        still = daily.missing(row, ask)
+        if still:
+            db.set_daily_checkin(user.id, day, asked_at=now)
+            q = daily.question(ask, still, hint)
+            db.log_nudge(user.id, day, "daily_question", q.text, "reply", "they started today", now)
+            return q
+    plan = day_plan.build(user, now, use_fixtures)
+    db.log_nudge(user.id, day, "day_plan", plan.text, "reply", "they started today", now)
+    return plan

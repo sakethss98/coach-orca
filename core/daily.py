@@ -189,7 +189,7 @@ def send_time(user, day: date) -> datetime | None:
 
 
 def _sent(user, day: date, kind: str) -> bool:
-    return any(n["kind"] == kind for n in db.nudges_on(user.id, day, ("sent", "reply")))
+    return any(n["kind"] == kind for n in db.nudges_on(user.id, day, ("sent", "reply", "not_today")))
 
 
 def plan_deadline(user, day: date, asked_at: datetime) -> datetime:
