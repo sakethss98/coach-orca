@@ -137,7 +137,7 @@ def merge_activity(oura: list[dict], sessions: list[dict]) -> list[dict]:
         merged.append({
             **s,
             "source": "both",
-            "activity": f"{s['workout_type']} (Oura: {', '.join(o['activity'] for o in matches)})",
+            "activity": f"{s['workout_type']} (recorded: {', '.join(o['activity'] for o in matches)})",
             "label": s["label"],
             "start": min(o["start"] for o in matches),
             "end": max(o["end"] for o in matches),

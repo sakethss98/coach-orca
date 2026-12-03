@@ -56,7 +56,7 @@ class TrainingModule:
     def nudges(self) -> list[NudgeSpec]:
         return [NudgeSpec("morning_checkin", "first message of the day, no check-in yet",
                           "Want to check in for today's workout?"),
-                NudgeSpec("post_workout", "Oura records a workout matching today's plan",
+                NudgeSpec("post_workout", "their device records a workout matching today's plan",
                           "Nice work, I saw your workout. How did it feel?")]
 
     def score(self, user, day: date, now: datetime | None = None) -> ScoreComponent:

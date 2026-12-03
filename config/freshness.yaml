@@ -1,3 +1,3 @@
-# Fresh wearable data (Fix pass 1, BUG-9; core/freshness.py).
+# Fresh wearable data (Fix pass 1, BUG-9; core/freshness.py). The lines themselves, and when a nap counts for the
+# next day, are per source: config/sources.yaml.
 max_age_min: 15          # a data question refetches when our last fetch is older than this
-nap_evening_after: "18:00"   # a nap mentioned after this: Oura counts it in tomorrow's scores (Oura's nap article)

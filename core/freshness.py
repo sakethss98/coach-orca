@@ -1,4 +1,5 @@
-"""Fresh wearable data (Fix pass 1, BUG-9).
+"""Fresh wearable data (Fix pass 1, BUG-9). Every line comes from the config entry of the source their sleep and
+readiness come from (config/sources.yaml, core/sources.py): no device name is written here.
 
 A data question ("check my metrics", "how did I sleep?", "is it updated?", "I had a nap", "too late for a run?")
 refetches the wearable when our last fetch is older than `max_age_min` (config/freshness.yaml), before the agent
@@ -6,8 +7,8 @@ reads anything. Then code adds, only when it applies:
 - "Oura data as of 8:15pm." under a reply that states numbers from a health tool (our fetch time: Oura doesn't say
   when the ring last synced to its app, so we never claim a sync time);
 - "Updated from Oura: readiness 78 → 85." when the refetch changed a number;
-- SYNC_HINT when today's sleep or readiness isn't in yet, or they mention a nap before the evening;
-- NAP_EVENING for a nap mentioned in the evening (Oura counts it in the next day's scores).
+- the source's sync_hint when today's sleep or readiness isn't in yet, or they mention a nap before the evening;
+- its nap_evening line for a nap mentioned after its nap_evening_after (Oura counts it in the next day's scores).
 """
 import re
 from datetime import date, datetime, time, timedelta
@@ -17,7 +18,7 @@ import yaml
 
 from connectors import oura
 from connectors.health import Health
-from core import db
+from core import db, sources
 from core.config import ROOT
 from core.labels import clock
 
@@ -30,10 +31,13 @@ SHOWN = {"readiness_score": "readiness", "sleep_score": "sleep score", "sleep_ho
          "hrv_ms": "HRV", "resting_hr": "resting heart rate"}
 UNITS = {"sleep_hours": " h", "hrv_ms": " ms"}
 HEALTH_TOOLS = {"get_today", "refresh_health", "health_range", "day_summary"}
-AS_OF = "Oura data as of {time}."
-CHANGED = "Updated from Oura: {changes}."
-SYNC_HINT = "Open the Oura app so it syncs, then ask me again."
-NAP_EVENING = "Oura adds evening naps to tomorrow's scores."
+
+
+def source_line(fresh: dict | None, field: str, **values) -> str | None:
+    """A line from the source's config entry (as_of, changed, sync_hint, nap_evening), or None if it has none."""
+    entry = sources.by_key((fresh or {}).get("source"))
+    text = (entry or {}).get(field)
+    return text.format(**values) if text else None
 
 
 @lru_cache(maxsize=1)
@@ -55,7 +59,8 @@ def before_answer(user, day: date, now: datetime, use_fixtures: bool) -> dict | 
     {"as_of": iso time of our fetch, "changed": [[name, before, after]], "missing_today": bool}, or None when no
     wearable is connected."""
     health = Health(use_fixtures)
-    if not health.connected(user):
+    src = sources.for_metric(user, "readiness", use_fixtures) or sources.for_metric(user, "sleep", use_fixtures)
+    if src is None or src.get("connection") != "api" or not health.connected(user):
         return None
     cache = db.get_oura_cache(user.id)
     old = _today(cache["raw"], day, user.tz) if cache else {}
@@ -70,7 +75,8 @@ def before_answer(user, day: date, now: datetime, use_fixtures: bool) -> dict | 
     changed = [[key, old.get(key), new.get(key)] for key in SHOWN
                if old.get(key) is not None and new.get(key) is not None and old[key] != new[key]]
     return {"as_of": cache["fetched_at"].isoformat() if cache else None, "changed": changed if stale else [],
-            "missing_today": new.get("readiness_score") is None or new.get("sleep_score") is None}
+            "missing_today": new.get("readiness_score") is None or new.get("sleep_score") is None,
+            "source": src["key"]}
 
 
 def _value(key: str, value) -> str:
@@ -112,13 +118,14 @@ def lines(fresh: dict | None, message: str, reply: str, numbers: set[float], now
         return []
     out = []
     if fresh["changed"]:
-        out.append(CHANGED.format(changes=", ".join(f"{SHOWN[k]} {_value(k, a)} → {_value(k, b)}"
-                                                    for k, a, b in fresh["changed"])))
+        out.append(source_line(fresh, "changed", changes=", ".join(f"{SHOWN[k]} {_value(k, a)} → {_value(k, b)}"
+                                                                   for k, a, b in fresh["changed"])))
     if states_health(reply, numbers) and fresh["as_of"] and "as of" not in reply.lower():
-        out.append(AS_OF.format(time=clock(datetime.fromisoformat(fresh["as_of"]).astimezone(tz))))
-    evening = now.time() >= time.fromisoformat(settings()["nap_evening_after"])
+        out.append(source_line(fresh, "as_of", time=clock(datetime.fromisoformat(fresh["as_of"]).astimezone(tz))))
+    after = (sources.by_key(fresh.get("source")) or {}).get("nap_evening_after")
+    evening = bool(after) and now.time() >= time.fromisoformat(after)
     if NAP.search(message) and evening:
-        out.append(NAP_EVENING)
+        out.append(source_line(fresh, "nap_evening"))
     elif fresh["missing_today"] or NAP.search(message):
-        out.append(SYNC_HINT)
-    return out
+        out.append(source_line(fresh, "sync_hint"))
+    return [line for line in out if line]

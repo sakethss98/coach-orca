@@ -96,7 +96,7 @@ def test_h_3_late_in_the_evening_is_no_and_a_wrong_yes_becomes_codes_sentence(co
     reply = Chat(coach, user, chat_model).send(CELSIUS_Q, 21, 0, [
         call("food_facts", text="a can of Celsius"), say("Sure, go for it."), say("Sure, enjoy it.")])  # + rewrite
     first = reply.split("\n\n")[0]
-    assert first.startswith("Not now: your usual bedtime (") and "caffeine this late can cut into your sleep" in first
+    assert first.startswith("Not now: your bedtime (") and "caffeine this late can cut into your sleep" in first
 
 
 def test_h_3_a_run_later_today_is_wait(coach, user, chat_model, fake_llm):
@@ -163,7 +163,7 @@ def test_h_6_caffeine_for_them_today_with_what_they_had_and_their_bedtime(coach,
     assert "about 110 mg for you today (with the 80 mg you've had today)" in later
     evening = Chat(coach, user, chat_model).send(COFFEE_QUESTION, 20, 0, [call("fueling_plan", parts=["caffeine"]),
                                                                          say("")])
-    assert evening.startswith("Caffeine: skip it today: your usual bedtime (")
+    assert evening.startswith("Caffeine: skip it today: your bedtime (")
 
 
 # --- H-7 real foods and timing in the fueling plan --------------------------------------------------------------

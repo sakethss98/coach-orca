@@ -1,11 +1,17 @@
 """What the person reads about training: the plan message and the full "why". Plain words only
 (labels.py), no internal terms. Code builds these; the agent sends them exactly as they are.
 """
+from core import sources
 from core.labels import PLAIN_METRIC, blocks_phrase, clock, clock_range, emoji, workout_label
 from modules.nutrition.messages import kcal_protein
 from modules.training.blocks import blocks_of
 
-DONE_PROMPT = "Tell me when you're done, or I'll mark it from Oura when it records it."
+def done_prompt(workouts: dict | None) -> str:
+    """The plan's last line: their workouts source marks it when it records it (named from config), else they tell
+    us (no device named: core/sources.py)."""
+    if workouts and workouts.get("marks_workouts"):
+        return f"Tell me when you're done, or I'll mark it from {workouts['name']} when it records it."
+    return "Tell me when you're done and I'll mark it."
 
 
 def _num(value, unit: str = "") -> str:
@@ -61,8 +67,9 @@ def format_activity(items: list[dict]) -> str:
     return "; ".join(parts)
 
 
-def format_plan(state: dict) -> str:
-    """The short plan message (workout or rest). Full detail is behind /why."""
+def format_plan(state: dict, workouts: dict | None = None) -> str:
+    """The short plan message (workout or rest). Full detail is behind /why. `workouts`: where their workouts come
+    from (core/sources.for_metric), or None."""
     plan, c = state["final_plan"], state["context"]
     lines = [readiness_line(state["oura"]["today"]["readiness_score"])]
     rest = plan["workout_type"] == "rest"
@@ -88,7 +95,7 @@ def format_plan(state: dict) -> str:
             lines += [f"🍽 Before: {plan['food_before']}", f"After: {plan['food_after']}"]
         else:
             lines.append(f"🍽 After: {plan['food_after']}")
-        lines += ["", DONE_PROMPT]
+        lines += ["", done_prompt(workouts)]
     return "\n".join(lines)
 
 
@@ -116,14 +123,16 @@ def _done_line(session: dict) -> str | None:
     for i, b in enumerate(blocks_of(plan)):
         label = workout_label(b["workout_type"], plan.get("split_day"))
         d = done.get(i)
-        by = "Oura" if d and d["done_by"] == "oura" else "you"
+        source = sources.by_key(d["done_by"]) if d else None
+        by = source["name"] if source else "you"
         parts.append(f"{label} {clock_range(d['start'][11:16], d['end'][11:16])} (from {by})" if d
                      else f"{label} not yet")
     return "Done: " + "; ".join(parts)
 
 
-def format_why(session: dict | None) -> str:
-    """Everything behind the latest plan, in plain words."""
+def format_why(session: dict | None, readiness_source: str | None = None) -> str:
+    """Everything behind the latest plan, in plain words. `readiness_source`: the name of where their readiness and
+    sleep come from (None: "Your data")."""
     if session is None:
         return "No plan yet today. Want one now?"
     plan, d = session["plan_json"] or {}, session["details_json"] or {}
@@ -148,7 +157,7 @@ def format_why(session: dict | None) -> str:
             if m["today"] is not None:
                 usual = f" (usual {m['avg_7d']})" if m["avg_7d"] is not None else ""
                 parts.append(f"{PLAIN_METRIC[key]} {m['today']}{unit}{usual}")
-        lines.append("Oura: " + " · ".join(parts))
+        lines.append(f"{readiness_source or 'Your data'}: " + " · ".join(parts))
         lines.append(f"Recovery: {d['oura_band']['plain']}")
         if d["band"]["changed_by_checkin"]:
             lines.append(f"How you felt: {d['band']['plain']}")

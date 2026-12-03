@@ -16,7 +16,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from connectors.health import Health
-from core import changesets, db, memory, voice
+from core import changesets, db, memory, sources, voice
 from core.day import bounds_of_days, day_bounds
 from core.labels import clock
 from core.timeparse import parse_clock_time, resolve_dates, resolve_past_day
@@ -30,16 +30,16 @@ from modules.nutrition.messages import confirm_entry, food_answer, items_of, sou
 from modules.nutrition.targets import dish_key
 from modules.training.baseline import food_totals
 from core.labels import workout_phrase
-from core.score import usual_bedtime_of
 import today as today_view
 
 
 def _bedtime(t):
-    """Their usual bedtime (a datetime), or None (too few nights, or no device data)."""
-    try:
-        return usual_bedtime_of(t.user, Health(t.use_fixtures).bundle(t.user, t.day, now=t.now, allow_stale=True))
-    except Exception:
-        return None
+    """The bedtime they told us, as tonight's moment, or None (2026-12-02: bedtime only from them, never a guess
+    from the device's history; without one the bedtime rule is left out)."""
+    from core import bedtime
+    from modules.training.window import bedtime_at
+    stated = bedtime.of(t.user)
+    return bedtime_at(t.day, stated, t.user.tz) if stated else None
 
 
 def _caffeine_so_far(t) -> float:
@@ -375,8 +375,9 @@ def _body_weight(t) -> tuple[float | None, str | None]:
         oura_kg = Health(t.use_fixtures).bundle(t.user, t.day, now=t.now, allow_stale=True)["body"]["weight_kg"]
     except Exception:
         oura_kg = None
-    if oura_kg:
-        return oura_kg, "from your Oura profile"
+    body = sources.name(t.user, "body", t.use_fixtures)
+    if oura_kg and body:
+        return oura_kg, f"from your {body} profile"
     saved = memory.body_weight(t.user)
     return (saved, SAVED_WEIGHT) if saved else (None, None)
 

@@ -42,7 +42,7 @@ def test_the_session_done_or_not_and_the_bedtime(user):
     text = block(user, at(14).date(), at(14), True)
     assert "- Today's plan: a 40-min easy run at 5:30pm, not done yet." in text
     assert "- Bedtime: 11:00pm (they told us)." in text
-    assert "- Wearable today: readiness " in text and "7-day avg" in text
+    assert "- Oura today: readiness " in text and "7-day avg" in text
 
 
 @pytest.mark.no_bedtime

@@ -31,7 +31,10 @@ from modules.training import checkin
 from modules.training.baseline import food_totals
 from modules.training.module import TrainingModule
 from modules.training.planner import LATE_FOLLOW_UP, LATE_WHY
-from modules.training.tools import NO_OURA_MATCH, RING_ONLY
+from core.sources import entries as source_entries
+
+RING_ONLY = source_entries()["oura"]["workouts_note"]       # the device lines come from config/sources.yaml
+NO_OURA_MATCH = f"Oura doesn't have a matching workout. {RING_ONLY} Want me to add it with a time?"
 from tests.conftest import (GSSI_URLS, call, core, ideas, judge, judge_insisted, judge_pushback, live,
                             needs_fixtures, parsed_checkin, say, tool_results)
 from today import fixtures_now, food_on
@@ -625,7 +628,7 @@ def test_10_done_takes_oura_times_exactly(coach, user, chat_model, fake_llm, pat
     assert (planned["completed"], planned["done_by"]) == (1, "oura")
     assert (planned["actual_start"], planned["actual_end"]) == ("2026-10-07T12:12:00-05:00", "2026-10-07T13:03:00-05:00")
     result = last_tool_result(chat_model, "mark_done")
-    assert result["done"] == [{"workout": "HIIT", "time": "12:12–1:03pm", "from_oura": True}]
+    assert result["done"] == [{"workout": "HIIT", "time": "12:12–1:03pm", "from_device": True}]
     assert reply == "Marked done: HIIT 12:12–1:03pm (from Oura). How did it feel?"            # sent as built
 
 
@@ -794,7 +797,7 @@ def test_13b_update_from_oura_with_a_new_workout_names_it(coach, user, chat_mode
                                                    say("Oura has a new run, 12:12–1:03pm.")])
     result = last_tool_result(chat_model, "refresh_health")
     assert result["anything_new"] is True
-    assert {"activity": "running", "start": "12:12", "end": "13:03"} in result["oura_workouts_today"]
+    assert {"activity": "running", "start": "12:12", "end": "13:03"} in result["device_workouts_today"]
     assert_rules(reply, {"refresh_health"})
 
 
@@ -1590,7 +1593,7 @@ def test_m4_5_a_workout_oura_never_saw_gets_the_ring_note_and_an_offer(coach, us
     chat = Chat(coach, user, chat_model)
     reply = chat.send("I did 49 min HIIT at 10:37", 12, 0, [
         call("mark_done", feeling=None, workout_type="HIIT", minutes=49, start_time_text="10:37"), say("")])
-    assert reply == f"Oura doesn't have it. {RING_ONLY} Want me to add 49 min of HIIT at 10:37am?"
+    assert reply == f"Oura doesn't have a matching workout. {RING_ONLY} Want me to add 49 min of HIIT at 10:37am?"
     chat.send("yes", 12, 1, [call("add_manual_workout", workout_type="HIIT", minutes=49, start_time_text="10:37",
                                   feeling=None), say("Added: HIIT 10:37–11:26am.")])
     [w] = Health(use_fixtures=True).manual.workouts(user, at(12).date())

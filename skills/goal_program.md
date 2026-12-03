@@ -12,7 +12,7 @@ tools: [create_goal, answer_goal, confirm_goal, goal_today, goal_status, choose_
         set_direction_goal, confirm_direction_rules, direction_check, workouts, food_totals, health_range, get_today,
         remember, list_memory, search_gssi, start_checkin, plan_workout, add_session, edit_session, remove_session,
         edit_goal, end_goal, training_load]
-sources: [goal plan, workouts, food log, oura, saved facts, GSSI Sports Science Exchange (search_gssi)]
+sources: [goal plan, workouts, food log, their device, saved facts, GSSI Sports Science Exchange (search_gssi)]
 rubric:
   - {check: "Every number in its own words is in a tool result or their message", by: code, id: numbers_from_tools}
   - {check: "A goal is set up (confirm_goal) only after they saw the plan and said yes", by: code, id: confirm_after_yes}

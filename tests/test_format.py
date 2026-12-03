@@ -17,6 +17,12 @@ TARGETS = {"targets": {"calories": 2218, "protein_g": 126, "carbs_g": 290, "fat_
            "inputs": {}, "reason": None}
 REMAINING = {"calories": 1838, "protein_g": 101, "carbs_g": 262, "fiber_g": 26}
 INTERNAL = re.compile(r"\b[a-z]+_[a-z_]+\b|\bnull\b|\bwindow\b|\bfloor\b", re.I)
+
+def oura_plan(state, ):
+    """format_plan for someone whose workouts come from Oura (config/sources.yaml)."""
+    from core import sources
+    return format_plan(state, sources.by_key("oura"))
+
 DONE = "Tell me when you're done, or I'll mark it from Oura when it records it."
 
 
@@ -35,7 +41,7 @@ def state(final, first=True, readiness=82):
 
 
 def test_workout_message_golden():
-    assert format_plan(state(plan())) == "\n".join([
+    assert oura_plan(state(plan())) == "\n".join([
         "🔋 Readiness 82",
         "🏃 HIIT · 30 min · 6:30–7:00pm",
         "Today: 2218 kcal · 126g protein",
@@ -50,7 +56,7 @@ def test_workout_message_golden():
 
 
 def test_later_plan_has_no_today_line_and_walk_has_no_before():
-    text = format_plan(state(plan(workout_type="walk", time_slot="11:30-12:15", duration_min=45, food_before=""),
+    text = oura_plan(state(plan(workout_type="walk", time_slot="11:30-12:15", duration_min=45, food_before=""),
                              first=False))
     assert text.splitlines()[:3] == ["🔋 Readiness 82", "🚶 Walk · 45 min · 11:30am–12:15pm", ""]
     assert "🍽 After: Paneer bhurji" in text and "Before" not in text
@@ -61,7 +67,7 @@ def test_rest_message_golden():
                 why="Your body could handle more, but you said energy 2, so today is a recovery day.",
                 food_after="Moong dal chilla with paneer and curd",
                 follow_up="Want a 10-minute mobility routine instead?")
-    assert format_plan(state(rest, first=False, readiness=75)) == "\n".join([
+    assert oura_plan(state(rest, first=False, readiness=75)) == "\n".join([
         "🔋 Readiness 75",
         "😴 Rest",
         "",
@@ -85,7 +91,7 @@ def test_strength_message_golden():
                     exercises=EXERCISES, why="Good recovery and it's your Push day.",
                     food_before="A bowl of curd with fruit an hour before",
                     food_after="Rajma chawal with a bowl of curd")
-    assert format_plan(state(strength, first=False)) == "\n".join([
+    assert oura_plan(state(strength, first=False)) == "\n".join([
         "🔋 Readiness 82",
         "🏋️ Strength (Push) · 45 min · 6:30–7:15am",
         "1. Bench press · 4 x 8-10",
@@ -117,14 +123,14 @@ def test_strength_gets_split_day_from_code_and_keeps_5_to_6_exercises():
     llm = plan(workout_type="strength", exercises=EXERCISES)
     final = finalize(dict(llm), llm, [], graph_state(llm))
     assert final["split_day"] == "Pull" and len(final["exercises"]) == 6
-    assert "Strength (Pull)" in format_plan(state(final))
+    assert "Strength (Pull)" in oura_plan(state(final))
 
 
 def test_strength_with_wrong_exercise_count_is_shown_without_the_list():
     llm = plan(workout_type="strength", exercises=EXERCISES[:3])
     final = finalize(dict(llm), llm, [], graph_state(llm))
     assert final["exercises"] == [] and "3 exercises" in final["exercises_note"]
-    assert "1. " not in format_plan(state(final))
+    assert "1. " not in oura_plan(state(final))
 
 
 def test_override_from_hiit_to_walk_replaces_food_lines_with_code_picks():
@@ -148,7 +154,7 @@ def test_override_to_rest_adds_a_question():
     final = finalize({**llm, "workout_type": "rest", "time_slot": "none", "duration_min": 0}, llm, [override],
                      graph_state(llm))
     assert final["follow_up"] == "Want a 10-minute stretch you can do anytime?"
-    assert format_plan(state(final)).endswith("Want a 10-minute stretch you can do anytime?")
+    assert oura_plan(state(final)).endswith("Want a 10-minute stretch you can do anytime?")
 
 
 # --- no internal terms --------------------------------------------------------
@@ -158,8 +164,8 @@ def assert_plain(text: str) -> None:
 
 
 def test_plan_messages_are_plain():
-    assert_plain(format_plan(state(plan())))
-    assert_plain(format_plan(state(plan(workout_type="rest", time_slot="none", follow_up="Stretch?"))))
+    assert_plain(oura_plan(state(plan())))
+    assert_plain(oura_plan(state(plan(workout_type="rest", time_slot="none", follow_up="Stretch?"))))
 
 
 @pytest.fixture
@@ -204,7 +210,7 @@ RUN_THEN_LEGS = [{"workout_type": "easy_run", "intensity": 3, "duration_min": 20
 def test_two_block_message_golden():
     final = plan(workout_type="easy_run", intensity=3, time_slot="07:00-07:50", duration_min=50, split_day="Legs",
                  blocks=RUN_THEN_LEGS, why="Fresh legs and good readiness, so a run, then legs.")
-    assert format_plan(state(final)) == "\n".join([
+    assert oura_plan(state(final)) == "\n".join([
         "🔋 Readiness 82",
         "🏃 Easy run 20 min + 🏋️ Strength (Legs) 30 min · 7:00–7:50am",
         "Today: 2218 kcal · 126g protein",

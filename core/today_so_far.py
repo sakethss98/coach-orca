@@ -112,7 +112,7 @@ def _activity_lines(user, day: date, oura: dict) -> list[str]:
     return lines
 
 
-def _health_line(oura: dict, floor: int) -> str | None:
+def _health_line(oura: dict, floor: int, source: str) -> str | None:
     from modules.training.baseline import compute_baseline
     if not oura.get("today"):
         return None
@@ -128,7 +128,7 @@ def _health_line(oura: dict, floor: int) -> str | None:
     hours = oura["today"].get("sleep_hours")
     if hours:
         parts.append(f"slept {hours:.1f} h")
-    return ("- Wearable today: " + ", ".join(parts) + ".") if parts else "- Wearable today: nothing for today yet."
+    return (f"- {source} today: " + ", ".join(parts) + ".") if parts else f"- {source} today: nothing for today yet."
 
 
 def block(user, day: date, now: datetime, use_fixtures: bool) -> str | None:
@@ -139,7 +139,9 @@ def block(user, day: date, now: datetime, use_fixtures: bool) -> str | None:
         import today as today_
         from core import bedtime
         goals = user.goals()
-        lines = [f"Today so far ({now:%a %b} {now.day}, {clock(now)}; facts from code):"]
+        from core import sources
+        lines = [f"Today so far ({now:%a %b} {now.day}, {clock(now)}; facts from code):",
+                 f"- Where their data comes from: {sources.summary(user, use_fixtures)}. Name only these sources."]
         oura = None
         try:
             oura = today_.fetch_oura(user, day, use_fixtures, now, allow_stale=True)
@@ -159,8 +161,9 @@ def block(user, day: date, now: datetime, use_fixtures: bool) -> str | None:
                 lines += _activity_lines(user, day, oura)
             known = bedtime.of(user)
             lines.append(f"- Bedtime: {clock(known)} (they told us)." if known else "- Bedtime: not told yet.")
-        if oura is not None:
-            health = _health_line(oura, goals["schedule"]["readiness_floor"])
+        source = sources.name(user, "readiness", use_fixtures) or sources.name(user, "sleep", use_fixtures)
+        if oura is not None and source:
+            health = _health_line(oura, goals["schedule"]["readiness_floor"], source)
             if health:
                 lines.append(health)
         return "\n".join(lines)

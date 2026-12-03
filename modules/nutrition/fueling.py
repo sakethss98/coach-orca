@@ -206,14 +206,14 @@ def plan(minutes: int, how: str, weight_kg: float | None, parts: list[str] | Non
         amounts["caffeine_for_you_mg"] = mine["mg"]
         bed = clock(day["bedtime"]) if day.get("bedtime") else None
         if mine["skip"] == "bedtime":
-            lines.append(f"Caffeine: skip it today: your usual bedtime ({bed}) is "
+            lines.append(f"Caffeine: skip it today: your bedtime ({bed}) is "
                          f"{caffeine._hours(day['hours_to_bed'])} away, and caffeine this late can cut into your sleep.")
         elif mine["skip"] == "daily_max":
             lines.append(f"Caffeine: skip more today: you've had about {so_far:.0f} mg already.")
         else:
             when = "today" if on_the_day else f"on {run_day:%a}" if run_day else "for the run"
             had = f" (with the {so_far:.0f} mg you've had today)" if so_far else ""
-            later = (f" Keep it at least {sleep['stop_hours_before_bed']} h before your usual {bed} bedtime."
+            later = (f" Keep it at least {sleep['stop_hours_before_bed']} h before your {bed} bedtime."
                      if bed and not on_the_day else "")
             lines.append(f"Caffeine, if you use it: about {mine['mg']} mg for you {when}{had}, about "
                          f"{rule['minutes_before']} min before the run (or late in a long one). Start low ({span}); more "

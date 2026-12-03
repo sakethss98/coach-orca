@@ -652,7 +652,8 @@ def respond(state: AgentState, config) -> dict:
     asked_text = _text(next(m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)).content)
     facts = dataclasses.replace(_turn_facts(turn_messages, state["messages"]), today=t.day,
                                 plan_days=planned_days(t.user, t.day),
-                                long_ok=bool(reply_rules.LONG_ASK.search(asked_text)))
+                                long_ok=_long_ok(asked_text, state.get("categories") or []),
+                                device_names=_device_names(t, state["messages"]))
     offered = None if state.get("code_reply") else {
         tool.name for tool in turn_setup(t, state.get("categories") or [skill_files.OTHER])[0]}
 
@@ -737,6 +738,24 @@ def respond(state: AgentState, config) -> dict:
     if state.get("expired_checkin"):
         reply += f"\n{EXPIRED_CHECKIN}"
     return {"messages": [AIMessage(content=reply, id=final.id)]}   # same id: replaces the draft in the thread
+
+
+# Answers that may run to LONG_WORDS: a list or a why they asked for, a trend over days (a day-by-day breakdown, the
+# days with no food), and pain, injury or illness (when to see someone is never trimmed away).
+LONG_ROUTES = {"trends_patterns", "pain_injury"}
+
+
+def _device_names(t, messages: list) -> frozenset:
+    """The device and app names a reply may use: the sources they have connected, and any they named themselves."""
+    from core import sources
+    said = " ".join(_text(m.content) for m in messages if isinstance(m, HumanMessage))
+    named = {n for n in sources.all_device_names() if re.search(rf"\b{re.escape(n)}\b", said, re.I)}
+    return frozenset(sources.names(t.user, t.use_fixtures) | named)
+
+
+def _long_ok(their_text: str, categories: list[str]) -> bool:
+    return bool(reply_rules.LONG_ASK.search(their_text) or set(categories) & LONG_ROUTES
+                or reply_rules.mentions_illness(their_text))
 
 
 def _without_confirm(text: str) -> str:

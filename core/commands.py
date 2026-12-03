@@ -142,17 +142,13 @@ def memory_text(user, now: datetime) -> str:
     return "What I know about you:\n" + "\n".join(f"- {f}" for f in facts)
 
 
-WEARABLES = {"oura": "Oura", "whoop": "Whoop", "apple": "Apple Watch", "google": "Google", "none": "none"}
-
-
 def settings_reply(user, use_fixtures: bool) -> Reply:
-    from connectors.health import Health
-    wearable = WEARABLES.get(user.wearable or "", "not set")
-    connected = Health(use_fixtures).connected(user)
+    from core import sources
     lines = ["Your settings:",
              f"- Ask before changing your plan, goals or settings: {'on' if user.ask_before_changes else 'off'}",
              f"- Time zone: {user.tz.key}",
-             f"- Wearable: {wearable}" + (" (connected)" if connected else " (not connected: /connect)"),
+             "- Your data: " + (sources.summary(user, use_fixtures) if sources.connected(user, use_fixtures)
+                                else "nothing connected (/connect), so you tell me how you slept and what you did"),
              f"- Calendar: {'linked' if db.calendar_url_enc(user.id) else 'not linked (your whole day counts as free)'}"]
     toggle = (Button("Stop asking first", "go ahead and change my plan without checking with me")
               if user.ask_before_changes else Button("Ask me first", "check with me before you change anything"))

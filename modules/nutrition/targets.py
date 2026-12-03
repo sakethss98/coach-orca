@@ -38,7 +38,7 @@ def daily_targets(body: dict, goals_nutrition: dict) -> dict:
     inputs = {
         "age": body.get("age"),
         "weight_kg": weight,
-        "weight_source": "goals.yaml" if goals_nutrition.get("weight_kg") else "Oura",
+        "weight_source": "goals.yaml" if goals_nutrition.get("weight_kg") else "device",
         "height_cm": body.get("height_cm"),
         "sex": body.get("sex"),
     }
@@ -47,7 +47,7 @@ def daily_targets(body: dict, goals_nutrition: dict) -> dict:
         missing.append("sex")
     if missing:
         return {"targets": None, "inputs": inputs,
-                "reason": f"Oura personal_info is missing {', '.join(missing)}, so no food targets today."}
+                "reason": f"Their profile is missing {', '.join(missing)}, so no food targets today."}
 
     bmr = 10 * weight + 6.25 * inputs["height_cm"] - 5 * inputs["age"] + SEX_OFFSET[inputs["sex"]]
     calories = max(bmr * goals_nutrition["activity_factor"] - goals_nutrition["deficit_kcal"], bmr)

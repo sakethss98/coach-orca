@@ -21,7 +21,8 @@ from langgraph.prebuilt import InjectedState
 from pydantic import BaseModel, Field
 
 from connectors.health import NOT_CONNECTED, Health
-from core import changes, changesets, db, history, memory, reply_rules, score, users
+from core import bedtime as bedtime_
+from core import changes, changesets, db, history, memory, reply_rules, score, sources, users
 from core.day import day_of
 from core.labels import clock
 from core.timeparse import resolve_dates, resolve_past_day, resolve_range
@@ -211,6 +212,7 @@ def get_today(include_health: bool, state: Messages, config: RunnableConfig) -> 
             "hrv_ms": o["hrv_ms"], "resting_hr": o["resting_hr"], "steps": o["steps"],
             "how_hard_today": snap["band"]["plain"],
             "today_call": _today_call(t, snap, state),
+            "bedtime": clock(stated) if (stated := bedtime_.of(t.user)) else None,      # what they told us
             "usual_bedtime": clock(bed) if (bed := score.usual_bedtime_of(t.user, snap["oura"])) else None,
             "lights_out_tonight": clock(score.lights_out(bed)) if bed else None,
             "vs_usual": {k: {"today": v["today"], "usual": v["avg_7d"]}
@@ -240,7 +242,8 @@ def _today_call(t, snap: dict, messages: list) -> dict:
 @access(READ)
 @tool(response_format="content_and_artifact")
 def refresh_health(config: RunnableConfig) -> tuple[str, dict]:
-    """Fetch Oura again right now. Says whether anything new came in, and today's readiness and workouts."""
+    """Fetch their wearable again right now. Says whether anything new came in, today's readiness and workouts, and
+    where they came from (source)."""
     t = turn(config)
     health = Health(t.use_fixtures)
     if not health.connected(t.user):
@@ -248,11 +251,13 @@ def refresh_health(config: RunnableConfig) -> tuple[str, dict]:
     changed = health.refresh(t.user, t.day, t.now)
     workouts = health.oura.workouts(t.user, t.day)
     result = {"anything_new": changed, "readiness": health.readiness(t.user, t.day)["score"],
-              "oura_workouts_today": [{"activity": w["activity"], "start": w["start"][11:16],
-                                       "end": w["end"][11:16]} for w in workouts]}
-    if not workouts:
-        result["ring_only"] = ("Oura only shares workouts the ring recorded (Apple Watch sessions don't come "
-                               "through).")
+              "readiness_source": sources.name(t.user, "readiness", t.use_fixtures),
+              "workouts_source": sources.name(t.user, "workouts", t.use_fixtures),
+              "device_workouts_today": [{"activity": w["activity"], "start": w["start"][11:16],
+                                         "end": w["end"][11:16]} for w in workouts]}
+    src = sources.for_metric(t.user, "workouts", t.use_fixtures)
+    if not workouts and src and src.get("workouts_note"):
+        result["device_note"] = src["workouts_note"]
     return as_json(result), {}
 
 
@@ -436,6 +441,6 @@ CORE_TOOLS = [remember, forget, list_memory, get_today, get_score, refresh_healt
 CONFIRM_TOOL = confirm_change      # offered only while a change waits for their yes (agent.turn_setup)
 CORE_HELP = ['"remember I eat eggs", "forget that", "what do you know about me?"',
              '"how\'s my day?": your score so far, against your own recent average',
-             '"what\'s left to eat today?", "update from Oura"',
+             '"what\'s left to eat today?", "update my data"',
              'a voice note instead of typing; "no, it was 2 eggs and a banana" fixes what I saved']
 

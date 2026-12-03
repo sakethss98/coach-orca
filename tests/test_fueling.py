@@ -150,12 +150,12 @@ def test_the_dose_for_them_never_rounds_below_the_range():
 def test_caffeine_so_far_and_their_bedtime_change_the_line():
     assert "about 110 mg for you today (with the 80 mg you've had today)" in caffeine_text(so_far_mg=80)
     assert caffeine_text(so_far_mg=350) == "Caffeine: skip more today: you've had about 350 mg already."
-    assert caffeine_text(hours_to_bed=4) == ("Caffeine: skip it today: your usual bedtime (11:30pm) is about 4 h away, "
+    assert caffeine_text(hours_to_bed=4) == ("Caffeine: skip it today: your bedtime (11:30pm) is about 4 h away, "
                                              "and caffeine this late can cut into your sleep.")
     later = fueling.plan(40, "x", 70, ["caffeine"], SAT, MON, caffeine_day={"today": False, "so_far_mg": 300,
                                                                             "hours_to_bed": None, "bedtime": BED})
     assert "about 110 mg for you on Sat," in later["text"] and later["text"].endswith(
-        "Keep it at least 6 h before your usual 11:30pm bedtime.")       # another day: today's caffeine doesn't count
+        "Keep it at least 6 h before your 11:30pm bedtime.")       # another day: today's caffeine doesn't count
 
 
 def test_hours_until_their_usual_bedtime():
@@ -177,9 +177,9 @@ def should(item_mg=200, kcal=10, so_far=0, hour=9, run=None, bedtime=BED):
 
 
 def test_a_caffeinated_drink_is_yes_in_the_morning_no_near_bedtime_wait_before_a_run():
-    assert should() == {"call": "yes", "reason": "it's 9:00am, well before your usual 11:30pm bedtime, and you've had "
+    assert should() == {"call": "yes", "reason": "it's 9:00am, well before your 11:30pm bedtime, and you've had "
                                                  "no caffeine yet today"}
-    assert should(hour=20)["call"] == "no" and "usual bedtime (11:30pm) is about 4 h away" in should(hour=20)["reason"]
+    assert should(hour=20)["call"] == "no" and "your bedtime (11:30pm) is about 4 h away" in should(hour=20)["reason"]
     assert should(so_far=300) == {"call": "no", "reason": "you've had about 300 mg of caffeine today, and this would "
                                                           "make 500 mg"}
     run = {"label": "easy run", "start": datetime(2026, 11, 9, 11, 30)}

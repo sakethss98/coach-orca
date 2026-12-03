@@ -405,6 +405,8 @@ class TurnFacts:
     plan_topics: frozenset[str] | None = None    # the topics of the code-built plan beside the reply (None = no plan)
     today: date | None = None        # their day, for "your plan tomorrow" (None = plan references aren't checked)
     plan_days: frozenset = frozenset()           # days with a saved plan or a goal-program session
+    device_names: frozenset | None = None   # the device/app names this reply may use (theirs, or ones they said);
+                                            # None = not checked
     long_ok: bool = False            # they asked for a list or a "why?": LONG_WORDS instead of MAX_WORDS
     code_lines: int = 0              # one-line notes code adds under the reply (sync hint, medical line…): the
                                      # reply they see stays within MAX_LINES, so the model gets that many fewer
@@ -478,6 +480,11 @@ def _sentence_problems(sentence: str, tools_called: set[str], tools_offered: set
         extra = sorted(topics(sentence) - facts.plan_topics)
         if extra:
             problems.append(f"{OFF_PLAN} {' and '.join(extra)}, which the plan beside it doesn't cover: leave it out")
+    if facts and facts.device_names is not None:
+        from core import sources
+        for name_ in sorted(sources.all_device_names() - facts.device_names):
+            if re.search(rf"\b{re.escape(name_)}\b", sentence, re.I):
+                problems.append(f"names {name_}, which they haven't connected: say 'your device' or nothing")
     copy = copied(sentence, list(passages))
     if copy:
         problems.append(f'copies a passage word for word ("{copy}…"): say it in your own words')
@@ -530,9 +537,9 @@ def violations(text: str, tools_called: set[str], tools_offered: set[str] | None
 
 def enforce(text: str, tools_called: set[str], tools_offered: set[str] | None = None,
             sources: list[dict] | None = None, facts: TurnFacts | None = None) -> str:
-    """Last resort: drop sentences that break a rule, keep 3 lines (fewer when code adds its own), one question and
-    one "did I get that right?", then keep whole sentences in order while they fit in 40 words (70 for a list or a
-    "why?") (a sentence that doesn't fit is left out, so a short closing question can still
+    """Last resort: drop sentences that break a rule; join lines past the limit (3, fewer when code adds its own)
+    into the last one; keep one question and one "did I get that right?"; then keep whole sentences in order while
+    they fit in 40 words (70 for a list, a why, a trend or a health worry), a closing question kept first (a sentence that doesn't fit is left out, so a short closing question can still
     make it). Only a first sentence longer than the limit on its own is cut, with "…"."""
     lines = []
     for line in text.splitlines():
@@ -540,23 +547,32 @@ def enforce(text: str, tools_called: set[str], tools_offered: set[str] | None = 
                      if s and not _sentence_problems(s, tools_called, tools_offered, _passages(sources), facts)]
         if sentences:
             lines.append(sentences)
-    out, count, asked, confirmed = [], 0, 0, 0
+    # Too many lines: the extra ones join the last line allowed (a line break is formatting, not content).
+    keep = max_lines(facts)
+    if len(lines) > keep:
+        lines = lines[:keep - 1] + [[x for line in lines[keep - 1:] for x in line]]
     limit = max_words(facts)
-    for sentences in lines[:max_lines(facts)]:
-        kept = []
-        for sentence in sentences:
-            words = len(sentence.split())
-            is_question = sentence.rstrip().endswith("?")
-            is_confirm = bool(CONFIRM_ASK.search(sentence))
-            if (is_question and asked >= MAX_QUESTIONS) or (is_confirm and confirmed >= 1):
-                continue                                # one question, one "did I get that right?"
-            if count + words <= limit:
-                kept.append(sentence)
-                count += words
-                asked += is_question
-                confirmed += is_confirm
-        if kept:
-            out.append(" ".join(kept))
+    flat = [(i, x) for i, line in enumerate(lines) for x in line]
+    # A closing question (an offer to plan around a knee, "how did it feel?") keeps its place: room is kept for it.
+    closing = flat[-1] if flat and flat[-1][1].rstrip().endswith("?") else None
+    budget = limit - (len(closing[1].split()) if closing else 0)
+    out_by_line, count, asked, confirmed = {}, 0, 0, 0
+    for i, sentence in flat:
+        if closing and (i, sentence) == closing:
+            continue
+        words = len(sentence.split())
+        is_question = sentence.rstrip().endswith("?")
+        is_confirm = bool(CONFIRM_ASK.search(sentence))
+        if (is_question and asked >= MAX_QUESTIONS - (1 if closing else 0)) or (is_confirm and confirmed >= 1):
+            continue                                # one question, one "did I get that right?"
+        if count + words <= budget:
+            out_by_line.setdefault(i, []).append(sentence)
+            count += words
+            asked += is_question
+            confirmed += is_confirm
+    if closing and not (CONFIRM_ASK.search(closing[1]) and confirmed):
+        out_by_line.setdefault(closing[0], []).append(closing[1])
+    out = [" ".join(out_by_line[i]) for i in sorted(out_by_line)]
     if not out and lines:
         out = [" ".join(lines[0][0].split()[:limit]).rstrip(",;:") + "…"]
     return "\n".join(out)

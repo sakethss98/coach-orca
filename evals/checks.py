@@ -114,7 +114,8 @@ def reply_rules_check(t: Turn, **_):
     own = t.own_words()
     if not own:
         return "n/a", "no words of its own"
-    facts = reply_rules.TurnFacts(long_ok=bool(reply_rules.LONG_ASK.search(t.message)))
+    from core.agent import _long_ok
+    facts = reply_rules.TurnFacts(long_ok=_long_ok(t.message, t.categories))
     broken = reply_rules.violations(own, set(t.tools), None, t.sources(), facts)
     return ("no", "; ".join(broken)[:300]) if broken else ("yes", "no rule broken")
 

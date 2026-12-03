@@ -42,7 +42,7 @@ def test_enforce_drops_bad_sentences_and_trims():
     assert enforce(text, set()) == "Your readiness is 82.\nGo for a run."
     long = enforce(" ".join(["word"] * 100), set())
     assert len(long.split()) <= MAX_WORDS
-    assert enforce("a\nb\nc\nd\ne", set()) == "a\nb\nc"
+    assert enforce("a\nb\nc\nd\ne", set()) == "a\nb\nc d e"          # extra lines join the last one
 
 
 def test_a_tacked_on_anything_else_is_a_violation():
@@ -275,10 +275,11 @@ def test_the_echo_guard_drops_only_instructions_read_back():
 
 def test_facts_the_coach_restates_pass_the_echo_guard():
     from core.reply_rules import instructions, without_echo
-    from modules.training.tools import RING_ONLY
+    from core.sources import entries
+    RING_ONLY = entries()["oura"]["workouts_note"]
     results = ['{"saved": true, "entry": {"text": "2 eggs, toast and chai", "time": "8:10am", "kcal": 320}}',
                '"Plan sent to them as is: easy_run, 40 min, 7:20-8:00am."',
-               '{"done": [], "say": "Oura doesn\'t have it. ' + RING_ONLY + ' Want me to add 49 min of HIIT at 10:37am?", '
+               '{"done": [], "say": "Oura doesn\'t have a matching workout. ' + RING_ONLY + ' Want me to add 49 min of HIIT at 10:37am?", '
                '"sent_as_is": true}']
     orders = [s for r in results for s in instructions(r)]
     for line in ("Logged 2 eggs, toast and chai at 8:10am.",
@@ -342,11 +343,20 @@ def test_forty_words_by_default_seventy_for_a_list_or_a_why():
     assert not any("words" in p for p in violations(fifty, set(), facts=TurnFacts(long_ok=True)))
 
 
-def test_one_question_at_most_and_code_keeps_the_first():
+def test_one_question_at_most_and_code_keeps_the_closing_one():
     from core.reply_rules import enforce, violations
     text = "Easy run today. Did you sleep well? Want strength after?"
     assert "asks 2 questions (max 1: keep the one that matters)" in violations(text, set())
-    assert enforce(text, set()) == "Easy run today. Did you sleep well?"
+    assert enforce(text, set()) == "Easy run today. Want strength after?"
+
+
+def test_a_trim_keeps_the_closing_offer_and_joins_lines():
+    """Seen in the 3.1 pilot (pain-2): the knee offer was cut when the medical line took one of the 3 lines."""
+    text = ("Knee pain can come from a sudden jump in distance. Stop running for now.\n"
+            "See a physio for sharp or worsening pain, swelling or numbness.\n"
+            "Want me to plan around your knee without running impact until it's better?")
+    out = enforce(text, set(), facts=TurnFacts(code_lines=1, long_ok=True))
+    assert out.count("\n") == 1 and out.endswith("until it's better?") and "physio" in out
 
 
 @pytest.mark.parametrize("text", ["Let's do a quick check-in first.", "My tools can't see that.",

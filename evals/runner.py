@@ -66,6 +66,17 @@ def _last_run_id() -> int:
         return conn.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
 
 
+def _rewrite(row: dict) -> dict:
+    """One rewrite: the draft that broke a rule, the problems, the model's rewrite, the outcome, what was sent."""
+    out = json.loads(row["output_json"] or "{}")
+    request = json.loads(row["input_json"] or "[]")
+    asked = request[-1].get("content", "") if isinstance(request, list) and request and isinstance(request[-1], dict) \
+        else str(request)
+    return {"outcome": out.get("outcome", "rewrite"), "problems": out.get("problems"),
+            "draft": asked.split("\n\n", 1)[1] if "\n\n" in asked else asked,
+            "rewrite": out.get("content"), "sent": out.get("sent")}
+
+
 def _usage(rows: list[dict]) -> dict:
     tokens_in = sum(r["input_tokens"] or 0 for r in rows)
     tokens_out = sum(r["output_tokens"] or 0 for r in rows)
@@ -76,8 +87,7 @@ def _usage(rows: list[dict]) -> dict:
         seconds[r["job"] or r["kind"]] += (r["latency_ms"] or 0) / 1000
     return {"input_tokens": tokens_in, "output_tokens": tokens_out, "cached_input_tokens": tokens_cached,
             "cost": round(cost, 5),
-            "rewrites": [json.loads(r["output_json"] or "{}").get("outcome", "rewrite") for r in rows
-                         if r["kind"] == "agent_rewrite"],
+            "rewrites": [_rewrite(r) for r in rows if r["kind"] == "agent_rewrite"],
             "models": sorted({f"{r['job']}={r['model']}" for r in rows if r["job"]}),
             "seconds_by_job": {job: round(v, 1) for job, v in seconds.items()}}
 

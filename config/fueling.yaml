@@ -84,7 +84,7 @@ caffeine: {mg_per_kg: [1.5, 3], mg_fixed: [100, 200], minutes_before: 60, source
 # a day is the FDA's general figure for healthy adults. The dose for them is the low end of the range above, rounded up
 # to 10 mg (never below the range).
 caffeine_sleep: {stop_hours_before_bed: 6, daily_max_mg: 400, wait_if_run_in_min: 90,
-                 ours: "the 6 h cutoff before their usual bedtime and the 400 mg a day are ours, not GSSI's"}
+                 ours: "the 6 h cutoff before their bedtime and the 400 mg a day are ours, not GSSI's"}
 
 # After (practical guidelines): 20-25 g of protein after a session, and with each main meal.
 after: {protein_g: [20, 25], source: protein}

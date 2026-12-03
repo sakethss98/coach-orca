@@ -1,0 +1,40 @@
+# Where a person's data comes from (decided 2026-12-02; core/sources.py). One entry per SUPPORTED source: adding a
+# source is a new entry here (plus its connector), never a code change to message text. Code names a source only
+# from these entries, only for a metric the source provides, and only when this person has it connected; with no
+# source for a metric it says what it will do instead and names no device.
+#
+# Metrics: sleep, readiness (readiness or recovery score), workouts, activity (steps), body (weight, height, age).
+# connection: api = read through its API (a wearable_connections row); typed = they tell us the number in chat
+# (their wearable setting names it).
+# Lines (all optional; {time} and {changes} are filled in by code):
+#   as_of        under a reply that states numbers we fetched from it
+#   changed      when a fresh fetch changed a number
+#   sync_hint    how to get today's numbers in when they're missing
+#   nap_evening  a nap mentioned after nap_evening_after
+#   workouts_note why a workout they did may be missing from it
+#   marks_workouts: true = a planned workout is marked done from its record
+
+# Names we don't support yet: never said unless they connect one (a reply naming any of these, or a supported source
+# they haven't connected, breaks a reply rule).
+other_names: [Garmin, Apple Watch, Apple Health, Fitbit, Strava, Polar, Coros, Google Fit, Samsung Health, Withings,
+              Suunto, Amazfit]
+
+fixtures: oura          # fixtures mode (--fixtures, tests): this source's saved responses stand in for the API
+
+sources:
+  oura:
+    name: Oura
+    connection: api
+    provides: [sleep, readiness, workouts, activity, body]
+    marks_workouts: true
+    as_of: "Oura data as of {time}."
+    changed: "Updated from Oura: {changes}."
+    sync_hint: "Open the Oura app so it syncs, then ask me again."
+    nap_evening_after: "18:00"      # Oura's nap article: a nap after 6pm counts in the next day's scores
+    nap_evening: "Oura adds evening naps to tomorrow's scores."
+    workouts_note: "Oura only shares workouts the ring recorded."
+  whoop:
+    name: Whoop
+    connection: typed               # no Whoop API yet: they tell us today's recovery (Part 4)
+    provides: [readiness]
+    sync_hint: "Open the Whoop app for today's recovery, then tell me the number."

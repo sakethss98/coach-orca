@@ -7,7 +7,7 @@ examples:
   - "Give me a recap of Oct 3."
   - "Was this week better or worse than the one before?"
 tools: [food_totals, workouts, health_range, day_summary, get_score, list_food, get_today, training_load]
-sources: [food log, oura, workouts, plans, daily scores]
+sources: [food log, their device, workouts, plans, daily scores]
 rubric:
   - {check: "A history tool ran (food_totals, workouts, health_range, day_summary, get_score, list_food)", by: code, id: tools_called, any: [food_totals, workouts, health_range, day_summary, get_score, list_food]}
   - {check: "Every total, average and day named is in a tool result", by: code, id: numbers_from_tools}

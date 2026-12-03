@@ -1,8 +1,8 @@
 """Caffeine and their day, in code: the dose for them today, and whether to have something now.
 
 Pure. The rules are in config/fueling.yaml (`caffeine`: GSSI's range and timing; `caffeine_sleep`: our cutoff before
-their usual bedtime and the daily maximum, labeled ours). Their usual bedtime is the average of their recent bedtimes
-(core/score.usual_bedtime); without one, the bedtime rule is left out.
+their bedtime and the daily maximum, labeled ours). Their bedtime is the one they told us (core/bedtime.py); without
+one, the bedtime rule is left out.
 
   dose(...)  -> {"mg": 110, "skip": None} for "about 110 mg for you today", or mg 0 with the reason to skip it
   call(...)  -> {"call": "yes" | "wait" | "no", "reason": "…"} for "should I have X now?", or None (no rule applies)
@@ -54,7 +54,7 @@ def call(item_mg: float, item_kcal: float, so_far_mg: float, now: datetime, bedt
     if item_mg > 0:
         to_bed = hours_until(bedtime, now)
         if to_bed is not None and to_bed < rules["stop_hours_before_bed"]:
-            return {"call": "no", "reason": f"your usual bedtime ({clock(bedtime)}) is {_hours(to_bed)} away, and "
+            return {"call": "no", "reason": f"your bedtime ({clock(bedtime)}) is {_hours(to_bed)} away, and "
                                             "caffeine this late can cut into your sleep"}
         if so_far_mg + item_mg > rules["daily_max_mg"]:
             return {"call": "no", "reason": f"you've had about {so_far_mg:.0f} mg of caffeine today, and this would "
@@ -63,7 +63,7 @@ def call(item_mg: float, item_kcal: float, so_far_mg: float, now: datetime, bedt
             at = next_run["start"] - timedelta(minutes=minutes_before)
             return {"call": "wait", "reason": f"have it around {clock(at)}, about {minutes_before} min before your "
                                               f"{next_run['label']} at {clock(next_run['start'])}"}
-        before_bed = f", well before your usual {clock(bedtime)} bedtime" if bedtime else ""
+        before_bed = f", well before your {clock(bedtime)} bedtime" if bedtime else ""
         had = f"you've had {so_far_mg:.0f} mg of caffeine today" if so_far_mg else "you've had no caffeine yet today"
         return {"call": "yes", "reason": f"it's {clock(now)}{before_bed}, and {had}"}
     if to_run is not None and 0 <= to_run:

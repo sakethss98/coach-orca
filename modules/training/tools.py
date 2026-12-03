@@ -14,7 +14,7 @@ from langchain_core.tools import tool
 
 from connectors.health import Health
 from connectors.manual import ManualSource
-from core import bedtime, changes, changesets, db, voice
+from core import bedtime, changes, changesets, db, sources, users, voice
 from core.config import CONSULT_TTL_MIN
 from core.labels import clock, clock_range, oura_label, workout_label, workout_phrase
 from core.timeparse import parse_clock_time
@@ -31,8 +31,21 @@ import today
 PLANNER = planner.build_graph()   # no checkpointer: a planner run never pauses
 CONSULT_TTL = timedelta(minutes=CONSULT_TTL_MIN)
 SKIPPED = {"energy": None, "soreness": None, "note": None, "constraints": [], "label": "skipped"}
-RING_ONLY = "Oura only shares workouts the ring recorded (Apple Watch sessions don't come through)."
-NO_OURA_MATCH = f"Oura doesn't have a matching workout. {RING_ONLY} Want me to add it with a time?"
+
+
+def _workouts_source(t) -> dict | None:
+    """Where their workouts come from (core/sources.py), when it records workouts we can match; else None."""
+    found = sources.for_metric(t.user, "workouts", t.use_fixtures)
+    return found if found and found.get("marks_workouts") else None
+
+
+def _not_found(src: dict | None, which: str = "") -> str:
+    """"Oura doesn't have a matching workout. Oura only shares workouts the ring recorded." from their source's
+    config; nothing when they have no source (there's no record to check: the offer to add it follows)."""
+    if src is None:
+        return ""
+    note = f" {src['workouts_note']}" if src.get("workouts_note") else ""
+    return f"{src['name']} doesn't have a matching workout{which}.{note} "
 
 
 def expire_consults(t) -> list[dict]:
@@ -82,7 +95,8 @@ def _plan_reply(state: dict) -> tuple[str, dict]:
                 "comes next."), {"verbatim": state["consult"]}
     final = state["final_plan"]
     summary = f"Plan sent to them as is: {final['workout_type']}, {final['duration_min']} min, {final['time_slot']}."
-    return summary, {"verbatim": format_plan(state)}
+    return summary, {"verbatim": format_plan(state, sources.for_metric(users.get(state["user_id"]), "workouts",
+                                                                       state.get("use_fixtures", False)))}
 
 
 @access(WRITE)
@@ -226,22 +240,26 @@ def _oura_saw(t, workout_type: str | None, start) -> dict | None:
 def mark_done(feeling: str | None, config: RunnableConfig, workout_type: DoneType | None = None,
               minutes: int | None = None, start_time_text: str | None = None) -> tuple[str, dict]:
     """They did a workout: today's planned one ("done", "did the run") or another ("I did 49 min HIIT at 10:37").
-    Only Oura's record counts here: fetches Oura again and marks what it recorded, with Oura's times; when Oura
-    doesn't have it, it says why and offers to add it (then add_manual_workout on their yes). feeling: how it
+    Only their device's record counts here: fetches it again and marks what it recorded, with its times; when it
+    doesn't have it (or they have no device), it says so and offers to add it (then add_manual_workout on their
+    yes). feeling: how it
     felt, or null. workout_type, minutes, start_time_text: what they said they did, exactly as said, or null.
     The text is sent to them as is."""
     t = turn(config)
-    _sync(t, refresh=True)
+    src = _workouts_source(t)
+    if src is not None:
+        _sync(t, refresh=True)
     stated_start = parse_clock_time(start_time_text, t.now)
     plan = next((p for p in reversed(db.plans_between(t.user.id, t.day, t.day))
                  if (p["plan_json"] or {}).get("workout_type") != "rest"), None)
     if plan is None:
-        seen = _oura_saw(t, workout_type, stated_start)
+        seen = _oura_saw(t, workout_type, stated_start) if src else None
         if seen:
-            say = f"Oura has it: {oura_label(seen['activity']).lower()} {clock_range(seen['start'][11:16], seen['end'][11:16])}."
+            say = (f"{src['name']} has it: {oura_label(seen['activity']).lower()} "
+                   f"{clock_range(seen['start'][11:16], seen['end'][11:16])}.")
         else:
-            say = f"Oura doesn't have it. {RING_ONLY} {_offer(workout_type, minutes, stated_start)}"
-        return (as_json({"done": [], "no_plan_today": True, "oura_has_it": seen is not None, "say": say,
+            say = f"{_not_found(src)}{_offer(workout_type, minutes, stated_start)}"
+        return (as_json({"done": [], "no_plan_today": True, "device_has_it": seen is not None, "say": say,
                          "sent_as_is": True}),
                 {"verbatim": say, "wrote": False, "offered_add": seen is None})
     if feeling:
@@ -252,20 +270,21 @@ def mark_done(feeling: str | None, config: RunnableConfig, workout_type: DoneTyp
         done = {0: {"start": plan["actual_start"], "end": plan["actual_end"], "done_by": plan["done_by"]}}
     result = {
         "done": [{"workout": labels[i], "time": clock_range(d["start"][11:16], d["end"][11:16]),
-                  "from_oura": d["done_by"] == "oura"} for i, d in sorted(done.items())],
+                  "from_device": sources.by_key(d["done_by"]) is not None} for i, d in sorted(done.items())],
         "feeling": feeling,
     }
     said = []
     if result["done"]:
-        said.append("Marked done: " + ", ".join(f"{d['workout']} {d['time']}" + (" (from Oura)" if d["from_oura"] else "")
-                                                for d in result["done"]) + ".")
+        by = {i: sources.by_key(d["done_by"]) for i, d in done.items()}
+        said.append("Marked done: " + ", ".join(
+            f"{labels[i]} {clock_range(d['start'][11:16], d['end'][11:16])}"
+            + (f" (from {by[i]['name']})" if by[i] else "") for i, d in sorted(done.items())) + ".")
     missing = [labels[i] for i in range(len(labels)) if i not in done]
     if missing:
         result["not_found"] = missing
         offer = _offer(workout_type, minutes, stated_start)
-        said.append(f"Oura doesn't have a matching workout. {RING_ONLY} {offer}" if len(labels) == 1 else
-                    f"Oura doesn't have a matching workout for the {' and '.join(missing).lower()}. {RING_ONLY} "
-                    f"{offer}")
+        which = "" if len(labels) == 1 else f" for the {' and '.join(missing).lower()}"
+        said.append(f"{_not_found(src, which)}{offer}")
     if result["done"] and not missing and not feeling:
         said.append("How did it feel?")
     result["say"] = " ".join(said)
@@ -290,8 +309,8 @@ def _apply_held_workout(user, args: dict, now, use_fixtures: bool) -> str:
 @tool(response_format="content_and_artifact")
 def add_manual_workout(workout_type: DoneType, minutes: int | None, start_time_text: str | None,
                        feeling: str | None, messages: Messages, config: RunnableConfig) -> tuple[str, dict]:
-    """Add exercise Oura did not record ("did a 30 min walk at 6", or the time they give after
-    "Oura doesn't have a matching workout"). Exercise only. If today's plan has a part of this type that
+    """Add exercise their device did not record ("did a 30 min walk at 6", or the time they give after
+    "… doesn't have a matching workout"), or any workout when they have no device. Exercise only. If today's plan has a part of this type that
     isn't done, it marks that part done. minutes: as they said, or null (a usual length for the type is
     assumed). start_time_text: when it started, exactly as written, or null (it just ended)."""
     t = turn(config)
@@ -335,7 +354,8 @@ def add_manual_workout(workout_type: DoneType, minutes: int | None, start_time_t
 def explain_plan(config: RunnableConfig) -> tuple[str, dict]:
     """The full reasoning, numbers and rule changes behind today's latest plan ("why?")."""
     t = turn(config)
-    return "Explanation sent to them as is.", {"verbatim": format_why(db.latest_planned(t.user.id, t.day))}
+    return "Explanation sent to them as is.", {"verbatim": format_why(db.latest_planned(t.user.id, t.day),
+                                                                      sources.name(t.user, "readiness", t.use_fixtures))}
 
 
 @access(READ)

@@ -16,7 +16,7 @@ from core.replies import Reply
 from core.tools import CORE_HELP
 from modules.registry import enabled_modules
 
-START = ("I'm your coach: I plan workouts from your Oura data and calendar, log what you eat, "
+START = ("I'm your coach: I plan workouts from your sleep, recovery and calendar, log what you eat, "
          "and remember what you tell me to.\n"
          'Try: "want to work out now", "had poha and chai at 8", "remember I\'m traveling Thu-Sat". '
          "Voice notes work too.")

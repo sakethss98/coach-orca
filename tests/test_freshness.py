@@ -5,7 +5,10 @@ from datetime import datetime, time, timedelta
 
 from connectors import oura
 from core import db, freshness
-from core.freshness import AS_OF, NAP_EVENING, SYNC_HINT
+from core.sources import entries
+
+OURA = entries()["oura"]                       # the lines come from the source's config entry
+AS_OF, NAP_EVENING, SYNC_HINT = OURA["as_of"], OURA["nap_evening"], OURA["sync_hint"]
 from tests.conftest import call, needs_fixtures, say
 from tests.test_replay import Chat, coach  # noqa: F401  (fixture)
 
@@ -52,7 +55,7 @@ def test_a_fresh_copy_is_not_refetched(user):
 
 
 def test_as_of_only_under_health_numbers(user):
-    fresh = {"as_of": at(8, 15).isoformat(), "changed": [], "missing_today": False}
+    fresh = {"as_of": at(8, 15).isoformat(), "changed": [], "missing_today": False, "source": "oura"}
     assert freshness.lines(fresh, "how did I sleep?", "Sleep score 78, a solid night.", {78.0}, at(9), user.tz) == \
         [AS_OF.format(time="8:15am")]
     assert freshness.lines(fresh, "how did I sleep?", "An easy 30-min run is fine.", {78.0}, at(9), user.tz) == []
@@ -66,7 +69,7 @@ def test_missing_today_gets_the_sync_hint(user):
 
 
 def test_a_nap_before_the_evening_gets_the_sync_hint_and_after_it_the_nap_note(user):
-    fresh = {"as_of": at(9).isoformat(), "changed": [], "missing_today": False}
+    fresh = {"as_of": at(9).isoformat(), "changed": [], "missing_today": False, "source": "oura"}
     assert freshness.lines(fresh, "I had a nap, is it updated?", "Readiness is 80.", set(), at(15), user.tz) == \
         [SYNC_HINT]
     assert freshness.lines(fresh, "I had a nap, is it updated?", "Readiness is 80.", set(), at(20, 15), user.tz) == \
