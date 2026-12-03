@@ -6,6 +6,7 @@ change gets one question first (`awaiting_confirm`, answered with confirm_overri
 2 hours it expires and nothing is planned). Plan messages and questions are built by code and sent as
 they are (artifact {"verbatim": text}).
 """
+import re
 from datetime import datetime, time, timedelta
 from typing import Literal
 
@@ -237,7 +238,7 @@ def _oura_saw(t, workout_type: str | None, start) -> dict | None:
 
 @access(WRITE)
 @tool(response_format="content_and_artifact")
-def mark_done(feeling: str | None, config: RunnableConfig, workout_type: DoneType | None = None,
+def mark_done(feeling: str | None, messages: Messages, config: RunnableConfig, workout_type: DoneType | None = None,
               minutes: int | None = None, start_time_text: str | None = None) -> tuple[str, dict]:
     """They did a workout: today's planned one ("done", "did the run") or another ("I did 49 min HIIT at 10:37").
     Only their device's record counts here: fetches it again and marks what it recorded, with its times; when it
@@ -285,6 +286,15 @@ def mark_done(feeling: str | None, config: RunnableConfig, workout_type: DoneTyp
         offer = _offer(workout_type, minutes, stated_start)
         which = "" if len(labels) == 1 else f" for the {' and '.join(missing).lower()}"
         said.append(f"{_not_found(src, which)}{offer}")
+    their = next((str(m.content) for m in reversed(messages) if isinstance(m, HumanMessage)), "")
+    if result["done"] and not missing and not FOOD_ASK.search(their):     # they asked about food: that answer covers it
+        from core import post_workout
+        last = max(done.items(), key=lambda kv: kv[1]["end"])
+        b = blocks_of(p)[last[0]]
+        mins = round((datetime.fromisoformat(last[1]["end"]) - datetime.fromisoformat(last[1]["start"])).total_seconds() / 60)
+        after = post_workout.build(t.user, {"workout_type": b["workout_type"], "minutes": mins,
+                                            "end": datetime.fromisoformat(last[1]["end"])}, t.now, t.use_fixtures)
+        said.append(after.text.split("\n", 1)[1])            # what to eat and drink next (the praise is the "Marked done")
     if result["done"] and not missing and not feeling:
         said.append("How did it feel?")
     result["say"] = " ".join(said)
@@ -342,11 +352,24 @@ def add_manual_workout(workout_type: DoneType, minutes: int | None, start_time_t
             db.mark_block_done(open_plan["id"], index, start, end, round(length.total_seconds() / 60), "chat",
                                t.now, feeling)
             return as_json({"added": True, "completed_planned": True, "workout": workout_label(workout_type),
-                            "minutes": minutes, "time": clock_range(start, end)}), {}
+                            "minutes": minutes, "time": clock_range(start, end), "sent_as_is": True}), \
+                _after_workout(t, workout_type, round(length.total_seconds() / 60), end)
     w = ManualSource().add_workout(t.user, workout_type, start, end, minutes, feeling)
     changesets.record(t.user, t.now, "manual_workouts", w["id"], None, w)
     return as_json({"added": True, "id": w["id"], "workout": workout_label(workout_type),
-                    "minutes": minutes, "time": clock_range(start, end)}), {}
+                    "minutes": minutes, "time": clock_range(start, end), "sent_as_is": True}), \
+        _after_workout(t, workout_type, minutes or round(length.total_seconds() / 60), end)
+
+
+FOOD_ASK = re.compile(r"\b(eat|food|meal|snack|hungry|protein|drink)\b", re.I)
+
+
+def _after_workout(t, workout_type: str, minutes: int, end) -> dict:
+    """The post-workout message (core/post_workout.py) as code-built text of the reply: a workout logged in chat."""
+    from core import post_workout
+    reply = post_workout.build(t.user, {"workout_type": workout_type, "minutes": minutes, "end": end}, t.now,
+                               t.use_fixtures)
+    return {"verbatim": reply.text}
 
 
 @access(READ)

@@ -629,7 +629,8 @@ def test_10_done_takes_oura_times_exactly(coach, user, chat_model, fake_llm, pat
     assert (planned["actual_start"], planned["actual_end"]) == ("2026-10-07T12:12:00-05:00", "2026-10-07T13:03:00-05:00")
     result = last_tool_result(chat_model, "mark_done")
     assert result["done"] == [{"workout": "HIIT", "time": "12:12–1:03pm", "from_device": True}]
-    assert reply == "Marked done: HIIT 12:12–1:03pm (from Oura). How did it feel?"            # sent as built
+    assert reply == ("Marked done: HIIT 12:12–1:03pm (from Oura). In the next hour: 20–25 g protein (you have about "
+                     "126 g left today) and water, plus some carbs. How did it feel?")       # sent as built
 
 
 def test_10c_done_and_a_question_keeps_the_confirmation_then_answers(coach, user, chat_model, fake_llm, patch_oura):
@@ -661,8 +662,10 @@ def test_10c_a_draft_that_repeats_the_confirmation_is_dropped(coach, user, chat_
     chat = plan_at_noon(coach, user, chat_model, fake_llm)
     patch_oura(workouts=[("running", "12:12", "13:03")])
     reply = chat.send("done", 13, 10, [call("mark_done", feeling="great"),
-                                       say("Marked done: HIIT 12:12–1:03pm (from Oura).")])
-    assert reply == "Marked done: HIIT 12:12–1:03pm (from Oura)."
+                                       say(("Marked done: HIIT 12:12–1:03pm (from Oura). In the next hour: 20–25 g protein (you have about 126 g "
+              "left today) and water, plus some carbs."))])
+    assert reply == ("Marked done: HIIT 12:12–1:03pm (from Oura). In the next hour: 20–25 g protein (you have about 126 g "
+              "left today) and water, plus some carbs.")
 
 
 def test_10b_done_without_an_oura_workout_asks_and_invents_nothing(coach, user, chat_model, fake_llm, patch_oura):
@@ -1294,7 +1297,8 @@ def test_live_10c_done_and_what_to_eat(coach, user, real_checkin, patch_oura):
     reply = chat.send("done, what should I eat now?", 13, 10)
     chat.print("scenario 10c: done + what should I eat")
     confirmation, _, answer = reply.partition("\n\n")
-    assert confirmation.startswith("Marked done: HIIT 12:12–1:03pm (from Oura).")       # exactly as built
+    assert confirmation.startswith(("Marked done: HIIT 12:12–1:03pm (from Oura). In the next hour: 20–25 g protein (you have about 126 g "
+              "left today) and water, plus some carbs."))       # exactly as built
     assert answer and "Marked done" not in answer                                     # the rest, on its own
     if not answer.startswith("For "):                                                 # not meal ideas built by code
         assert_rules(answer, {"mark_done"})

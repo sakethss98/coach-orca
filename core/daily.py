@@ -285,7 +285,7 @@ SKIPPED_TEXT = "No problem. I'll plan tomorrow with that in mind."
 OTHER_TEXT = 'What did you do instead? Tell me like "30-min walk at 6pm".'
 
 
-def activity_answer(user, text: str, now: datetime) -> Reply | None:
+def activity_answer(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply | None:
     """A press on the activity check's buttons, read by code; None for anything else."""
     m = ACTIVITY.match(text.strip())
     if not m:
@@ -301,8 +301,11 @@ def activity_answer(user, text: str, now: datetime) -> Reply | None:
         ManualSource().add_workout(user, plan["type"], start, start + timedelta(minutes=plan["minutes"]),
                                    plan["minutes"], None)
         db.set_daily_checkin(user.id, day, plan_json={**plan, "status": "done"})
+        from core import post_workout
         from core.labels import clock
-        return Reply(DONE_TEXT.format(session=plan["session"], time=clock(start)))
+        after = post_workout.food_line(user, now, use_fixtures,
+                                       post_workout.window.intensity_class(plan["type"]) == "hard")
+        return Reply(f"{DONE_TEXT.format(session=plan['session'], time=clock(start))}\n{after}")
     if m.group(1) == "skipped":
         db.set_daily_checkin(user.id, day, plan_json={**plan, "status": "skipped"})
         return Reply(SKIPPED_TEXT)

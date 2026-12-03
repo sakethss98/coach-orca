@@ -118,7 +118,8 @@ def test_the_activity_check_after_the_session_and_its_buttons(coach):
     assert kinds == ["activity_check"] and sent[0].text == "Did you get your 30-min walk in?"
     assert [b.label for b in sent[0].buttons] == ["Done", "Skipped", "Did something else"]
     done = coach.handle_text(p, sent[0].buttons[0].data, at(9, 31))
-    assert done.text == "Nice work. Logged a 30-min walk at 7:15am."
+    assert done.text.splitlines() == ["Nice work. Logged a 30-min walk at 7:15am.",
+                                      "In the next hour: 20–25 g protein and water."]     # no body data: no targets
     from connectors.manual import ManualSource
     assert len(ManualSource().workouts(p, at(9).date())) == 1
 

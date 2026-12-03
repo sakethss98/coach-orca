@@ -82,8 +82,8 @@ class Coach:
         code_reply = {}
 
         def by_code(session, now):          # the daily question's answer, an activity-check button: code only
-            code_reply["reply"] = daily.activity_answer(user, text, now) or daily.answer(user, text, now,
-                                                                                         self.use_fixtures)
+            code_reply["reply"] = daily.activity_answer(user, text, now, self.use_fixtures) or \
+                daily.answer(user, text, now, self.use_fixtures)
             return code_reply["reply"].text if code_reply["reply"] else None
         if not onboarding.active(user) and onboarding.state(user) != onboarding.PENDING:
             now_ = self.clock(user, msg_time)
