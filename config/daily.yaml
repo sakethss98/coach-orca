@@ -1,0 +1,39 @@
+# The coach's day (Fix pass 1; core/daily.py, core/day_plan.py, core/nudges.py). Times are in their own time zone.
+
+# When the day plan goes out, by their preferred training time: at wake time for morning trainers, mid-morning for
+# lunch trainers, around midday for evening trainers.
+send_at: {morning: wake, lunch: "10:00", evening: "12:00"}
+answer_wait_min: 90          # a daily question unanswered this long: the plan goes out at a normal day, saying so
+
+# Where a session goes, by their preferred training time (inside their free time, workdays and the bedtime cutoffs).
+windows:
+  morning: {from_wake_min: 30, to_wake_min: 180}
+  lunch: ["11:30", "13:30"]
+  evening: ["17:00", "20:00"]
+
+# The no-device question: one message, buttons per row (energy, soreness, sleep hours).
+no_device_question: "Morning! How's your energy (1–5) and soreness (0–5), and how many hours did you sleep?"
+rows:
+  energy: [1, 2, 3, 4, 5]
+  soreness: [0, 1, 2, 3, 4, 5]
+  sleep: [5, 6, 7, 8, 9]
+no_answer_line: "No answer from you yet, so I planned a normal day."
+no_sleep_line: "Open Health once after you wake so the shortcut can read it."
+
+# After the planned session's time: did it happen?
+activity_check_after_min: 30
+activity_question: "Did you get your {session} in?"
+activity_buttons: {"Done": "done", "Skipped": "skipped", "Did something else": "other"}
+
+# Eating before a session (code picks by how soon after waking it starts).
+eat_before:
+  soon_after_wake_min: 120     # starts within 2 h of waking: a light snack
+  snack: "a light snack 30–60 min before (a banana or toast)"
+  meal: "a meal 2–3 h before, or a light snack 60 min before"
+
+# Limits on every message the coach sends first (decided 2026-12-02).
+limits:
+  quiet_hours: ["21:30", "07:00"]   # no coach-first messages in between (their time)
+  max_per_day: 3
+  min_gap_min: 90
+  skip_if_they_wrote_within_min: 60

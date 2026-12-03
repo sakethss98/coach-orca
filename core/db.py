@@ -222,6 +222,33 @@ CREATE TABLE IF NOT EXISTS onboarding (
     updated_at  TEXT NOT NULL
 );
 
+-- The daily question's answer (core/daily.py): a typed device score, or how they feel and slept. One row a day.
+CREATE TABLE IF NOT EXISTS daily_checkins (
+    user_id       INTEGER NOT NULL,
+    day           TEXT NOT NULL,
+    asked_at      TEXT,
+    energy        INTEGER,
+    soreness      INTEGER,
+    sleep_hours   REAL,
+    score         REAL,                         -- a device score they typed (Whoop recovery %)
+    score_source  TEXT,
+    answered_at   TEXT,
+    plan_json     TEXT,                         -- the day plan sent: {"session", "type", "start", "minutes"}
+    PRIMARY KEY (user_id, day)
+);
+
+-- Every message the coach sends first, or chose not to send, and why (core/nudges.py).
+CREATE TABLE IF NOT EXISTS nudge_log (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id   INTEGER NOT NULL,
+    day       TEXT NOT NULL,
+    kind      TEXT NOT NULL,                    -- daily_question, day_plan, activity_check…
+    text      TEXT NOT NULL,
+    status    TEXT NOT NULL,                    -- sent | skipped
+    reason    TEXT NOT NULL,
+    at        TEXT NOT NULL
+);
+
 -- Weather per ZIP (core/weather.py): the last forecast fetched, reused for an hour. Not about a person.
 CREATE TABLE IF NOT EXISTS weather_cache (
     zip         TEXT PRIMARY KEY,
@@ -1418,6 +1445,53 @@ def set_profile(user_id: int, key: str, value, source: str = "user", when: datet
                      "ON CONFLICT(user_id, key) DO UPDATE SET value_json = excluded.value_json, "
                      "source = excluded.source, updated_at = excluded.updated_at",
                      (user_id, key, json.dumps(value), source, _iso(when or datetime.now(TZ))))
+
+
+def daily_checkin(user_id: int, day: date) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM daily_checkins WHERE user_id = ? AND day = ?", (user_id, day.isoformat())).fetchone()
+    if not row:
+        return None
+    found = dict(row)
+    found["plan_json"] = json.loads(found["plan_json"]) if found["plan_json"] else None
+    return found
+
+
+def set_daily_checkin(user_id: int, day: date, **values) -> dict:
+    """Create or update today's row with the given columns."""
+    with connect() as conn:
+        conn.execute("INSERT OR IGNORE INTO daily_checkins (user_id, day) VALUES (?, ?)", (user_id, day.isoformat()))
+        for column, value in values.items():
+            if column not in ("asked_at", "energy", "soreness", "sleep_hours", "score", "score_source", "answered_at",
+                              "plan_json"):
+                raise ValueError(column)
+            stored = _iso(value) if isinstance(value, datetime) else json.dumps(value) if isinstance(value, dict) \
+                else value
+            conn.execute(f"UPDATE daily_checkins SET {column} = ? WHERE user_id = ? AND day = ?",
+                         (stored, user_id, day.isoformat()))
+    return daily_checkin(user_id, day)
+
+
+def log_nudge(user_id: int, day: date, kind: str, text: str, status: str, reason: str, at: datetime) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO nudge_log (user_id, day, kind, text, status, reason, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (user_id, day.isoformat(), kind, text, status, reason, _iso(at)))
+
+
+def nudges_on(user_id: int, day: date, status: str | tuple = "sent") -> list[dict]:
+    statuses = (status,) if isinstance(status, str) else status
+    with connect() as conn:
+        rows = conn.execute(f"SELECT * FROM nudge_log WHERE user_id = ? AND day = ? AND status IN "
+                            f"({','.join('?' * len(statuses))}) ORDER BY id",
+                            (user_id, day.isoformat(), *statuses)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def last_user_message_at(user_id: int) -> datetime | None:
+    with connect() as conn:
+        row = conn.execute("SELECT ts FROM messages WHERE user_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1",
+                           (user_id,)).fetchone()
+    return datetime.fromisoformat(row["ts"]) if row else None
 
 
 def weather_cache(zip_code: str) -> dict | None:

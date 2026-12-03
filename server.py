@@ -34,7 +34,7 @@ from telegram import Update
 
 from channels import telegram as tg
 from channels.base import address_of
-from core import alerts, db, maintenance, mcp_tools, status, users
+from core import alerts, daily, db, maintenance, mcp_tools, status, users
 from core.coach import Coach
 from core.config import CHECKPOINT_DB_PATH, DEMO_CHECKPOINT_DB_PATH, DEMO_DB_PATH, env, env_optional
 
@@ -67,7 +67,26 @@ def web_app(application, webhook_secret: str | None, started: datetime) -> Starl
                                                                methods=["POST"])])
 
 
-def schedule(scheduler: AsyncIOScheduler, checkpoints) -> None:
+def coach_day(coach, channel, loop, use_fixtures: bool) -> None:
+    """Every 15 min: for each person, what's due in their day (core/daily.py), each through the limits."""
+    for user_id in db.all_user_ids():
+        user = users.get(user_id)
+        address = address_of(user, channel.name)
+        if not address:
+            continue
+
+        def deliver(reply, user=user, address=address):
+            sent = asyncio.run_coroutine_threadsafe(channel.send(address, reply.text, list(reply.buttons) or None), loop)
+            sent.result(timeout=30)
+            coach.handle_event(user, reply.text, datetime.now(user.tz))
+        try:
+            daily.tick(user, datetime.now(user.tz), deliver, use_fixtures)
+        except Exception as e:                  # one person's failure never stops the others
+            log.error("coach day failed for user %d (%s)", user_id, type(e).__name__)
+            alerts.exception(e, f"the coach day for user {user_id}")
+
+
+def schedule(scheduler: AsyncIOScheduler, checkpoints, day_job=None) -> None:
     async def run(name: str, func, *args):
         try:
             await asyncio.to_thread(func, *args)
@@ -85,6 +104,9 @@ def schedule(scheduler: AsyncIOScheduler, checkpoints) -> None:
     scheduler.add_job(run, CronTrigger(day_of_week="sun", hour=4, minute=0, timezone=ADMIN_TZ),
                       args=["checkpoint prune", maintenance.prune_checkpoints, checkpoints], id="checkpoint prune",
                       name="checkpoint prune")
+    if day_job is not None:
+        scheduler.add_job(run, CronTrigger(minute="*/15"), args=["coach day", day_job], id="coach day",
+                          name="coach day")
 
 
 async def serve(use_fixtures: bool) -> None:
@@ -118,7 +140,7 @@ async def serve(use_fixtures: bool) -> None:
             asyncio.run_coroutine_threadsafe(channel.send(address, text), loop)
 
     alerts.set_sender(send_to_admin)
-    schedule(scheduler, checkpoints)
+    schedule(scheduler, checkpoints, lambda: coach_day(coach, channel, loop, use_fixtures))
 
     await application.initialize()
     await application.start()

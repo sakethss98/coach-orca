@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 class Button:
     label: str
     data: str           # what comes back when it is pressed: their words ("want to work out now"), or a command
+    row: str | None = None    # buttons with the same row name share a row (energy 1-5 on one row, soreness on the next)
 
 
 @dataclass(frozen=True)

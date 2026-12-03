@@ -62,8 +62,14 @@ class TelegramChannel:
 
 
 def keyboard(buttons: list[Button]) -> list[list[InlineKeyboardButton]]:
-    """One row for up to two buttons, else rows of two."""
+    """Buttons with a row name: one row per name, in order. Otherwise one row for up to two buttons, else rows of
+    two."""
     keys = [InlineKeyboardButton(b.label, callback_data=b.data[:64]) for b in buttons]
+    if any(b.row for b in buttons):
+        rows: dict = {}
+        for b, key in zip(buttons, keys):
+            rows.setdefault(b.row, []).append(key)
+        return list(rows.values())
     return [keys] if len(keys) <= 2 else [keys[i:i + 2] for i in range(0, len(keys), 2)]
 
 

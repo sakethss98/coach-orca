@@ -35,6 +35,9 @@ sources:
     workouts_note: "Oura only shares workouts the ring recorded."
   whoop:
     name: Whoop
-    connection: typed               # no Whoop API yet: they tell us today's recovery (Part 4)
+    connection: typed               # no Whoop API yet: they tell us today's recovery each morning
     provides: [readiness]
     sync_hint: "Open the Whoop app for today's recovery, then tell me the number."
+    daily_question: "Morning! What's your Whoop recovery % today?"
+    score: percent                  # read from "62", "62%", "recovery 62"
+    bands: whoop                    # config/readiness_bands.yaml

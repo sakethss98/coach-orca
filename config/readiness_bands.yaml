@@ -1,0 +1,12 @@
+# A device's own score translated to our bands (M5 decision 2026-11-27). Tiers from the top: push, maintain, then the
+# lower tiers are recover. A source in config/sources.yaml names its table with `bands:`. Oura keeps its own logic
+# (baseline.readiness_band, the M4 evals unchanged); this table is for scores they type in.
+oura: [85, 70, 60]          # 85+ push, 70-84 maintain, 60-69 and below 60 recover
+whoop: [80, 67, 34]         # recovery %: 80-100 push, 67-79 maintain, 34-66 and 0-33 recover
+
+# No device score: the band from how they feel (energy 1-5, soreness 0-5) and their sleep hours.
+checkin:
+  recover_if: {energy_at_most: 2, soreness_at_least: 4}
+  push_if: {energy_at_least: 4, soreness_at_most: 2, sleep_hours_at_least: 7}
+  short_sleep_hours: 6       # under this: one band down
+  skipped: maintain          # no answer by the time the plan goes out: a normal day

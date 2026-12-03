@@ -131,6 +131,42 @@ def _health_line(oura: dict, floor: int, source: str) -> str | None:
     return (f"- {source} today: " + ", ".join(parts) + ".") if parts else f"- {source} today: nothing for today yet."
 
 
+def _day_lines(user, day: date, now: datetime) -> list[str]:
+    """Their answer to today's question, the day plan sent, work today, and the weather now and at the session."""
+    from core import weather, workdays
+    out = []
+    row = db.daily_checkin(user.id, day) or {}
+    if row.get("score") is not None:
+        out.append(f"- They said today's recovery is {row['score']:g}%.")
+    elif row.get("energy") is not None:
+        sleep = f", slept {row['sleep_hours']:g} h" if row.get("sleep_hours") is not None else ""
+        out.append(f"- They said today: energy {row['energy']} of 5, soreness {row['soreness']} of 5{sleep}.")
+    plan = row.get("plan_json")
+    if plan:
+        status = {"done": ", done", "skipped": ", skipped"}.get(plan.get("status"), "")
+        out.append(f"- The day plan you sent: {plan['session']} at {clock(datetime.fromisoformat(plan['start']))}"
+                   f"{status}.")
+    work = workdays.today(user.goals(), day)
+    if work["working"] is True:
+        hours = work["hours"]
+        when = "hours vary" if hours == "varies" else "–".join(clock(x) for x in hours.split("-")) if hours else ""
+        out.append(f"- Work today: yes{', ' + when if when else ''}.")
+    elif work["working"] is False:
+        out.append(f"- Work today: no ({work['why']}).")
+    zip_code = db.profile_answers(user.id).get("zip")
+    now_line = weather.line(weather.at(zip_code, now, now)) if zip_code else None
+    if now_line:
+        out.append(f"- Weather now: {now_line}.")
+        if plan:
+            start = datetime.fromisoformat(plan["start"])
+            then = weather.at(zip_code, start, now)
+            meant = weather.meaning(then)
+            if then and start > now:
+                out.append(f"- Weather at {clock(start)}: {weather.line(then)}"
+                           + (f" ({'; '.join(m['fact'] for m in meant)})" if meant else "") + ".")
+    return out
+
+
 def block(user, day: date, now: datetime, use_fixtures: bool) -> str | None:
     """The block, or None when it can't be built (never blocks a reply)."""
     if not ENABLED:
@@ -161,6 +197,7 @@ def block(user, day: date, now: datetime, use_fixtures: bool) -> str | None:
                 lines += _activity_lines(user, day, oura)
             known = bedtime.of(user)
             lines.append(f"- Bedtime: {clock(known)} (they told us)." if known else "- Bedtime: not told yet.")
+            lines += _day_lines(user, day, now)
         source = sources.name(user, "readiness", use_fixtures) or sources.name(user, "sleep", use_fixtures)
         if oura is not None and source:
             health = _health_line(oura, goals["schedule"]["readiness_floor"], source)

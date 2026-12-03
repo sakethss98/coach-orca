@@ -552,6 +552,8 @@ def planned_days(user, day: date, ahead: int = 7) -> frozenset:
         if found:
             days |= {d["date"] for d in found[2] if day <= d["date"] <= day + timedelta(days=ahead)
                      and any(s.get("status") not in ("removed", "skipped") for s in d.get("sessions", []))}
+    if (db.daily_checkin(user.id, day) or {}).get("plan_json"):          # the day plan the coach sent today
+        days.add(day)
     return frozenset(days)
 
 

@@ -190,6 +190,20 @@ def day_context(user, day: date, now: datetime, oura: dict, schedule: dict, band
     }
 
 
+def _daily_band(user, day: date, band: dict, use_fixtures: bool) -> dict:
+    """Without a synced device score, today's answer to the daily question sets the band (core/daily.py)."""
+    from core import daily, sources
+    src = sources.for_metric(user, "readiness", use_fixtures)
+    if src and src.get("connection") == "api":
+        return band
+    found = daily.band_from(db.daily_checkin(user.id, day))
+    if found is None:
+        return band
+    plain = {"push": "You feel good today.", "maintain": "A steady day today.",
+             "recover": "You said you're not at your best today, so keep it easy."}[found]
+    return {**band, "band": found, "reason": f"their answer today ({found})", "plain": plain}
+
+
 def snapshot(user, now: datetime, use_fixtures: bool, allow_stale: bool = False) -> dict:
     """View of the user's day at `now` (for questions). `allow_stale` reuses any cached Oura data
     instead of fetching (for food questions, which only need body data for the targets)."""
@@ -203,6 +217,7 @@ def snapshot(user, now: datetime, use_fixtures: bool, allow_stale: bool = False)
     baseline = compute_baseline(oura["today"], oura["history"], goals["schedule"]["readiness_floor"])
     latest = db.latest_checkin(user.id, day)
     band = effective_band(baseline["band"], latest, goals["checkin"])
+    band = _daily_band(user, day, band, use_fixtures)
     return {
         "day": day.isoformat(),
         "oura": oura,

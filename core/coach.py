@@ -10,7 +10,7 @@ from datetime import datetime
 from langchain_core.messages import AIMessage, HumanMessage
 
 from connectors.oura import latest_day, load_fixtures
-from core import alerts, chat_sessions, commands, db, models, onboarding, users, voice
+from core import alerts, chat_sessions, commands, daily, db, models, onboarding, users, voice
 from core.agent import build_agent
 from core.replies import Reply
 from core.tools import CORE_HELP
@@ -79,6 +79,17 @@ class Coach:
                 return MODEL_DOWN_SAVED if message and db.saved_from(user.id, message["id"]) else MODEL_DOWN
             self.last_state = result
             return result["messages"][-1].content
+        code_reply = {}
+
+        def by_code(session, now):          # the daily question's answer, an activity-check button: code only
+            code_reply["reply"] = daily.activity_answer(user, text, now) or daily.answer(user, text, now,
+                                                                                         self.use_fixtures)
+            return code_reply["reply"].text if code_reply["reply"] else None
+        if not onboarding.active(user) and onboarding.state(user) != onboarding.PENDING:
+            now_ = self.clock(user, msg_time)
+            if daily.is_code_answer(user, text, now_, self.use_fixtures):
+                self._exchange(user, msg_time, text, by_code, "voice" if source == "voice" else None)
+                return code_reply["reply"]
         if onboarding.active(user) or onboarding.state(user) == onboarding.PENDING:
             built = {}
 
