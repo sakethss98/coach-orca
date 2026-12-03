@@ -151,6 +151,7 @@ class Coach:
             "connect": lambda now: Reply(CONNECT),
             "start": lambda now: self._start(user, now, args),
             "onboard": lambda now: self._onboard_again(user, now, args),
+            "token": lambda now: commands.token_reply(user, args, now),
             "help": lambda now: Reply(help_text(user)),
             "today": lambda now: Reply(commands.today_text(user, now, self.use_fixtures)),
             "plan": lambda now: commands.plan_reply(user, now, self.use_fixtures),

@@ -1,0 +1,29 @@
+# Apple Watch through iOS Shortcuts (minimal M5 D2; core/apple.py, POST /ingest/apple). Raw samples come in; all math
+# is ours. Values the Shortcuts "Find Health Samples" action gives for sleep analysis that count as asleep:
+asleep_values: [asleep, asleep (unspecified), asleep core, core, asleep deep, deep, asleep rem, rem, asleepunspecified,
+                asleepcore, asleepdeep, asleeprem]
+sleep_day_starts: "18:00"     # a sleep sample belongs to the day it ends in, counted from 6pm the evening before
+rate_limit_per_hour: 30       # payloads a person can send in an hour
+max_payload_kb: 512
+
+# Apple's workout types (as Shortcuts names them) -> ours. Anything else is "other".
+workout_types:
+  running: easy_run
+  outdoor run: easy_run
+  indoor run: easy_run
+  walking: walk
+  outdoor walk: walk
+  indoor walk: walk
+  hiking: walk
+  high intensity interval training: HIIT
+  hiit: HIIT
+  traditional strength training: strength
+  functional strength training: strength
+  strength training: strength
+  yoga: yoga
+  pilates: mobility
+  flexibility: mobility
+  cooldown: mobility
+long_run_min: 75              # a run this long or longer is a long run
+
+no_sleep_line: "Open Health once after you wake so the shortcut can read it."

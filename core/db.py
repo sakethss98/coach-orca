@@ -249,6 +249,36 @@ CREATE TABLE IF NOT EXISTS nudge_log (
     at        TEXT NOT NULL
 );
 
+-- Apple Watch via iOS Shortcuts (core/apple.py): a token per person (hashed for lookup, encrypted to show it again),
+-- every payload received, and each day's numbers computed from the raw samples.
+CREATE TABLE IF NOT EXISTS ingest_tokens (
+    user_id     INTEGER PRIMARY KEY,
+    token_hash  TEXT NOT NULL UNIQUE,
+    token_enc   TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ingest_log (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER,
+    kind          TEXT,
+    payload_hash  TEXT,
+    status        TEXT NOT NULL,              -- saved | duplicate | refused
+    detail        TEXT,
+    received_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS apple_days (
+    user_id      INTEGER NOT NULL,
+    day          TEXT NOT NULL,
+    sleep_hours  REAL,
+    bedtime      TEXT,
+    wake         TEXT,
+    hrv_ms       REAL,
+    resting_hr   REAL,
+    steps        INTEGER,
+    received_at  TEXT NOT NULL,
+    PRIMARY KEY (user_id, day)
+);
+
 -- Weather per ZIP (core/weather.py): the last forecast fetched, reused for an hour. Not about a person.
 CREATE TABLE IF NOT EXISTS weather_cache (
     zip         TEXT PRIMARY KEY,
@@ -1492,6 +1522,64 @@ def last_user_message_at(user_id: int) -> datetime | None:
         row = conn.execute("SELECT ts FROM messages WHERE user_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1",
                            (user_id,)).fetchone()
     return datetime.fromisoformat(row["ts"]) if row else None
+
+
+def ingest_token_user(token_hash: str) -> int | None:
+    with connect() as conn:
+        row = conn.execute("SELECT user_id FROM ingest_tokens WHERE token_hash = ?", (token_hash,)).fetchone()
+    return row["user_id"] if row else None
+
+
+def ingest_token(user_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM ingest_tokens WHERE user_id = ?", (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def set_ingest_token(user_id: int, token_hash: str, token_enc: str, now: datetime) -> None:
+    """A new token replaces the old one (the old one stops working at once)."""
+    with connect() as conn:
+        conn.execute("INSERT INTO ingest_tokens (user_id, token_hash, token_enc, created_at) VALUES (?, ?, ?, ?) "
+                     "ON CONFLICT(user_id) DO UPDATE SET token_hash = excluded.token_hash, "
+                     "token_enc = excluded.token_enc, created_at = excluded.created_at",
+                     (user_id, token_hash, token_enc, _iso(now)))
+
+
+def log_ingest(user_id: int | None, kind: str | None, payload_hash: str | None, status: str, detail: str,
+               now: datetime) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO ingest_log (user_id, kind, payload_hash, status, detail, received_at) "
+                     "VALUES (?, ?, ?, ?, ?, ?)", (user_id, kind, payload_hash, status, detail, _iso(now)))
+
+
+def ingest_seen(user_id: int, kind: str, payload_hash: str) -> bool:
+    with connect() as conn:
+        return conn.execute("SELECT 1 FROM ingest_log WHERE user_id = ? AND kind = ? AND payload_hash = ? AND "
+                            "status = 'saved' LIMIT 1", (user_id, kind, payload_hash)).fetchone() is not None
+
+
+def ingests_since(user_id: int, since: datetime) -> int:
+    with connect() as conn:
+        return conn.execute("SELECT COUNT(*) FROM ingest_log WHERE user_id = ? AND received_at >= ?",
+                            (user_id, _iso(since))).fetchone()[0]
+
+
+def set_apple_day(user_id: int, day: date, values: dict, now: datetime) -> None:
+    """Merge one day's numbers (a value that's None keeps what was there)."""
+    cols = ("sleep_hours", "bedtime", "wake", "hrv_ms", "resting_hr", "steps")
+    with connect() as conn:
+        conn.execute("INSERT OR IGNORE INTO apple_days (user_id, day, received_at) VALUES (?, ?, ?)",
+                     (user_id, day.isoformat(), _iso(now)))
+        for c in cols:
+            if values.get(c) is not None:
+                conn.execute(f"UPDATE apple_days SET {c} = ?, received_at = ? WHERE user_id = ? AND day = ?",
+                             (values[c], _iso(now), user_id, day.isoformat()))
+
+
+def apple_day(user_id: int, day: date) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM apple_days WHERE user_id = ? AND day = ?", (user_id, day.isoformat())).fetchone()
+    return dict(row) if row else None
 
 
 def weather_cache(zip_code: str) -> dict | None:

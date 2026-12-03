@@ -29,14 +29,30 @@ def asks(user, use_fixtures: bool = False) -> dict | None:
     return None
 
 
-def question(ask: dict, missing: tuple = ("energy", "soreness", "sleep")) -> Reply:
+def question(ask: dict, missing: tuple = ("energy", "soreness", "sleep"), hint: str | None = None) -> Reply:
     if ask["kind"] == "score":
         return Reply(ask["source"]["daily_question"])
     rows = settings()["rows"]
     buttons = tuple(Button(_label(name, value), f"{name} {value}", name) for name in missing for value in rows[name])
-    text = settings()["no_device_question"] if len(missing) == 3 else \
-        f"Got it. And your {' and '.join('sleep hours' if m == 'sleep' else m for m in missing)}?"
-    return Reply(text, buttons)
+    if len(missing) == 3:
+        text = settings()["no_device_question"]
+    elif set(missing) == {"energy", "soreness"} and hint is None:
+        text = "Morning! How's your energy (1–5) and soreness (0–5)?"
+    else:
+        text = f"Got it. And your {' and '.join('sleep hours' if m == 'sleep' else m for m in missing)}?"
+    return Reply(f"{text}\n{hint}" if hint else text, buttons)
+
+
+def _from_watch(user, day: date) -> str | None:
+    """Apple Watch: last night's sleep from the shortcut fills the sleep answer; a morning payload without sleep
+    gets the line on how to make it readable. Returns that line, or None."""
+    if user.wearable != "apple_watch":
+        return None
+    found = db.apple_day(user.id, day)
+    if found and found.get("sleep_hours"):
+        db.set_daily_checkin(user.id, day, sleep_hours=found["sleep_hours"])
+        return None
+    return settings()["no_sleep_line"] if found else None
 
 
 def _label(name: str, value) -> str:
@@ -190,7 +206,9 @@ def tick(user, now: datetime, deliver, use_fixtures: bool = False) -> list[str]:
         row = db.daily_checkin(user.id, day)
         if ask and missing(row, ask):
             if not (row and row.get("asked_at")):
-                if nudges.send(user, "daily_question", question(ask), now, deliver):
+                hint = _from_watch(user, day)
+                row = db.daily_checkin(user.id, day)
+                if nudges.send(user, "daily_question", question(ask, missing(row, ask), hint), now, deliver):
                     db.set_daily_checkin(user.id, day, asked_at=now)
                     out.append("daily_question")
             elif now >= plan_deadline(user, day, datetime.fromisoformat(row["asked_at"])):

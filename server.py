@@ -16,6 +16,7 @@ refresh the same single-use Oura token.
 """
 import argparse
 import asyncio
+import json
 import logging
 import signal
 import sqlite3
@@ -34,7 +35,7 @@ from telegram import Update
 
 from channels import telegram as tg
 from channels.base import address_of
-from core import alerts, daily, db, maintenance, mcp_tools, status, users
+from core import alerts, apple, daily, db, maintenance, mcp_tools, nudges, post_workout, status, users
 from core.coach import Coach
 from core.config import CHECKPOINT_DB_PATH, DEMO_CHECKPOINT_DB_PATH, DEMO_DB_PATH, env, env_optional
 
@@ -53,7 +54,7 @@ def check_not_moved() -> None:
                          "spent elsewhere). Use the host, or clear the mark with scripts/move_to_host.py --unmark.")
 
 
-def web_app(application, webhook_secret: str | None, started: datetime) -> Starlette:
+def web_app(application, webhook_secret: str | None, started: datetime, apple_ingest=None) -> Starlette:
     async def healthz(request: Request) -> Response:
         return JSONResponse({"ok": True, "up_since": started.isoformat(timespec="seconds")})
 
@@ -63,8 +64,55 @@ def web_app(application, webhook_secret: str | None, started: datetime) -> Starl
         await application.update_queue.put(Update.de_json(await request.json(), application.bot))
         return Response(status_code=200)
 
+    async def ingest_apple(request: Request) -> Response:
+        if apple_ingest is None:
+            return Response(status_code=404)
+        code, body = await apple_ingest(request.headers.get("Authorization"), await request.body())
+        return JSONResponse(body, status_code=code)
+
     return Starlette(routes=[Route("/healthz", healthz), Route("/webhooks/telegram", telegram_webhook,
-                                                               methods=["POST"])])
+                                                               methods=["POST"]),
+                             Route("/ingest/apple", ingest_apple, methods=["POST"])])
+
+
+def apple_ingest(coach, channel, loop, use_fixtures: bool):
+    """POST /ingest/apple: token, size and rate checks, then core/apple.ingest; a saved workout gets the post-workout
+    message (through the limits). Every request is logged (ingest_log)."""
+    async def handle(authorization: str | None, body: bytes, now: datetime | None = None) -> tuple[int, dict]:
+        now = now or datetime.now(timezone.utc)
+        if len(body) > apple.settings()["max_payload_kb"] * 1024:
+            await asyncio.to_thread(db.log_ingest, None, None, None, "refused", "too large", now)
+            return 413, {"status": "refused", "detail": "too large"}
+        user_id = await asyncio.to_thread(apple.user_for, authorization)
+        if user_id is None:
+            await asyncio.to_thread(db.log_ingest, None, None, None, "refused", "bad token", now)
+            return 401, {"status": "refused", "detail": "unknown token"}
+        user = await asyncio.to_thread(users.get, user_id)
+        now = now.astimezone(user.tz)
+        if await asyncio.to_thread(apple.rate_limited, user, now):
+            await asyncio.to_thread(db.log_ingest, user.id, None, None, "refused", "rate limit", now)
+            return 429, {"status": "refused", "detail": "too many in the last hour"}
+        try:
+            payload = json.loads(body or b"{}")
+        except ValueError:
+            await asyncio.to_thread(db.log_ingest, user.id, None, None, "refused", "not JSON", now)
+            return 400, {"status": "refused", "detail": "not JSON"}
+        result = await asyncio.to_thread(apple.ingest, user, payload, now)
+        if result.get("workout"):
+            def after():
+                reply = post_workout.build(user, result["workout"], now, use_fixtures)
+                address = address_of(user, channel.name)
+
+                def deliver(r):
+                    asyncio.run_coroutine_threadsafe(channel.send(address, r.text, list(r.buttons) or None),
+                                                     loop).result(timeout=30)
+                    coach.handle_event(user, r.text, now)
+                if address:
+                    nudges.send(user, "post_workout", reply, now, deliver)
+            await asyncio.to_thread(after)
+        code = 400 if result["status"] == "refused" else 200
+        return code, {"status": result["status"], "detail": result.get("detail")}
+    return handle
 
 
 def coach_day(coach, channel, loop, use_fixtures: bool) -> None:
@@ -156,7 +204,8 @@ async def serve(use_fixtures: bool) -> None:
              "webhook" if public_url else "polling", ", ".join(f"{k} {'up' if v else 'down'}" for k, v in servers.items()))
 
     host = "0.0.0.0" if public_url else "127.0.0.1"
-    web = uvicorn.Server(uvicorn.Config(web_app(application, webhook_secret, started), host=host,
+    web = uvicorn.Server(uvicorn.Config(web_app(application, webhook_secret, started,
+                                                apple_ingest(coach, channel, loop, use_fixtures)), host=host,
                                         port=int(env_optional("PORT") or 8080), log_level="warning"))
     web.install_signal_handlers = lambda: None          # we handle SIGTERM / SIGINT below
     stop = asyncio.Event()

@@ -41,3 +41,8 @@ sources:
     daily_question: "Morning! What's your Whoop recovery % today?"
     score: percent                  # read from "62", "62%", "recovery 62"
     bands: whoop                    # config/readiness_bands.yaml
+  apple_watch:
+    name: Apple Watch
+    connection: typed               # sent by their iOS Shortcuts (POST /ingest/apple), not fetched by us
+    provides: [sleep, workouts, activity]     # no readiness score: the daily question asks how they feel
+    sync_hint: "Open Health once after you wake so the shortcut can read it."
