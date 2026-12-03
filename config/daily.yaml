@@ -3,7 +3,9 @@
 # When the day plan goes out, by their preferred training time: at wake time for morning trainers, mid-morning for
 # lunch trainers, around midday for evening trainers.
 send_at: {morning: wake, lunch: "10:00", evening: "12:00"}
-answer_wait_min: 90          # a daily question unanswered this long: the plan goes out at a normal day, saying so
+answer_wait_min: 90          # a daily question unanswered this long: the plan goes out for a normal day, saying so
+before_window_min: 30        # ...or this long before the earliest start in their window, whichever is first
+min_answer_min: 15           # but never sooner than this after asking
 
 # Where a session goes, by their preferred training time (inside their free time, workdays and the bedtime cutoffs).
 windows:

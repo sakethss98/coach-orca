@@ -160,10 +160,28 @@ def _sent(user, day: date, kind: str) -> bool:
     return any(n["kind"] == kind for n in db.nudges_on(user.id, day, ("sent", "reply")))
 
 
+def plan_deadline(user, day: date, asked_at: datetime) -> datetime:
+    """When the plan goes out with no answer: `answer_wait_min` after the question or 30 min before the earliest start
+    in their window, whichever is first, but never sooner than `min_answer_min` after asking."""
+    s = settings()
+    answers = db.profile_answers(user.id)
+    preferred = answers.get("preferred_time") or "morning"
+    w = s["windows"][preferred]
+    if preferred == "morning":
+        wake = datetime.combine(day, time.fromisoformat(answers.get("wake_time") or "07:00"), user.tz)
+        earliest = wake + timedelta(minutes=w["from_wake_min"])
+    else:
+        earliest = datetime.combine(day, time.fromisoformat(w[0]), user.tz)
+    due = min(asked_at + timedelta(minutes=s["answer_wait_min"]), earliest - timedelta(minutes=s["before_window_min"]))
+    return max(due, asked_at + timedelta(minutes=s["min_answer_min"]))
+
+
 def tick(user, now: datetime, deliver, use_fixtures: bool = False) -> list[str]:
-    """Send what's due (each through the limits). Returns the kinds sent. Only after onboarding is done."""
+    """Send what's due (each through the limits; held ones go at a later tick). Returns the kinds sent. Only after
+    onboarding is done."""
     if onboarding.state(user) != onboarding.DONE:
         return []
+    from core import day_plan
     day = day_of(user, now)
     at = send_time(user, day)
     out = []
@@ -175,34 +193,61 @@ def tick(user, now: datetime, deliver, use_fixtures: bool = False) -> list[str]:
                 if nudges.send(user, "daily_question", question(ask), now, deliver):
                     db.set_daily_checkin(user.id, day, asked_at=now)
                     out.append("daily_question")
-            elif now >= datetime.fromisoformat(row["asked_at"]) + timedelta(minutes=settings()["answer_wait_min"]):
-                from core import day_plan
-                if nudges.send(user, "day_plan", day_plan.build(user, now, use_fixtures, no_answer=True), now, deliver):
+            elif now >= plan_deadline(user, day, datetime.fromisoformat(row["asked_at"])):
+                # The plan that follows its own unanswered question: the 90-min gap doesn't apply to it.
+                if not nudges.blocked(user, "day_plan", now, exempt=("gap",)) and nudges.send(
+                        user, "day_plan", day_plan.build(user, now, use_fixtures, no_answer=True), now, deliver,
+                        exempt=("gap",), note="no answer to the question"):
                     out.append("day_plan")
-        else:
-            from core import day_plan
+        elif not nudges.blocked(user, "day_plan", now):
             if nudges.send(user, "day_plan", day_plan.build(user, now, use_fixtures), now, deliver):
                 out.append("day_plan")
-    check = activity_check(user, day, now)
+    check = activity_check(user, day, now, use_fixtures)
     if check and nudges.send(user, "activity_check", check, now, deliver):
         out.append("activity_check")
     return out
 
 
-def activity_check(user, day: date, now: datetime) -> Reply | None:
-    """After the day plan's session time (+ a wait): did it happen? None if not due, done, or already asked."""
+def activity_check(user, day: date, now: datetime, use_fixtures: bool = False) -> Reply | None:
+    """After the day plan's session time (+ a wait): did it happen? None if not due, done, or already asked. A
+    workout their device synced that overlaps the planned session marks it done first, and nothing is asked."""
     row = db.daily_checkin(user.id, day)
     plan = (row or {}).get("plan_json")
-    if not plan or not plan.get("start") or _sent(user, day, "activity_check"):
+    if not plan or not plan.get("start") or plan.get("status") or _sent(user, day, "activity_check"):
         return None
-    end = datetime.fromisoformat(plan["start"]) + timedelta(minutes=plan["minutes"] +
-                                                            settings()["activity_check_after_min"])
-    if now < end or _done_today(user, day, plan):
+    start = datetime.fromisoformat(plan["start"])
+    end = start + timedelta(minutes=plan["minutes"])
+    if now < end + timedelta(minutes=settings()["activity_check_after_min"]) or _done_today(user, day, plan):
+        return None
+    synced = _synced_match(user, day, start, end, use_fixtures)
+    if synced:
+        db.set_daily_checkin(user.id, day, plan_json={**plan, "status": "done", "done_by": synced["source"],
+                                                      "actual_start": synced["start"], "actual_end": synced["end"]})
         return None
     s = settings()
     session = plan["session"].removeprefix("a ").removeprefix("an ")
     return Reply(s["activity_question"].format(session=session),
                  tuple(Button(label, f"{data} {plan['type']}") for label, data in s["activity_buttons"].items()))
+
+
+SYNC_SLACK = timedelta(minutes=60)
+
+
+def _synced_match(user, day: date, start: datetime, end: datetime, use_fixtures: bool) -> dict | None:
+    """A workout their synced source recorded overlapping the planned session (± an hour), or None."""
+    src = sources.for_metric(user, "workouts", use_fixtures)
+    if not src or not src.get("marks_workouts"):
+        return None
+    try:
+        from connectors.health import Health
+        workouts = Health(use_fixtures).oura.workouts(user, day)
+    except Exception:
+        return None
+    for w in workouts:
+        w_start, w_end = datetime.fromisoformat(w["start"]), datetime.fromisoformat(w["end"])
+        if w_start < end + SYNC_SLACK and w_end > start - SYNC_SLACK:
+            return {"source": src["key"], "start": w["start"], "end": w["end"]}
+    return None
 
 
 def _done_today(user, day: date, plan: dict) -> bool:

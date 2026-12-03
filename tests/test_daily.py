@@ -50,12 +50,12 @@ def test_a_whoop_user_is_asked_for_recovery_then_gets_the_plan(coach):
     assert tick(p, 6, 15) == ([], [])                                           # before wake time: nothing
     kinds, sent = tick(p, 6, 30)
     assert kinds == ["daily_question"] and sent[0].text == "Morning! What's your Whoop recovery % today?"
-    assert tick(p, 6, 45) == ([], [])                                           # asked once
-    plan = coach.handle_text(p, "62%", at(6, 50))
-    assert plan.text.splitlines()[0] == "Today: a 30-min walk at 7:15am (recovery 62%, so keep it easy)."
+    assert tick(p, 6, 40) == ([], [])                                           # asked once
+    plan = coach.handle_text(p, "62%", at(6, 44))
+    assert plan.text.splitlines()[0] == "Today: a 30-min walk at 7:00am (recovery 62%, so keep it easy)."
     assert plan.text.splitlines()[1].startswith("Eat a light snack 30–60 min before")
     assert [b.label for b in plan.buttons] == ["Sounds good", "Change it"]
-    assert tick(p, 8) == ([], [])                                               # the plan went out as the reply
+    assert tick(p, 7, 20) == ([], [])                                           # the plan went out as the reply
 
 
 def test_no_device_one_message_with_a_row_of_buttons_each(coach):
@@ -79,14 +79,20 @@ def test_typed_all_at_once_works_too(coach):
     assert plan.text.startswith("Today: a 30-min walk at 7:00am (energy 2, soreness 4, 5 h sleep, so keep it easy)")
 
 
-def test_no_answer_means_a_normal_day_saying_so(coach):
+def test_no_answer_the_plan_goes_30_min_before_the_window_or_after_90_min_whichever_is_first(coach):
+    """Wake 6:30, window from 7:00: 30 min before it is 6:30, the moment it's asked, so the floor of 15 min wins."""
     p = person("none", "904")
     tick(p, 6, 30)
-    assert tick(p, 7, 30) == ([], [])                                           # still waiting
-    kinds, sent = tick(p, 8, 0)
+    assert tick(p, 6, 40) == ([], [])                                           # still waiting
+    kinds, sent = tick(p, 6, 45)
     assert kinds == ["day_plan"]
     lines = sent[0].text.splitlines()
-    assert lines[0] == "No answer from you yet, so I planned a normal day." and lines[1].startswith("Today: a 40-min easy run")
+    assert lines[0] == "No answer from you yet, so I planned a normal day." and lines[1].startswith("Today: a 40-min easy run at 7:00am")
+    assert db.nudges_on(p.id, at(9).date())[-1]["reason"] == "no answer to the question"   # sent despite the gap
+    later = person("none", "911", wake_time="05:00")                            # window from 5:30: 90 min wins
+    assert daily.plan_deadline(later, at(9).date(), at(5)) == at(5)  + timedelta(minutes=15)
+    lunch = person("none", "912", preferred_time="lunch")                       # asked 10:00, window 11:30
+    assert daily.plan_deadline(lunch, at(9).date(), at(10)) == at(11)          # 30 min before it, not 11:30
 
 
 def test_a_synced_device_gets_the_plan_straight_away(coach):
@@ -108,7 +114,7 @@ def test_the_activity_check_after_the_session_and_its_buttons(coach):
     tick(p, 6, 30)
     coach.handle_text(p, "62", at(6, 50))                                       # walk 7:15-7:45
     assert tick(p, 8, 0) == ([], [])                                            # not yet: 30 min after it ends
-    kinds, sent = tick(p, 9, 30)
+    kinds, sent = tick(p, 9, 30)                                                # (their answer at 6:50: over an hour)
     assert kinds == ["activity_check"] and sent[0].text == "Did you get your 30-min walk in?"
     assert [b.label for b in sent[0].buttons] == ["Done", "Skipped", "Did something else"]
     done = coach.handle_text(p, sent[0].buttons[0].data, at(9, 31))
@@ -122,20 +128,65 @@ def test_the_activity_check_after_the_session_and_its_buttons(coach):
 def test_limits_quiet_hours_three_a_day_ninety_minutes_apart_once_each_and_not_after_they_wrote(temp_db):
     p = person("none", "908")
     box = Outbox()
-    say = lambda text, h, m=0: nudges.send(p, "test", Reply(text), at(h, m), box)       # noqa: E731
-    assert not say("too early", 6, 0)                                            # before their 6:30 wake time
-    assert say("first", 7) and not say("second", 8)                              # 90 minutes apart
-    assert not say("first", 9)                                                   # never the same message twice
-    assert say("second", 9) and say("third", 11) and not say("fourth", 13)       # at most 3 a day
-    reasons = [n["reason"] for n in db.nudges_on(p.id, at(9).date(), "skipped")]
-    assert reasons == ["quiet hours", "the last one was under 90 min ago", "the same message went out today",
-                       "already 3 today"]
+    say = lambda kind, text, h, m=0: nudges.send(p, kind, Reply(text), at(h, m), box)       # noqa: E731
+    assert not say("a", "too early", 6, 0)                                       # before their 6:30 wake time
+    assert say("b", "first", 7) and not say("c", "second", 8)                    # 90 minutes apart
+    assert not say("d", "first", 9)                                              # never the same message twice
+    assert say("c", "second", 9) and say("e", "third", 11) and not say("f", "fourth", 13)    # at most 3 a day
+    held = {n["kind"]: n["reason"] for n in db.nudges_on(p.id, at(9).date(), "held")}
+    assert held == {"a": "quiet hours", "c": "the last one was under 90 min ago", "d": "the same message went out today",
+                    "f": "already 3 today"}
+    assert db.nudges_on(p.id, at(9).date())[1]["reason"] == "after being held (the last one was under 90 min ago)"
     q = person("none", "909")
     from core import chat_sessions
     session, _ = chat_sessions.touch(q, at(12))
     chat_sessions.log(q, session, at(12), "user", "hi")
     assert not nudges.send(q, "test", Reply("hello"), at(12, 30), box)          # they wrote in the last hour
-    assert db.nudges_on(q.id, at(12).date(), "skipped")[0]["reason"] == "they wrote in the last 60 min"
+    assert db.nudges_on(q.id, at(12).date(), "held")[0]["reason"] == "they wrote in the last 60 min"
+
+
+def test_a_plan_sent_as_their_reply_is_not_a_coach_first_message(coach):
+    p = person("whoop", "913")
+    tick(p, 6, 30)                                                              # the question: coach-first, 1 of 3
+    coach.handle_text(p, "62", at(6, 50))                                       # the plan: a reply
+    assert [n["kind"] for n in db.nudges_on(p.id, at(9).date())] == ["daily_question"]
+    assert [n["kind"] for n in db.nudges_on(p.id, at(9).date(), "reply")] == ["day_plan"]
+    assert nudges.why_not(p, "something else", at(8, 5)) is None                # their answer at 6:50 is over an hour
+                                                                                # ago, and the reply took no slot
+
+
+def test_a_held_activity_check_goes_once_the_hour_has_passed_or_is_dropped_at_quiet_hours(coach):
+    from core import chat_sessions
+    p = person("whoop", "914")
+    tick(p, 6, 30)
+    coach.handle_text(p, "62", at(6, 50))                                       # walk 7:15-7:45; check from 8:15
+    session, _ = chat_sessions.touch(p, at(8, 10))
+    chat_sessions.log(p, session, at(8, 10), "user", "thanks")                  # they wrote at 8:10
+    assert tick(p, 8, 30) == ([], [])                                           # held: they wrote in the last hour
+    assert db.nudges_on(p.id, at(9).date(), "held")[0]["kind"] == "activity_check"
+    kinds, _ = tick(p, 9, 15)
+    assert kinds == ["activity_check"]
+    assert db.nudges_on(p.id, at(9).date())[-1]["reason"] == "after being held (they wrote in the last 60 min)"
+    q = person("whoop", "915", bedtime="21:00")
+    tick(q, 6, 30)
+    coach.handle_text(q, "62", at(6, 50))
+    session, _ = chat_sessions.touch(q, at(20, 30))
+    chat_sessions.log(q, session, at(20, 30), "user", "hi")
+    for h, m in ((20, 45), (21, 15)):
+        tick(q, h, m)
+    dropped = db.nudges_on(q.id, at(9).date(), "dropped")
+    assert [n["kind"] for n in dropped] == ["activity_check"] and dropped[0]["reason"] == "still held when quiet hours began"
+
+
+def test_a_synced_workout_over_the_planned_session_marks_it_done_without_asking(coach, patch_oura):
+    patch_oura(workouts=[("walking", "07:20", "07:50")])
+    p = person("oura", "916")
+    tick(p, 6, 30)                                                              # Oura: the plan straight away
+    plan = db.daily_checkin(p.id, at(9).date())["plan_json"]
+    kinds, sent = tick(p, 10)
+    assert "activity_check" not in kinds
+    done = db.daily_checkin(p.id, at(9).date())["plan_json"]
+    assert done["status"] == "done" and done["done_by"] == "oura" and plan["start"]
 
 
 def test_nothing_before_onboarding_is_done(temp_db):
