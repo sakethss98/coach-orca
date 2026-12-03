@@ -11,7 +11,7 @@ Group=coach
 WorkingDirectory=/opt/oura-coach
 RuntimeDirectory=oura-coach
 RuntimeDirectoryMode=0700
-Environment=AWS_REGION=us-east-1
+Environment=AWS_REGION=us-east-2
 Environment=PYTHONUNBUFFERED=1
 ExecStartPre=/opt/oura-coach/deploy/aws/load_secrets.sh
 EnvironmentFile=/run/oura-coach/env

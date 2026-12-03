@@ -401,8 +401,9 @@ langgraph dev                        # LangGraph Studio on fixtures
 ### Live on the Mac, with a Cloudflare quick tunnel (before the host)
 
 The Mac runs everything; only the Apple shortcuts need to reach it from outside, so only `POST /ingest/apple` is
-exposed. `server.py` opens a second listener on `127.0.0.1:8081` (`config/public.yaml` `ingest_only_port`) with that
-one route; the tunnel points there. `/healthz`, the guide and everything else stay on `127.0.0.1:8080`. Telegram
+exposed (and the static guide). `server.py` opens a second listener on `127.0.0.1:8081` (`config/public.yaml`
+`ingest_only_port`) with POST /ingest/apple and GET /guide/apple; the tunnel points there. `/healthz` and everything
+else stay on `127.0.0.1:8080`. Telegram
 polls (no `PUBLIC_URL`), so nothing Telegram-side goes through the tunnel. `/status` is a Telegram command for the
 admin only, never an HTTP route.
 
@@ -426,7 +427,7 @@ admin only, never an HTTP route.
 
 One process (`server.py`) on a small host with a persistent disk and a public HTTPS URL. It holds the
 Telegram webhook, the scheduler (nightly backup at 03:30 Chicago time, weekly checkpoint prune) and the
-GSSI and USDA MCP servers. The host (picked 2026-11-28) is an **AWS EC2 t3.small** in us-east-1 on the
+GSSI and USDA MCP servers. The host (picked 2026-11-28) is an **AWS EC2 t3.small** in us-east-2 (Ohio) on the
 free plan (credits for up to 6 months; about $20/mo after). Files: `deploy/aws/`.
 
 > **Upgrade to the Paid plan before month 6.** The free plan ends 6 months after the account opens, or
@@ -439,7 +440,7 @@ free plan (credits for up to 6 months; about $20/mo after). Files: `deploy/aws/`
 
 1. **Account and guardrails:** sign up (free plan), then Billing → Budgets → a $5 monthly budget with an email
    alert. Sign the DPA: it is part of the AWS Service Terms (AWS Artifact → Agreements shows it).
-2. **Backup bucket:** S3 → Create bucket `oura-coach-backups-<something unique>` in us-east-1, Block all public
+2. **Backup bucket:** S3 → Create bucket `oura-coach-backups-<something unique>` in us-east-2, Block all public
    access on, default encryption SSE-S3, a lifecycle rule that expires objects after 30 days.
 3. **Instance role:** IAM → Policies → Create, paste `deploy/aws/iam-policy.json` with your account id and the
    bucket name filled in; IAM → Roles → Create (trusted entity EC2) with that policy; name it `oura-coach`.
@@ -448,7 +449,7 @@ free plan (credits for up to 6 months; about $20/mo after). Files: `deploy/aws/`
    `PUBLIC_URL=https://<domain>`, `TELEGRAM_WEBHOOK_SECRET` (a long random string),
    `LANGSMITH_TRACING=false`, and for backups `BACKUP_REMOTE=backups:<bucket>/nightly`,
    `RCLONE_CONFIG_BACKUPS_TYPE=s3`, `RCLONE_CONFIG_BACKUPS_PROVIDER=AWS`, `RCLONE_CONFIG_BACKUPS_ENV_AUTH=true`,
-   `RCLONE_CONFIG_BACKUPS_REGION=us-east-1`. Standard parameters are free. Nothing is written to the disk:
+   `RCLONE_CONFIG_BACKUPS_REGION=us-east-2`. Standard parameters are free. Nothing is written to the disk:
    `load_secrets.sh` reads them into `/run` (memory) at every start.
 5. **Instance:** EC2 → Launch: Ubuntu Server 24.04 LTS, **t3.small**, 20 GB gp3, the `oura-coach` role,
    a key pair for SSH, a security group with SSH (22) from your IP only and HTTP/HTTPS (80, 443) from
@@ -506,7 +507,7 @@ person would have to connect again. Keep one copy in Parameter Store (the host r
 your password manager, never in the repo, a chat or a log.
 
 1. Copy it to the clipboard without printing it, from your Mac (AWS CLI signed in as you, not the instance):
-   `aws ssm get-parameter --region us-east-1 --name /oura-coach/COACH_SECRET_KEY --with-decryption --query Parameter.Value --output text | pbcopy`
+   `aws ssm get-parameter --region us-east-2 --name /oura-coach/COACH_SECRET_KEY --with-decryption --query Parameter.Value --output text | pbcopy`
    (before the move, `pbcopy < data/secret.key` is the same key).
 2. Paste it into a new password-manager entry "oura-coach COACH_SECRET_KEY", then clear the clipboard
    (`pbcopy < /dev/null`).

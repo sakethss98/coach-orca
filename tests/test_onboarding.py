@@ -263,7 +263,7 @@ def test_devices_are_picked_several_at_once_and_apple_watch_brings_its_token(coa
     second = coach.handle_text(person, "Apple Watch", at(9, 6))
     assert second.text.startswith("Picked: Oura, Apple Watch.")
     from core import public
-    monkeypatch.setattr(public, "settings", lambda: {"base_url": "https://coach.example.org", "serves": "all"})
+    monkeypatch.setattr(public, "settings", lambda: {"base_url": "https://coach.example.org"})
     done = coach.handle_text(person, "Done", at(9, 7))
     assert done.text.startswith("Your shortcut token")
     assert "Shortcut address: https://coach.example.org/ingest/apple" in done.text

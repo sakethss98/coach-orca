@@ -4,7 +4,7 @@
 # IAM role; no key is stored on the machine. Parameter names are the variable names: /oura-coach/OPENAI_API_KEY.
 set -euo pipefail
 
-REGION="${AWS_REGION:-us-east-1}"
+REGION="${AWS_REGION:-us-east-2}"
 OUT="/run/oura-coach/env"
 umask 077
 tmp="$(mktemp /run/oura-coach/env.XXXXXX)"

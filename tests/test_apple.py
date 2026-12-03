@@ -238,7 +238,7 @@ def test_the_endpoint_logs_without_health_values_and_sends_the_message_once(user
 
 # --- the Mac's tunnel: only POST /ingest/apple; the address in config/public.yaml ----------------------------------
 
-def test_the_tunnel_listener_serves_only_the_ingest_route(user, coach):
+def test_the_tunnel_listener_serves_only_ingest_and_the_guide(user, coach):
     from starlette.testclient import TestClient
     from server import apple_ingest, ingest_only_app
 
@@ -251,9 +251,11 @@ def test_the_tunnel_listener_serves_only_the_ingest_route(user, coach):
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
     client = TestClient(ingest_only_app(apple_ingest(coach, Channel(), loop, True)))
-    for method, path in [("get", "/healthz"), ("post", "/webhooks/telegram"), ("get", "/guide/apple"),
-                         ("get", "/status"), ("get", "/"), ("get", "/ingest/apple")]:
+    for method, path in [("get", "/healthz"), ("post", "/webhooks/telegram"), ("get", "/status"), ("get", "/"),
+                         ("get", "/ingest/apple"), ("get", "/admin")]:
         assert getattr(client, method)(path).status_code in (404, 405), path
+    guide = client.get("/guide/apple")
+    assert guide.status_code == 200 and guide.text.startswith("# Apple Watch")                # static, no data
     assert client.post("/ingest/apple", headers={"Authorization": "Bearer wrong"}, content=b"{}").status_code == 401
     w = person("828", ["apple_watch"])
     token = apple.token_for(w, at(9))
@@ -269,10 +271,10 @@ def test_the_tunnel_listener_serves_only_the_ingest_route(user, coach):
 def test_the_token_reply_names_the_address_from_config(user, monkeypatch):
     from core import public
     w = person("829", ["apple_watch"])
-    monkeypatch.setattr(public, "settings", lambda: {"base_url": "https://some-words.trycloudflare.com/",
-                                                     "serves": "ingest"})
+    monkeypatch.setattr(public, "settings", lambda: {"base_url": "https://some-words.trycloudflare.com/"})
     text = commands.token_reply(w, "", at(9)).text
     assert text.splitlines()[-1] == "Shortcut address: https://some-words.trycloudflare.com/ingest/apple"
-    assert public.guide_url() is None              # the tunnel doesn't serve the guide: no broken link
-    monkeypatch.setattr(public, "settings", lambda: {"base_url": "", "serves": "ingest"})
+    assert public.guide_url() == "https://some-words.trycloudflare.com/guide/apple"
+    monkeypatch.setattr(public, "settings", lambda: {"base_url": ""})
     assert commands.token_reply(w, "", at(9)).text.splitlines()[-1] == commands.NO_ADDRESS
+    assert public.guide_url() is None                                                        # no broken link

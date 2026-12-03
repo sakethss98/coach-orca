@@ -6,7 +6,7 @@
   (the host; Telegram checks TELEGRAM_WEBHOOK_SECRET on every call).
 - A small HTTP app (Starlette on uvicorn, PORT, default 8080): /healthz, the Telegram webhook, POST /ingest/apple
   and /guide/apple. A second listener on 127.0.0.1 (config/public.yaml ingest_only_port, 8081) serves POST
-  /ingest/apple and nothing else: the Mac's Cloudflare quick tunnel points there.
+  /ingest/apple and the static /guide/apple, nothing else: the Mac's Cloudflare quick tunnel points there.
 - The 15-min coach-day job logs one line per run ("coach day: N people checked; sent …") and /status shows its
   last run.
 - An AsyncIOScheduler on the same loop: the nightly backup and the weekly checkpoint prune. Jobs that message
@@ -68,14 +68,17 @@ def web_app(application, webhook_secret: str | None, started: datetime, apple_in
         await application.update_queue.put(Update.de_json(await request.json(), application.bot))
         return Response(status_code=200)
 
-    async def apple_guide(request: Request) -> Response:
-        """The Apple Watch tester guide (docs/apple_watch_setup.md), as plain text."""
-        guide = Path(__file__).parent / "docs" / "apple_watch_setup.md"
-        return PlainTextResponse(guide.read_text())
-
     return Starlette(routes=[Route("/healthz", healthz), Route("/webhooks/telegram", telegram_webhook,
                                                                methods=["POST"]),
-                             ingest_route(apple_ingest), Route("/guide/apple", apple_guide)])
+                             ingest_route(apple_ingest), guide_route()])
+
+
+def guide_route() -> Route:
+    async def apple_guide(request: Request) -> Response:
+        """The Apple Watch tester guide (docs/apple_watch_setup.md), as plain text: static, no data."""
+        guide = Path(__file__).parent / "docs" / "apple_watch_setup.md"
+        return PlainTextResponse(guide.read_text())
+    return Route(public.guide_path(), apple_guide)
 
 
 def ingest_route(apple_ingest) -> Route:
@@ -88,9 +91,9 @@ def ingest_route(apple_ingest) -> Route:
 
 
 def ingest_only_app(apple_ingest) -> Starlette:
-    """What the Mac's Cloudflare tunnel points at: POST /ingest/apple and nothing else (every other path is a 404, so
-    no admin route, webhook or health check is reachable through the tunnel)."""
-    return Starlette(routes=[ingest_route(apple_ingest)])
+    """What the Mac's Cloudflare tunnel points at: POST /ingest/apple and the static guide, nothing else (every other
+    path is a 404, so no admin route, webhook or health check is reachable through the tunnel)."""
+    return Starlette(routes=[ingest_route(apple_ingest), guide_route()])
 
 
 def apple_ingest(coach, channel, loop, use_fixtures: bool):
@@ -241,7 +244,7 @@ async def serve(use_fixtures: bool) -> None:
         loop.add_signal_handler(sig, stop.set)
     web_task = asyncio.create_task(web.serve())
     ingest_task = asyncio.create_task(ingest_web.serve())
-    log.info("listening: 127.0.0.1:%d (ingest only, for a tunnel); %s:%d (everything); shortcuts send to %s",
+    log.info("listening: 127.0.0.1:%d (ingest + guide only, for a tunnel); %s:%d (everything); shortcuts send to %s",
              public.ingest_only_port(), host, int(env_optional("PORT") or 8080), public.ingest_url() or
              "nowhere yet (set base_url in config/public.yaml)")
     try:

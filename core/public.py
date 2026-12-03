@@ -20,11 +20,15 @@ def ingest_url() -> str | None:
     return base + INGEST_PATH if base else None
 
 
-def guide_url() -> str | None:
-    """The tester guide's link, only where the address serves it (not through the Mac's ingest-only tunnel)."""
+def guide_path() -> str:
     from connectors.apple import settings as apple_settings
+    return apple_settings()["guide_path"]
+
+
+def guide_url() -> str | None:
+    """The tester guide's link (served by both the tunnel's listener and the host)."""
     base = base_url()
-    return base + apple_settings()["guide_path"] if base and settings().get("serves") == "all" else None
+    return base + guide_path() if base else None
 
 
 def ingest_only_port() -> int:

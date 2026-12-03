@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # One-time setup of a fresh Ubuntu 24.04 EC2 instance (t3.small) for the coach. Run as the default `ubuntu` user:
 #
-#     curl -fsSL https://raw.githubusercontent.com/<you>/<repo>/main/deploy/aws/setup.sh -o setup.sh
-#     DOMAIN=<domain or 1-2-3-4.sslip.io> REPO=https://github.com/<you>/<repo>.git bash setup.sh
+#     (copy setup.sh up with scp; a private repo's raw URL needs a login)
+#     DOMAIN=<domain or 1-2-3-4.sslip.io> REPO=git@github.com:<you>/<repo>.git bash setup.sh
+#   A public repo can use REPO=https://github.com/<you>/<repo>.git instead (no deploy key).
 #
 # It adds a 2 GB swap file (kept across reboots), installs Python, Caddy (HTTPS), rclone (backups) and the AWS CLI, makes a `coach` user, clones the repo into
 # /opt/oura-coach, installs the Python packages and the pinned USDA MCP server, and installs the systemd unit.
@@ -38,6 +39,18 @@ fi
 
 sudo useradd --system --create-home --home-dir /home/coach --shell /usr/sbin/nologin coach || true
 sudo mkdir -p /opt/oura-coach && sudo chown coach:coach /opt/oura-coach
+# A private repo (REPO=git@github.com:<you>/<repo>.git): a read-only deploy key for the coach user. The first run
+# prints the public key and stops; add it in GitHub (repo Settings -> Deploy keys, write access off), then run again.
+if [[ "$REPO" == git@* ]]; then
+    sudo -u coach mkdir -p -m 700 /home/coach/.ssh
+    if ! sudo test -f /home/coach/.ssh/id_ed25519; then
+        sudo -u coach ssh-keygen -q -t ed25519 -N "" -C oura-coach-ec2 -f /home/coach/.ssh/id_ed25519
+        echo "Add this deploy key in GitHub (read-only), then run setup.sh again:"
+        sudo cat /home/coach/.ssh/id_ed25519.pub
+        exit 0
+    fi
+    ssh-keyscan -t ed25519 github.com 2>/dev/null | sudo -u coach tee /home/coach/.ssh/known_hosts >/dev/null
+fi
 sudo -u coach git clone "$REPO" /opt/oura-coach 2>/dev/null || sudo -u coach git -C /opt/oura-coach pull --ff-only
 cd /opt/oura-coach
 sudo -u coach python3 -m venv .venv

@@ -353,7 +353,7 @@ def _multi(user, step: dict, text: str, now: datetime) -> Reply | None:
 
 
 def apple_guide_url() -> str | None:
-    """None where the address doesn't serve the guide (the Mac's ingest-only tunnel): no broken link is sent."""
+    """None until config/public.yaml has an address: no broken link is sent."""
     from core import public
     return public.guide_url()
 

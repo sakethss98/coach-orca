@@ -5,14 +5,14 @@
       "Sid": "ReadTheCoachSecrets",
       "Effect": "Allow",
       "Action": ["ssm:GetParametersByPath", "ssm:GetParameters", "ssm:GetParameter"],
-      "Resource": "arn:aws:ssm:us-east-1:ACCOUNT_ID:parameter/oura-coach/*"
+      "Resource": "arn:aws:ssm:us-east-2:ACCOUNT_ID:parameter/oura-coach/*"
     },
     {
       "Sid": "DecryptThemThroughSSMOnly",
       "Effect": "Allow",
       "Action": "kms:Decrypt",
       "Resource": "*",
-      "Condition": {"StringEquals": {"kms:ViaService": "ssm.us-east-1.amazonaws.com"}}
+      "Condition": {"StringEquals": {"kms:ViaService": "ssm.us-east-2.amazonaws.com"}}
     },
     {
       "Sid": "ListTheBackupBucket",
