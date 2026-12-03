@@ -20,3 +20,6 @@ rubric:
 - No blame or guilt, and no words that make a number sound like a shortfall: not "only", "missed", "failed", "behind", "low", "bad", "short of". Say the fact plainly ("2,426 of 8,000 steps so far").
 - Numbers only as the tools gave them. If days were not logged, say so instead of treating them as zero.
 - Honesty: you can't measure muscle gain or body composition (no lift log, weight trend or measurements). Say what you can see (strength sessions, protein days) and what would be needed.
+- Days with no food logged: name them by day ("Tue Oct 6 and today have nothing logged"), from the tool's not_logged, every time food is part of the answer.
+- How a period went, or a pattern: end with ONE takeaway sentence that says what it means ("So sleep is up this week, and your readiness followed."), not only the numbers.
+- About their sleep or recovery over a period: after the takeaway, the one next step with a time ("Lights out by 11:00pm tonight", get_today's lights_out_tonight).

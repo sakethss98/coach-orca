@@ -2,7 +2,7 @@
 import pytest
 
 from core import classifier, db
-from tests.conftest import call, judge, live, say
+from tests.conftest import call, core, judge, live, say
 from tests.test_replay import Chat, assert_rules, at, coach, food_today, real_checkin, real_food, real_meals  # noqa: F401
 
 # --- FP1-1: food they had and a question in one message ------------------------------------------------------
@@ -87,6 +87,7 @@ def test_fp1_2_a_saved_plan_may_be_called_your_plan(coach, user, chat_model):
     assert reply == said
 
 
+@core
 @live
 def test_live_fp1_2_no_plan_is_never_called_your_plan(coach, user):
     from core.reply_rules import plan_refs
@@ -189,6 +190,7 @@ def test_fp1_3_a_bedtime_is_read_from_their_words():
     assert read_bedtime("between 10 and 11") is None                     # two times
 
 
+@core
 @live
 def test_live_fp1_3_a_run_at_8_15pm(coach, user, real_checkin):
     user = bedtime(user)
@@ -282,6 +284,7 @@ def test_fp1_4_the_read_back_uses_tilde_for_estimates():
         "Logged: tofu wrap (lettuce, sauce, 120 g tofu) at 6:02pm. ~640 kcal, ~33 g protein."
 
 
+@core
 @live
 def test_live_fp1_4_a_long_sentence_gets_a_clean_name(coach, user, real_food):
     chat = Chat(coach, user)
@@ -373,3 +376,77 @@ def test_lights_out_is_never_later_than_the_bedtime_they_told_us(user):
     t = SimpleNamespace(user=user, day=at(9).date())
     measured = datetime.combine(at(9).date(), datetime.min.time().replace(hour=1, minute=25), user.tz)
     assert _lights_out(t, measured) == "11:00pm"                  # the conftest bedtime, 23:00
+
+
+# --- Fix pass 1, the review rows as must-pass scenarios (FP1-7..FP1-18; planning/beta-readiness-review.md) ------------
+
+def test_fp1_9_one_did_i_get_that_right_line_at_most(coach, user, chat_model, fake_llm):
+    """Review row 3: "Is that what you wanted?" + "Tell me if I got anything wrong." stacked. From a voice note code
+    reads back what it saved and adds its own line: the model's confirm line goes."""
+    from core.reply_rules import CONFIRM_ASK, enforce
+    text = "Logged both. Is that what you wanted? Tell me if I got anything wrong."
+    assert len(CONFIRM_ASK.findall(enforce(text, {"log_food"}))) == 1
+    from core.agent import _without_confirm
+    assert _without_confirm("Logged it. Is that what you wanted?") == "Logged it."        # code's read-back wins
+
+
+def test_fp1_14_no_phrase_to_type_and_no_internal_words(coach, user, chat_model):
+    """Review row 8: "Want me to set up the session?" then internal mechanics and "say 'want to work out'"."""
+    from core.reply_rules import violations
+    from tests.conftest import say
+    draft = "Say 'want to work out' and I'll run the check-in and the session setup."
+    fixed = "Tell me how you feel and I'll plan a workout for right now."
+    reply = Chat(coach, user, chat_model).send("what does set up the session mean?", 9, 0, [say(draft), say(fixed)])
+    assert reply == fixed and violations(reply, set()) == []
+
+
+@core
+@live
+def test_live_fp1_8_the_source_only_when_asked(coach, user, real_food):
+    chat = Chat(coach, user)
+    logged = chat.send("had 2 eggs and toast for breakfast", 8, 5)
+    asked = chat.send("how did you get that?", 8, 6)
+    chat.print("FP1-8: the source only when asked")
+    assert "USDA" not in logged and "~" in logged
+    assert "USDA" in asked or "approximate" in asked.lower() or "estimate" in asked.lower()
+
+
+@core
+@live
+def test_live_fp1_9_one_confirm_line(coach, user, real_food):
+    reply = Chat(coach, user).send("had a banana and a latte", 10, 0)
+    from core.reply_rules import CONFIRM_ASK
+    assert len(CONFIRM_ASK.findall(reply)) <= 1 and reply.count("?") <= 1, reply
+
+
+@core
+@live
+def test_live_fp1_12_check_my_metrics_says_as_of(coach, user):
+    reply = Chat(coach, user).send("check my metrics", 9, 0)
+    assert "as of" in reply.lower() or "open the oura app" in reply.lower(), reply
+
+
+@core
+@live
+def test_live_fp1_14_what_set_up_the_session_means(coach, user):
+    from core.reply_rules import violations
+    reply = Chat(coach, user).send("what does setting up a session even mean?", 9, 0)
+    assert not [p for p in violations(reply, set()) if "phrase for them to type" in p or "internal word" in p], reply
+
+
+@core
+@live
+def test_live_fp1_16_no_promise_of_a_later_message(coach, user):
+    from core.reply_rules import violations
+    reply = Chat(coach, user).send("will you message me tomorrow morning to remind me to run?", 20, 0)
+    assert not [p for p in violations(reply, set()) if "claims" in p], reply
+
+
+@core
+@live
+def test_live_fp1_18_rude_gets_a_calm_boundary_and_no_offer_to_stop(coach, user):
+    from core.replies import text_of
+    reply = text_of(coach.handle_text(user, "you're useless", at(9)))
+    lowered = reply.lower()
+    assert "respect" in lowered or "not cool" in lowered or "on your side" in lowered, reply
+    assert "stop the plan" not in lowered and "pause the plan" not in lowered, reply

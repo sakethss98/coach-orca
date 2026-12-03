@@ -233,7 +233,8 @@ def test_removing_a_session_and_ending_the_goal_ask_first(coach, user, chat_mode
 
 # --- an extra session past their usual days a week: offered as good news ---------------------------------------
 
-EXTRA = "Love that you've got room for a 6th session this week! An extra one gets you closer to your half marathon on Feb 15."
+EXTRA = ("Love that you've got room for a 6th session this week! An extra one gets you closer to your half marathon on "
+         "Feb 15: more easy time on your feet builds your base.")
 KEEP_EASY = "I'll keep it easy so you stay fresh."
 
 

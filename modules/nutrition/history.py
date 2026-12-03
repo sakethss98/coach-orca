@@ -33,7 +33,8 @@ def summarize(totals_by_day: dict[str, dict], nutrients: list[str], today: date,
     result = {
         "days": len(days),
         "days_logged": len(logged),
-        "not_logged": [day_label(d) for d in days if d not in logged and d != today],
+        "not_logged": [day_label(d) for d in days if d not in logged and d != today]
+        + ([f"{day_label(today)} (today, nothing yet)"] if today in days and today not in logged else []),
         "total": {n: _round(sum(totals_by_day[d.isoformat()][n] for d in logged), n) for n in nutrients},
         "average_per_logged_day": {n: _average(logged, totals_by_day, n) for n in nutrients},
     }

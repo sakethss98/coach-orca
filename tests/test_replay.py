@@ -2342,6 +2342,18 @@ COVERAGE = {
     "FP1-4": ("test_fp1_4_a_long_sentence_is_logged_under_a_clean_name", "test_live_fp1_4_a_long_sentence_gets_a_clean_name"),
     "FP1-5": ("test_fp1_5_higher_protein_after_a_recipe_revises_that_recipe", "test_live_fp1_5_higher_protein_after_a_recipe"),
     "FP1-6": ("test_fp1_6_an_open_high_protein_request_gets_ideas", "test_live_fp1_6_high_protein_dinner_ideas"),
+    "FP1-7": ("test_fp1_4_a_long_sentence_is_logged_under_a_clean_name", "test_live_fp1_4_a_long_sentence_gets_a_clean_name"),
+    "FP1-8": ("test_f_1_a_branded_item_is_answered_and_logged_with_the_same_numbers", "test_live_fp1_8_the_source_only_when_asked"),
+    "FP1-9": ("test_fp1_9_one_did_i_get_that_right_line_at_most", "test_live_fp1_9_one_confirm_line"),
+    "FP1-10": ("test_fp1_2_a_suggestion_called_your_plan_is_rewritten", "test_live_fp1_2_no_plan_is_never_called_your_plan"),
+    "FP1-11": ("test_empty_states_say_so_and_offer_the_next_step", None),
+    "FP1-12": ("test_a_data_question_in_chat_gets_as_of_and_what_changed", "test_live_fp1_12_check_my_metrics_says_as_of"),
+    "FP1-13": ("test_fp1_3_a_40_min_run_at_8_15pm_is_not_offered", "test_live_fp1_3_a_run_at_8_15pm"),
+    "FP1-14": ("test_fp1_14_no_phrase_to_type_and_no_internal_words", "test_live_fp1_14_what_set_up_the_session_means"),
+    "FP1-15": ("test_buttons_all_the_way_through_then_the_summary_and_settings", None),
+    "FP1-16": ("test_a_message_later_is_never_promised", "test_live_fp1_16_no_promise_of_a_later_message"),
+    "FP1-17": ("test_a_dated_half_marathon_becomes_a_program_and_diet_a_fact", None),
+    "FP1-18": ("test_rude_out_of_nowhere", "test_live_fp1_18_rude_gets_a_calm_boundary_and_no_offer_to_stop"),
 }
 
 
@@ -2352,13 +2364,16 @@ def _marks(test) -> set[str]:
 def test_every_scenario_in_the_doc_has_a_scripted_and_a_live_test():
     text = SCENARIOS_DOC.read_text()
     ids = re.findall(r"^- \*\*([0-9]+[a-z]?|M4-\d+[a-z]?|[EFH]-\d+[a-z]?|M5[A-F]-\d+[a-z]?|FP1-\d+[a-z]?)\b", text, re.M)
+    code_only_fp1 = set(re.findall(r"^- \*\*(FP1-\d+[a-z]?)\*\* ★ \(code only\)", text, re.M))
     assert sorted(ids) == sorted(COVERAGE), set(ids) ^ set(COVERAGE)
-    code_only = set(re.findall(r"^- \*\*(E-\d+[a-z]?)\*\* \(code only\)", text, re.M))
-    from tests import (test_finish_scenarios, test_fix_pass_1, test_food_scenarios, test_generator,
-                       test_goal_scenarios, test_program_validate, test_tool_rules, test_voice)
+    code_only = set(re.findall(r"^- \*\*(E-\d+[a-z]?)\*\* \(code only\)", text, re.M)) | code_only_fp1
+    from tests import (test_commands, test_finish_scenarios, test_fix_pass_1, test_food_scenarios, test_freshness,
+                       test_generator, test_goal_scenarios, test_onboarding, test_program_validate, test_tone,
+                       test_tool_rules, test_voice)
     tests = {**vars(test_generator), **vars(test_program_validate), **vars(test_goal_scenarios),
              **vars(test_food_scenarios), **vars(test_finish_scenarios), **vars(test_tool_rules), **vars(test_voice),
-             **vars(test_fix_pass_1), **globals()}
+             **vars(test_fix_pass_1), **vars(test_commands), **vars(test_freshness), **vars(test_onboarding),
+             **vars(test_tone), **globals()}
     for scenario, (scripted, live_name) in COVERAGE.items():
         assert scripted in tests and "live_llm" not in _marks(tests[scripted]), scenario
         if scenario in code_only:                   # an engine test: no model involved, so no live run

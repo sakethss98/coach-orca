@@ -84,6 +84,23 @@ def proposal(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> 
     return messages.preview(t, variant, a, event, plan["days"], p, finish, note), a
 
 
+def finish_for(user, goal: dict, t: Template, day: date, now: datetime, use_fixtures: bool) -> dict | None:
+    """The finish-time prediction for a race goal from their recent runs (and their target, if any), or None when
+    the goal has no distance to predict."""
+    if not (t.event and t.event.measure == "km"):
+        return None
+    try:
+        start = _start(day)
+        _, sig = profile_for(user, goal, t, start, now, use_fixtures)
+        kinds = sorted({k for d in t.disciplines.values() if d.measure == "km" for k in d.kinds})
+        from modules.goals import signals as signals_
+        runs = signals_.runs(sig, kinds, start - timedelta(days=PROFILE_DAYS), start - timedelta(days=1))
+        target = answers(goal).get("target_time")
+        return feasibility.predict_finish(runs, t.event.amount, target if isinstance(target, (int, float)) else None)
+    except Exception:
+        return None
+
+
 def _plain_error(error: str) -> str:
     """A validator error in plain words for them (the time per session is the one they can change)."""
     if "min they have" in error:

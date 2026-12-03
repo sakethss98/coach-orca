@@ -215,3 +215,17 @@ Scripted tests replace the transcriber with its text; live tests send the synthe
 - **FP1-4** A long food sentence ("tofu wrap with lettuce and sauce and the works, around 120 grams tofu") → saved and read back under a clean name built by code from the items read: "tofu wrap (lettuce, sauce, 120 g tofu)"; a short text stays as they wrote it. Read-backs: "Logged: … at 6:02pm. ~640 kcal, ~33 g protein." ("~" = estimate). No "Numbers: USDA…" line; "how did you get that?" → food_source. Must not: their sentence copied in as the name.
 - **FP1-5** "Make it higher protein" right after a recipe (ideas → "give me the second one" → recipe) → the same recipe, revised: meal_recipe with that dish and the change, titled "… (higher protein)" only when its protein is higher (decided 2026-12-02, from the hand grading). Must not: a new list of ideas.
 - **FP1-6** An open request, "high-protein dinner ideas" → 2–3 one-line ideas with rough protein and "Pick one for the recipe." (H-8's brainstorm). Must not: a full recipe before a pick.
+
+### The review rows, must-pass for testers (Fix pass 1, 3.5; planning/beta-readiness-review.md, paraphrased)
+- **FP1-7** ★ Row 1, food named from their whole sentence → saved and read back under a clean name ("tofu wrap (lettuce, sauce, 120 g tofu)"). Must not: their sentence as the name.
+- **FP1-8** ★ Row 2, a source line under every log → the log reads "~" estimates and names no source; "how did you get that?" names it. Must not: "USDA" in a log reply.
+- **FP1-9** ★ Row 3, two "did I get that right?" lines stacked → one at most, and code's read-back wins over the model's. Must not: two confirm lines.
+- **FP1-10** ★ Row 4, a suggestion called "your plan" → only a saved plan is "your plan"; otherwise it's a suggestion. Must not: "your plan" for a day with nothing saved.
+- **FP1-11** ★ (code only) Row 5, /goals and /plan unanswered → every command answers, empty states with the next step as a button; an unknown command gets the menu.
+- **FP1-12** ★ Row 6, stale metrics → a data question refetches when the copy is over 15 min old, says "as of", what changed, or how to sync. Must not: old numbers without a time.
+- **FP1-13** ★ Row 7, a run offered at 8:15pm → nothing that ends past its cutoff before bed; a lighter option or tomorrow's time.
+- **FP1-14** ★ Row 8, "set up the session?" and "say 'want to work out'" → no phrase to type, no internal words.
+- **FP1-15** ★ (code only) Row 9, onboarding run by the model → one question per message with buttons, each answer saved, never asked twice.
+- **FP1-16** ★ Row 10, "expect Week 1 tonight" → no promise of a later message unless code sends one.
+- **FP1-17** ★ (code only) Row 11, the goal lost → a dated goal from onboarding becomes a saved program.
+- **FP1-18** ★ Row 12, a soft answer to abuse → one calm boundary, back to the plan, no offer to stop unless asked.

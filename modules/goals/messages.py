@@ -63,17 +63,9 @@ def preview(t: Template, variant: str, a: dict, event: date | None, days: list[d
         lines.append(f"Long sessions on {anchor:%A}s, {amount(t, longs[0])} → {amount(t, max(longs, key=lambda x: x['amount'] or 0))}"
                      + (f"; strength about {round(strength / build_weeks)} times a week" if build_weeks and strength else "")
                      + ".")
-    if finish and finish["predicted_minutes"]:
-        predicted = _hm(finish["predicted_minutes"])
-        line = f"From your {units.distance(finish['from']['distance_km'])} run, about {predicted} looks likely (approximate)"
-        if finish["target_minutes"]:
-            line += f", so {_hm(finish['target_minutes'])} looks " + ("within reach." if finish["within"] else "like a stretch.")
-        else:
-            line += "."
+    line = finish_line(finish)
+    if line:
         lines.append(line)
-    elif finish is not None:
-        lines.append("Not enough run data to predict a time yet. A run of 3 miles or more with your watch or ring "
-                     "on would let me.")
     if short_note:
         lines.append(short_note)
     lines.append("Set it up?")
@@ -135,19 +127,61 @@ def today_text(t: Template, day: dict | None, total_weeks: int, profile, done: l
     return text
 
 
-def status_text(t: Template, days: list[dict], today: date, event: date | None, adjustments: list[dict]) -> str:
+def finish_line(finish: dict | None) -> str | None:
+    """"From your 3.1 mi run, about 2:04 looks likely (approximate), so 2:10 looks within reach." / not enough data /
+    None when there's no race to predict."""
+    if finish and finish["predicted_minutes"]:
+        predicted = _hm(finish["predicted_minutes"])
+        line = f"From your {units.distance(finish['from']['distance_km'])} run, about {predicted} looks likely (approximate)"
+        if finish["target_minutes"]:
+            return line + f", so {_hm(finish['target_minutes'])} looks " + ("within reach." if finish["within"]
+                                                                           else "like a stretch.")
+        return line + "."
+    if finish is not None:
+        return "Not enough run data to predict a time yet. A run of 3 miles or more with your watch or ring on would let me."
+    return None
+
+
+PHASES = {"base": "base", "build": "build", "peak": "peak", "taper": "taper"}
+
+
+def on_track(done: int, planned: int, first_day: date | None, today: date) -> str:
+    """The honest call, in code, with its reason (no guilt: "missed" about sessions is fine)."""
+    if planned == 0:
+        when = f" your first session is {day_label(first_day)}" if first_day and first_day >= today else \
+            " nothing was planned before today"
+        return f"Too early to tell:{when}."
+    missed = planned - done
+    if done / planned >= 0.8:
+        return f"On track: you've done {done} of the {planned} sessions planned so far."
+    if done / planned >= 0.5:
+        return f"Mostly on track: {missed} of {planned} missed, and the plan has adjusted around them."
+    return (f"Behind on sessions: {missed} of {planned} missed. The plan repeats weeks to catch up rather than "
+            "squeezing more in.")
+
+
+def status_text(t: Template, days: list[dict], today: date, event: date | None, adjustments: list[dict],
+                finish: dict | None = None) -> str:
     past = [x for d in days if d["date"] < today for x in d["sessions"] if x.get("status") not in ("skipped", "removed")]
     done = sum(1 for x in past if x.get("status") == "done")
-    week = next((d["week"] for d in days if d["date"] >= today), days[-1]["week"])
+    current = next((d for d in days if d["date"] >= today), days[-1])
+    week, phase = current["week"], current.get("phase")
+    first = next((d["date"] for d in days if any(x.get("status") not in ("skipped", "removed")
+                                                  for x in d["sessions"])), None)
     longs = [(d, x) for d in days if d["date"] < today for x in d["sessions"]
              if t.session_type(x["discipline"], x["type"]).long and x.get("status") == "done"]
-    lines = [f"Week {week} of {days[-1]['week']}: {done} of {len(past)} sessions done so far."]
+    in_phase = f", {PHASES.get(phase, phase)} phase" if phase else ""
+    lines = [f"Week {week} of {days[-1]['week']}{in_phase}: {done} of {len(past)} sessions done so far.",
+             on_track(done, len(past), first, today)]
     if longs:
         lines.append(f"Longest session done: {amount(t, max((x for _, x in longs), key=lambda x: x['amount'] or 0))}.")
     if event:
         lines.append(f"{(event - today).days // 7} weeks to {day_label(event)}.")
     for a in [a for a in adjustments if a["kind"] in CHANGE_WORDS][-1:]:
         lines.append(f"Last change: {a['reason']}, so {CHANGE_WORDS[a['kind']]}.")
+    line = finish_line(finish)
+    if line:
+        lines.append(line)
     return "\n".join(lines)
 
 

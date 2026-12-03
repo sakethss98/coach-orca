@@ -217,7 +217,8 @@ def goal_status(config: RunnableConfig) -> tuple[str, dict]:
         return as_json({"plan": None, "status": "no goal plan is set up"}), {}
     goal, template, days = found
     event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
-    text = messages.status_text(template, days, t.day, event, db.program_adjustments(goal["id"]))
+    text = messages.status_text(template, days, t.day, event, db.program_adjustments(goal["id"]),
+                                service.finish_for(t.user, goal, template, t.day, t.now, t.use_fixtures))
     if goal.get("options_json"):
         text += "\n" + messages.options_text(goal["options_json"])
     return _sent({"weeks": days[-1]["week"]}, text)
@@ -445,7 +446,7 @@ def _offer_extra(t, goal, template, days, p, on: date, key: tuple[str, str], amo
     day_words = "today" if on == t.day else messages.day_label(on)
     usual = p.days_per_week
     ask = (f"Love that you've got room for a {_ordinal(sessions.training_days(trial, week))} session {week_words}! "
-           f"An extra one gets you closer to {target}. "
+           f"An extra one gets you closer to {target}: more easy time on your feet builds your base. "
            + (f"{reason}, so I'd make it {words}. " if reason else "")
            + f"Want me to add {words} {'today' if on == t.day else 'on ' + day_words}? "
              "I'll keep it easy so you stay fresh.")
