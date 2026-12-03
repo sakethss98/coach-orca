@@ -773,7 +773,28 @@ def respond(state: AgentState, config) -> dict:
     if state.get("expired_checkin"):
         reply += f"\n{EXPIRED_CHECKIN}"
     # Rude out of nowhere gets no buttons (2026-12-03): a calm boundary line and the next step; pause only when asked.
-    return {"messages": [AIMessage(content=reply, id=final.id)], "buttons": None}
+    return {"messages": [AIMessage(content=reply, id=final.id)], "buttons": question_buttons(t, reply)}
+
+
+# Buttons under a yes/no question the turn left waiting (Fix pass 1, 3.2). A press comes back as its data, read like
+# typed words, so "yes" / "no" go down the same path as a typed answer.
+YES_NO = (("Yes", "yes"), ("No", "no"))
+SET_UP = (("Set it up", "yes"), ("No", "no"))
+CONSULT_ASK = re.compile(r"\bStill want\b[^?]*\?")
+
+
+def question_buttons(t, reply: str) -> list[dict] | None:
+    """[Yes] [No] (or the change's own labels: [Add] [Not now]) when the reply asks about a change waiting for a yes;
+    [Yes] [No] under the workout question ("…Still want HIIT?"); [Set it up] [No] under a goal plan's "Set it up?"."""
+    pairs = None
+    change = changes.waiting(t.user, t.now)
+    if change and changes.asked(change) in reply:
+        pairs = change["args"].get("buttons") or YES_NO
+    elif CONSULT_ASK.search(reply) and db.pending_confirm(t.user.id):
+        pairs = YES_NO
+    elif "Set it up?" in reply and (goal := db.current_goal(t.user.id)) and goal["status"] == "proposed":
+        pairs = SET_UP
+    return [{"label": label, "data": data} for label, data in pairs] if pairs else None
 
 
 # Answers that may run to LONG_WORDS: a list or a why they asked for, a trend over days (a day-by-day breakdown, the

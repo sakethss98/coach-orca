@@ -20,6 +20,7 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from connectors.health import Health
+from core.replies import buttons_of, text_of
 from core import citations, db, memory, score
 from core.agent import CONFIRM_PREVIOUS, EXPIRED_CHECKIN
 from core.coach import Coach
@@ -68,8 +69,11 @@ class Chat:
         if self.model is not None:
             self.model.script.extend(script)
             seen_before = len(self.model.seen)
-        reply = self.coach.handle_text(self.user, text, at(hour, minute))
+        found = self.coach.handle_text(self.user, text, at(hour, minute))
+        reply, self.buttons = text_of(found), [b.label for b in buttons_of(found)]   # buttons kept on the chat
         self.lines += [f"[{hour:02d}:{minute:02d}] you: {text}", f"        coach: {reply}"]
+        if self.buttons:
+            self.lines.append("        buttons: " + " ".join(f"[{b}]" for b in self.buttons))
         if self.model is not None:   # a scripted tool call with wrong arguments must fail the test
             errors = [m.content for call_ in self.model.seen[seen_before:] for m in call_
                       if isinstance(m, ToolMessage) and m.status == "error"]
@@ -174,6 +178,7 @@ def test_9_remember_list_forget(coach, user, chat_model):
     asked = chat.send("forget the eggs thing", 9, 31, [call("forget", memory_ids=[egg_id]),
                                                        say('I removed "I eat eggs".')])
     assert asked == "I'll forget “I eat eggs”. OK?"           # M5: a delete waits for their yes (code text)
+    assert chat.buttons == ["Yes", "No"]                      # 3.2: pressed = the same bare yes / no
     assert "I eat eggs" in facts(user)
     calls = len(chat_model.seen)
     gone = chat.send("yes", 9, 32)                                      # a bare yes: code applies it, no model call
@@ -555,6 +560,13 @@ def test_7_yes_plans_hiit_and_records_the_skipped_rules(coach, user, chat_model,
     [planned] = plans_today(user)
     assert planned["plan_json"]["workout_type"] == "HIIT" and reply.startswith(PLAN_STARTS)
     assert {o["skipped"] for o in planned["override_reasons"] if o["rule"] == "user_choice"} == {"readiness_floor"}
+
+
+def test_7_the_workout_question_has_yes_no_buttons(coach, user, chat_model, fake_llm, patch_oura):
+    chat = ask_for_hiit(coach, user, chat_model, fake_llm, patch_oura)
+    assert chat.buttons == ["Yes", "No"]                      # 3.2: the consult question
+    chat.send("yes", 7, 3, [call("confirm_override", choice="yes"), say("")])
+    assert chat.buttons == []                                 # the plan itself asks nothing
 
 
 def test_7b_no_plans_the_suggestion_without_a_second_question(coach, user, chat_model, fake_llm, patch_oura):

@@ -90,14 +90,49 @@ def _with_program(request: list[dict] | None, program: list[dict] | None) -> lis
     return out
 
 
-def _plan_reply(state: dict) -> tuple[str, dict]:
+def _plan_reply(state: dict, t=None) -> tuple[str, dict]:
     if state.get("consult"):
         return ("Question sent to them as is: the rules would change what they asked for; their yes or no "
                 "comes next."), {"verbatim": state["consult"]}
     final = state["final_plan"]
     summary = f"Plan sent to them as is: {final['workout_type']}, {final['duration_min']} min, {final['time_slot']}."
-    return summary, {"verbatim": format_plan(state, sources.for_metric(users.get(state["user_id"]), "workouts",
-                                                                       state.get("use_fixtures", False)))}
+    text = format_plan(state, sources.for_metric(users.get(state["user_id"]), "workouts",
+                                                 state.get("use_fixtures", False)))
+    offer = _offer_tomorrow(t, state.get("overrides") or [], text) if t else None
+    if offer:
+        text += f"\n{offer}"
+        summary += " With an offer to add it to tomorrow's plan: their yes or no comes next."
+    return summary, {"verbatim": text}
+
+
+# --- "Add it to tomorrow's plan?" [Add] [Not now]: the session that didn't fit before bed ------------------------
+
+TOMORROW_BUTTONS = [["Add", "yes"], ["Not now", "no"]]
+NOT_ADDED = "OK, I won't add it."
+
+
+def _offer_tomorrow(t, overrides: list[dict], text: str) -> str | None:
+    """When the bedtime rule moved what they wanted to tomorrow, offer to put it on tomorrow's plan (code-built,
+    always asked: a yes saves it, a no changes nothing)."""
+    slot = next((o["tomorrow"] for o in reversed(overrides) if o.get("tomorrow")), None)
+    if not slot:
+        return None
+    wanted = workout_phrase(slot["workout_type"], slot["duration_min"])
+    at = clock(datetime.combine(datetime.fromisoformat(slot["day"]).date(), time.fromisoformat(slot["start"])))
+    ask = "Add it to tomorrow's plan?" if f"Tomorrow at {at}" in text else f"Add {wanted} tomorrow at {at}?"
+    result = changes.propose(t, "schedule_tomorrow", {**slot, "buttons": TOMORROW_BUTTONS, "declined": NOT_ADDED},
+                             f"add {wanted} to tomorrow's plan at {at}", ask=ask, always=True)
+    return result["text"]
+
+
+@changes.applies("schedule_tomorrow")
+def _apply_tomorrow(user, args: dict, now, use_fixtures: bool) -> str:
+    day = datetime.fromisoformat(args["day"]).date()
+    db.set_scheduled_session(user.id, day, args["workout_type"], args["duration_min"], args.get("intensity"),
+                             args["start"], now)
+    at = clock(datetime.combine(day, time.fromisoformat(args["start"])))
+    return f"Added: {workout_phrase(args['workout_type'], args['duration_min'])} tomorrow at {at}. " \
+           f"It'll be in tomorrow's plan."
 
 
 @access(WRITE)
@@ -112,7 +147,7 @@ def start_checkin(request_text: str | None, config: RunnableConfig) -> tuple[str
     except Exception:     # no Oura data must never block a check-in
         readiness = None
     if planner.is_late(t.user, t.day, t.now):     # too late to train: no question, straight to rest
-        return _plan_reply(planner.run_plan(PLANNER, t.user, t.now, t.use_fixtures, SKIPPED))
+        return _plan_reply(planner.run_plan(PLANNER, t.user, t.now, t.use_fixtures, SKIPPED), t)
     db.start_plan(t.user.id, t.day, planner.new_thread_id(t.now), t.now, t.session_id,
                   {"text": request_text} if request_text else None)
     if bedtime.of(t.user) is None:               # timing a session needs their bedtime: asked once, then saved
@@ -158,7 +193,7 @@ def submit_checkin(answer: str, config: RunnableConfig) -> tuple[str, dict]:
     answer_ = {k: parsed[k] for k in ("energy", "soreness", "note", "constraints")}
     answer_["label"] = "just now" if answered else "skipped"
     return _plan_reply(planner.run_plan(PLANNER, t.user, t.now, t.use_fixtures, answer_, plan_id,
-                                        request=parsed["request"]))
+                                        request=parsed["request"]), t)
 
 
 @access(WRITE)
@@ -180,7 +215,7 @@ def plan_workout(request: str | None, config: RunnableConfig) -> tuple[str, dict
         answer = {**SKIPPED, "note": request}
     blocks = checkin.parse("", request, t.user.id)["request"] if request else None
     blocks = _with_program(blocks, _program_request(t))
-    return _plan_reply(planner.run_plan(PLANNER, t.user, t.now, t.use_fixtures, answer, request=blocks))
+    return _plan_reply(planner.run_plan(PLANNER, t.user, t.now, t.use_fixtures, answer, request=blocks), t)
 
 
 def _offered_to_add_this_turn(messages: list) -> bool:
@@ -214,7 +249,7 @@ def confirm_override(choice: Literal["yes", "no"], messages: Messages, config: R
             return ("Sent to them as is: the question expired.",
                     {"verbatim": "That question expired, so nothing was planned. Want a workout now?"})
         return as_json({"planned": False, "reason": "no question is waiting"}), {}
-    return _plan_reply(planner.answer_consult(PLANNER, t.user, t.now, t.use_fixtures, pending, choice))
+    return _plan_reply(planner.answer_consult(PLANNER, t.user, t.now, t.use_fixtures, pending, choice), t)
 
 
 def _offer(workout_type: str | None, minutes: int | None, start) -> str:

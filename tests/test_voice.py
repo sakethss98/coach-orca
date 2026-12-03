@@ -15,6 +15,7 @@ import pytest
 from langchain_core.messages import SystemMessage
 
 from channels.base import Audio, Inbound, receive
+from core.replies import buttons_of, text_of
 from core import changes, changesets, db, models, users, voice
 from core.agent import READ_BACK
 from core.coach import NOT_HEARD, TOO_LONG, VOICE_DOWN
@@ -49,7 +50,8 @@ class VoiceChat(Chat):
     def note(self, hour, minute=0, script=(), audio=b"fake audio", name="voice.ogg", seconds=4):
         if self.model is not None:
             self.model.script.extend(script)
-        reply = self.coach.handle_voice(self.user, audio, name, seconds, at(hour, minute))
+        found = self.coach.handle_voice(self.user, audio, name, seconds, at(hour, minute))
+        reply, self.buttons = text_of(found), [b.label for b in buttons_of(found)]   # buttons kept on the chat
         self.lines += [f"[{hour:02d}:{minute:02d}] you (voice): {name}", f"        coach: {reply}"]
         return reply
 
@@ -366,6 +368,7 @@ def test_m5b_8_a_delete_by_voice_asks_first_even_with_asking_off(coach, user, ch
     heard.texts = ["remove the toast from my log"]
     asked = chat.note(8, 6, [call("remove_food", entry_ids=[toast["id"]]), say("")])
     assert asked == "I'll remove toast (8:00am) from your log. OK?"           # by voice: always asked
+    assert chat.buttons == ["Yes", "No"]
     assert food_today(user) == [toast]
     assert chat.send("yes", 8, 7) == "Removed toast (8:00am) from your log."
     chat.send("had toast at 8", 8, 8, [call("log_food", text="toast", time_text="8"), say("Logged toast.")])

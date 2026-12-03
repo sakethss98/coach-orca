@@ -76,7 +76,7 @@ def decide(t, choice: str) -> dict:
         return {"decided": None, "applied": False, "text": NOTHING_WAITING}
     if choice != "yes":
         db.decide_change(change["id"], "cancelled", t.now)
-        return {"decided": change["kind"], "applied": False, "text": CANCELLED}
+        return {"decided": change["kind"], "applied": False, "text": change["args"].get("declined") or CANCELLED}
     text = APPLY[change["kind"]](t.user, change["args"], t.now, t.use_fixtures)
     db.decide_change(change["id"], "applied", t.now)
     return {"decided": change["kind"], "applied": True, "text": text}

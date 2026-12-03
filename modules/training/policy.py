@@ -106,13 +106,13 @@ def food_cap(recent_food: list[dict], caps: list[dict]) -> tuple[int, dict] | No
     return max_intensity, hit
 
 
-def _tomorrow(ctx: dict, minutes: int) -> str | None:
-    """Tomorrow's best start for `minutes` inside their preferred time, between tomorrow's events ("6:00am")."""
+def _tomorrow(ctx: dict, minutes: int) -> datetime | None:
+    """Tomorrow's best start for `minutes` inside their preferred time, between tomorrow's events (naive, their
+    time zone)."""
     day = ctx["day"] + timedelta(days=1)
     busy = [(datetime.combine(day, time.fromisoformat(s)), datetime.combine(day, time.fromisoformat(e)))
             for s, e in ctx["evening"]["busy_tomorrow"]]
-    best = evening_window.tomorrow_best(ctx["day"], busy, minutes, None)
-    return clock(best) if best else None
+    return evening_window.tomorrow_best(ctx["day"], busy, minutes, None)
 
 
 def _fit_evening(plan: dict, blocks: list[dict], window: list[str], ctx: dict, overrides: list[dict]) -> list[dict] | None:
@@ -143,7 +143,10 @@ def _fit_evening(plan: dict, blocks: list[dict], window: list[str], ctx: dict, o
     cls = evening_window.intensity_class(block["workout_type"], block.get("intensity"))
     wanted = workout_phrase(block["workout_type"], block["duration_min"])
     tomorrow = _tomorrow(ctx, block["duration_min"])
-    later = f" Tomorrow at {tomorrow} works for {wanted}." if tomorrow else ""
+    later = f" Tomorrow at {clock(tomorrow)} works for {wanted}." if tomorrow else ""
+    # The slot the tool offers to add to tomorrow's plan ([Add] [Not now]), kept on the override.
+    slot = {"day": tomorrow.date().isoformat(), "start": f"{tomorrow:%H:%M}", "workout_type": block["workout_type"],
+            "duration_min": block["duration_min"], "intensity": block.get("intensity")} if tomorrow else None
     option = evening_window.lighter(block, start, end, cutoffs)
     reason = evening_window.why(cls)
     if option:
@@ -152,10 +155,14 @@ def _fit_evening(plan: dict, blocks: list[dict], window: list[str], ctx: dict, o
                                    f"{option['workout_type']} {option['duration_min']} min now.",
              f"{reason}, so {workout_phrase(option['workout_type'], option['duration_min'])} now instead.{later}",
              changes_type=block["workout_type"] != option["workout_type"])
+        if slot:
+            overrides[-1]["tomorrow"] = slot
         plan["time_slot"] = f"{_hhmm(start)}-{_hhmm(start + option['duration_min'])}"
         return [option]
     _add(overrides, "bedtime", f"Nothing fits before bed ({evening['bedtime']}); rest.",
          f"{reason}, so I'd skip it tonight.{later}", changes_type=True)
+    if slot:
+        overrides[-1]["tomorrow"] = slot
     plan["time_slot"] = "none"
     return [{"workout_type": "rest", "intensity": 1, "duration_min": 0}]
 

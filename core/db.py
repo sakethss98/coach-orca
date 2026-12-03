@@ -300,6 +300,18 @@ CREATE TABLE IF NOT EXISTS device_workouts (
     distance_km  REAL,
     created_at   TEXT NOT NULL
 );
+-- A session they said yes to for a later day (the Add button under the offer to add it to tomorrow): that day's
+-- plan uses it (core/day_plan.py). One per person and day, and a newer yes replaces it.
+CREATE TABLE IF NOT EXISTS scheduled_sessions (
+    user_id       INTEGER NOT NULL,
+    day           TEXT NOT NULL,
+    workout_type  TEXT NOT NULL,
+    minutes       INTEGER NOT NULL,
+    intensity     INTEGER,
+    start         TEXT,                        -- HH:MM in their time zone
+    created_at    TEXT NOT NULL,
+    PRIMARY KEY (user_id, day)
+);
 -- One post-workout message per workout, whichever sources recorded it.
 CREATE TABLE IF NOT EXISTS post_workout_sent (
     user_id  INTEGER NOT NULL,
@@ -1645,6 +1657,21 @@ def post_workout_windows(user_id: int, since: datetime) -> list[dict]:
         rows = conn.execute("SELECT * FROM post_workout_sent WHERE user_id = ? AND end >= ?",
                             (user_id, _iso(since))).fetchall()
     return [dict(r) for r in rows]
+
+
+def set_scheduled_session(user_id: int, day: date, workout_type: str, minutes: int, intensity: int | None,
+                          start: str | None, now: datetime) -> None:
+    with connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO scheduled_sessions (user_id, day, workout_type, minutes, intensity, start, "
+                     "created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (user_id, day.isoformat(), workout_type, minutes, intensity, start, _iso(now)))
+
+
+def scheduled_session(user_id: int, day: date) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM scheduled_sessions WHERE user_id = ? AND day = ?",
+                           (user_id, day.isoformat())).fetchone()
+    return dict(row) if row else None
 
 
 def add_post_workout_sent(user_id: int, start: datetime, end: datetime, now: datetime) -> None:

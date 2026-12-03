@@ -1,4 +1,6 @@
 """Fix pass 1 scenarios (docs/scenarios.md, FP1-*)."""
+from datetime import timedelta
+
 import pytest
 
 from core import classifier, db
@@ -122,6 +124,44 @@ def test_fp1_3_a_40_min_run_at_8_15pm_is_not_offered(coach, user, chat_model, fa
     assert ("Your body could handle more, but a run or a lift this close to bed can make it harder to fall asleep, "
             "so a 30-min walk now instead. Tomorrow at 6:00am works for a 40-min easy run.") in reply
     assert "easy run 40" not in reply.lower()
+
+
+def run_offered_for_tomorrow(coach, user, chat_model, fake_llm):
+    """8:15pm, a 40-min easy run wanted, bed at 10:30pm: a walk now and the run offered for tomorrow at 6:00am."""
+    from tests.conftest import parsed_checkin
+    from tests.test_replay import checkin_with_request
+    fake_llm.checkin = parsed_checkin(4, 1, blocks=[("easy_run", 40)])
+    chat = Chat(coach, bedtime(user), chat_model)
+    return chat, checkin_with_request(chat, None, "4 1 fine", 20, 15)
+
+
+def test_3_2_a_run_that_doesnt_fit_tonight_is_offered_for_tomorrow_and_add_saves_it(coach, user, chat_model, fake_llm):
+    from core import day_plan
+    chat, reply = run_offered_for_tomorrow(coach, user, chat_model, fake_llm)
+    assert "Tomorrow at 6:00am works for a 40-min easy run." in reply
+    assert reply.splitlines()[-1] == "Add it to tomorrow's plan?" and chat.buttons == ["Add", "Not now"]
+    tomorrow = at(12).date() + timedelta(days=1)
+    assert db.scheduled_session(user.id, tomorrow) is None                 # nothing until they say yes
+    calls = len(chat_model.seen)
+    added = chat.send("yes", 20, 18)                                         # [Add] sends "yes": code, no model
+    assert added == "Added: a 40-min easy run tomorrow at 6:00am. It'll be in tomorrow's plan."
+    assert len(chat_model.seen) == calls and chat.buttons == []
+    row = db.scheduled_session(user.id, tomorrow)
+    assert (row["workout_type"], row["minutes"], row["start"]) == ("easy_run", 40, "06:00")
+    session = day_plan._session(users_get(user), tomorrow, "maintain")       # tomorrow's day plan uses it
+    assert (session["type"], session["minutes"], session["start"]) == ("easy_run", 40, "06:00")
+    assert day_plan._session(users_get(user), tomorrow, "recover")["type"] == "walk"   # a recover day still rules
+
+
+def test_3_2_not_now_adds_nothing(coach, user, chat_model, fake_llm):
+    chat, _ = run_offered_for_tomorrow(coach, user, chat_model, fake_llm)
+    assert chat.send("no", 20, 18) == "OK, I won't add it."
+    assert db.scheduled_session(user.id, at(12).date() + timedelta(days=1)) is None
+
+
+def users_get(user):
+    from core import users
+    return users.get(user.id)
 
 
 def test_fp1_3_the_same_run_at_5_30pm_is_offered_with_its_finish_time(coach, user, chat_model, fake_llm):

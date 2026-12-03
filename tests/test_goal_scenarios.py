@@ -44,6 +44,7 @@ def test_e_1_questions_two_at_a_time_then_the_plan_then_yes(coach, user, chat_mo
     assert "Long sessions on Sundays, 4 mi → 10 mi; strength about 2 times a week." in preview
     assert "about 2:27 looks likely (a rough guess from a short run until you've done a longer one), so 2:30 looks within reach." in preview
     assert preview.endswith("Set it up?") and not db.program_days(db.current_goal(user.id)["id"])   # nothing yet
+    assert chat.buttons == ["Set it up", "No"]                                       # 3.2: pressed = "yes" / "no"
     done = chat.send("yes", 9, 8, [call("confirm_goal", choice="yes"), say("")])
     goal = db.current_goal(user.id)
     assert goal["status"] == "active" and done.startswith("Done: your half marathon plan is set up for Mon Feb 15.")

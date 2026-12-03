@@ -43,8 +43,12 @@ def _band(user, day: date, now: datetime, use_fixtures: bool) -> tuple[str, str]
 
 
 def _session(user, day: date, band: str) -> dict:
-    """{"type", "minutes", "label"}: today's program session (a hard one becomes a walk on a recover day), else the
-    band's steer."""
+    """{"type", "minutes", "label"}: a session they added for this day ("Add it to tomorrow's plan?" [Add]; with
+    "start"), else today's program session (a hard one becomes a walk on a recover day), else the band's steer."""
+    added = db.scheduled_session(user.id, day)
+    if added and not (band == "recover" and added["workout_type"] not in EASY):
+        return {"type": added["workout_type"], "minutes": added["minutes"],
+                "label": workout_phrase(added["workout_type"], added["minutes"]), "start": added["start"]}
     blocks = None
     if "goals" in user.enabled_modules:
         from modules.goals import service
@@ -118,6 +122,9 @@ def facts(user, now: datetime, use_fixtures: bool = False, no_answer: bool = Fal
     band, why = _band(user, day, now, use_fixtures)
     session = _session(user, day, band)
     start = best_start(user, day, now, session["minutes"], session["type"], use_fixtures)
+    if session.get("start"):                  # the time they said yes to, while it's still ahead
+        chosen = _at(day, session["start"], user.tz)
+        start = chosen if chosen > now else start
     answers, rules = db.profile_answers(user.id), user.goals()
     out = {"day": day.isoformat(), "band": band, "why": why, "session": session, "start": start,
            "no_answer": no_answer, "eat": None, "caffeine_by": None, "weather": []}
