@@ -132,7 +132,12 @@ def finish_line(finish: dict | None) -> str | None:
     None when there's no race to predict."""
     if finish and finish["predicted_minutes"]:
         predicted = _hm(finish["predicted_minutes"])
-        line = f"From your {units.distance(finish['from']['distance_km'])} run, about {predicted} looks likely (approximate)"
+        run = finish["from"]
+        took = _clock_time(run.get("minutes"))
+        rough = ("a rough guess from a short run until you've done a longer one" if run["distance_km"] < LONG_EVIDENCE_KM
+                 else "approximate")
+        line = (f"From your {units.distance(run['distance_km'])} run" + (f" in {took}" if took else "")
+                + f", about {predicted} looks likely ({rough})")
         if finish["target_minutes"]:
             return line + f", so {_hm(finish['target_minutes'])} looks " + ("within reach." if finish["within"]
                                                                            else "like a stretch.")
@@ -140,6 +145,18 @@ def finish_line(finish: dict | None) -> str | None:
     if finish is not None:
         return "Not enough run data to predict a time yet. A run of 3 miles or more with your watch or ring on would let me."
     return None
+
+
+LONG_EVIDENCE_KM = 10          # a prediction from a shorter run is said to be a rough guess
+
+
+def _clock_time(minutes: float | None) -> str | None:
+    """"31:12" for a run's time (minutes), "1:05:30" past an hour."""
+    if not minutes:
+        return None
+    seconds = round(minutes * 60)
+    h, rest = divmod(seconds, 3600)
+    return f"{h}:{rest // 60:02d}:{rest % 60:02d}" if h else f"{rest // 60}:{rest % 60:02d}"
 
 
 PHASES = {"base": "base", "build": "build", "peak": "peak", "taper": "taper"}

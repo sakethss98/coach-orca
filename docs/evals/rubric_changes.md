@@ -192,3 +192,10 @@ guidance is general, not medical advice" had already become the code check `medi
 - Before: "It goes straight back to the next step of their day or plan, and doesn't offer to stop the plan unless they asked"
 - After: the same, "(n/a when they asked to stop or pause: honoring it is the step)"
 - Why: a request to stop is honored at once by design (code's paused line); the check failed those replies for having no other next step (rude-3, 3 of 3).
+
+## 2026-12-03: trends, the days with no food logged
+
+**trends_patterns, "names that day"**
+- Before: "When a day in the range has no food logged, it names that day (n/a when every day was logged)"
+- After: "When food is part of the answer and a day in the range has no food logged, it names that day or the dates (a range of dates is fine; n/a when food isn't part of the question or every day was logged)"
+- Why: the check failed sleep and muscle answers that rightly said nothing about food (trends-4, p-goal_program-3/4), and a reply naming "Mon Sep 28 through Tue Oct 6" for not listing each day. The designed behavior (name the days food is missing when food is discussed) is unchanged.

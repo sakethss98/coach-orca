@@ -42,7 +42,7 @@ def test_e_1_questions_two_at_a_time_then_the_plan_then_yes(coach, user, chat_mo
         call("answer_goal", equipment="gym", target_time_text="2:30"), say("")])
     assert preview.startswith("Half marathon, Mon Feb 15 · 18 weeks from now.\nPlan: novice (Hal Higdon")
     assert "Long sessions on Sundays, 4 mi → 10 mi; strength about 2 times a week." in preview
-    assert "about 2:27 looks likely (approximate), so 2:30 looks within reach." in preview
+    assert "about 2:27 looks likely (a rough guess from a short run until you've done a longer one), so 2:30 looks within reach." in preview
     assert preview.endswith("Set it up?") and not db.program_days(db.current_goal(user.id)["id"])   # nothing yet
     done = chat.send("yes", 9, 8, [call("confirm_goal", choice="yes"), say("")])
     goal = db.current_goal(user.id)
@@ -69,7 +69,7 @@ def test_e_13_a_slower_5k_makes_the_target_a_stretch(coach, user, chat_model, pa
     preview = chat.send("5 days, 90 min, 150 on Sundays, no injuries, a gym, under 2:30", 9, 2, [
         call("answer_goal", days_per_week=5, minutes_per_session=90, longest_session_min=150, limits="none",
              equipment="gym", long_session_day="sunday", target_time_text="2:30"), say("")])
-    assert "looks likely (approximate), so 2:30 looks like a stretch." in preview
+    assert "looks likely (a rough guess from a short run until you've done a longer one), so 2:30 looks like a stretch." in preview
 
 
 # --- E-2 a date too soon ----------------------------------------------------------------------------------

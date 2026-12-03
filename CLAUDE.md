@@ -414,3 +414,6 @@ Every tool is labelled in its definition (`core/tools.access`); `tests/test_tool
   - Part 3.3 Assertive voice: built (2026-12-03). Also: Apple Watch adapter + multi-device (35b6e55), miles/lb/°F, fueling amounts for them with the per-kg ranges on a worked-out line, [Start today] [Start tomorrow]. Full eval 2026-12-03: routing 97%, checks 91%, trials 75% (80% after the recovery fix and the code-line scope fix), $1.59. Verify:
     - `pytest -q` (`tests/test_tone.py`, `tests/test_apple.py`, `tests/test_onboarding.py`)
     - `python scripts/run_evals.py --trials 3 --only rude`
+  - Part 3.5 Chat evals (2026-12-03): the 12 review rows are must-pass scenarios FP1-7..FP1-18 (three code only), 15/15 live. Goal status makes a call in code (phase; too early / on track / mostly / behind with the reason; the finish prediction with the run it came from, "a rough guess" from a run under 10 km); trends name the days with no food, one takeaway, the sleep next step. Rerun: trends_patterns 24/30 (was 14/30), goal_program 27/39 (was 19/39). Verify:
+    - `RUN_LIVE_LLM=1 pytest -q -s tests/test_fix_pass_1.py -k live`
+    - `python scripts/run_evals.py --trials 3 --only trends_patterns,goal_program`
