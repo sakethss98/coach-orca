@@ -467,3 +467,65 @@ def test_live_m5a_6_an_extra_session_on_a_rest_day(coach, user, patch_oura):
     asked = chat.send("I have time for one more session today, can you add an easy run?", 9, 0)
     chat.print("M5A-6: an extra session on a low-readiness day")
     assert asked.startswith(EXTRA) and "Your readiness is 55 today, so I'd make it 20 min of cross-training." in asked
+
+
+# --- 3.2: the bedtime offer on a program day goes through the program's own sessions (moved, never missed) -------
+
+@needs_fixtures
+def test_on_a_program_add_moves_the_session_to_tomorrow_and_nothing_is_missed(coach, user, plan):
+    from datetime import datetime, time
+    from types import SimpleNamespace
+    from core.day import day_of
+    from modules.goals.tools import program_tomorrow_offer
+    from programs.validate import validate_plan
+    days = db.program_days(plan["id"])
+    by_date = {d["date"]: d for d in days}
+    run_day = next(d for d in days if d["date"] > at(9).date() + timedelta(days=1)
+                   and [x["type"] for x in d["sessions"]] in (["short"], ["easy"])
+                   and by_date.get(d["date"] + timedelta(days=1), {}).get("sessions"))
+    kind, tomorrow = run_day["sessions"][0]["type"], run_day["date"] + timedelta(days=1)
+    own = [(x["discipline"], x["type"]) for x in by_date[tomorrow]["sessions"]]
+    person = users.get(user.id)
+    now = datetime.combine(run_day["date"], time(20, 15), person.tz)
+    t = SimpleNamespace(user=person, day=day_of(person, now), now=now, use_fixtures=True, session_id="s", voice=False)
+    slot = {"day": tomorrow.isoformat(), "start": "06:00", "workout_type": "easy_run", "duration_min": 40,
+            "intensity": 3}
+    ask = program_tomorrow_offer(t, slot, "6:00am")
+    assert ask.startswith("Move your ") and " to tomorrow at 6:00am?" in ask
+    assert agent.question_buttons(t, ask) == [{"label": "Add", "data": "yes"}, {"label": "Not now", "data": "no"}]
+    assert db.program_days(plan["id"]) == days                                 # nothing until their yes
+    done = changes.decide(t, "yes")["text"]
+    assert done.startswith("Done: your ") and "is on tomorrow's plan at 6:00am." in done
+    after = {d["date"]: d for d in db.program_days(plan["id"])}
+    assert not [x for x in after[run_day["date"]]["sessions"] if x["type"] == kind]   # moved off today, not missed
+    [moved] = [x for x in after[tomorrow]["sessions"] if x.get("moved_from") == run_day["date"].isoformat()]
+    assert moved["type"] == kind and moved.get("status", "planned") == "planned"
+    for key in own:      # tomorrow's own session: moved to a free day that week, or replaced (never missed)
+        later = [x for d in after.values() if d["date"] > tomorrow for x in d["sessions"]
+                 if (x["discipline"], x["type"]) == key and x.get("moved_from") == tomorrow.isoformat()]
+        replaced = [x for x in after[tomorrow]["sessions"] if (x["discipline"], x["type"]) == key
+                    and x.get("status") == "rescheduled"]
+        assert later or replaced
+    assert all(x.get("status") != "missed" for d in after.values() for x in d["sessions"])
+    goal, template, saved = service.active(person)
+    p, _ = service.profile_for(person, goal, template, saved[0]["date"], now, True)
+    assert validate_plan(saved, p, template, goal["variant"]) == []              # load and safety rules hold
+    assert db.scheduled_session(person.id, tomorrow)["start"] == "06:00"         # tomorrow's day plan keeps the time
+
+
+@needs_fixtures
+def test_on_a_program_not_now_changes_nothing(coach, user, plan):
+    from datetime import datetime, time
+    from types import SimpleNamespace
+    from core.day import day_of
+    from modules.goals.tools import NOT_MOVED, program_tomorrow_offer
+    days = db.program_days(plan["id"])
+    run_day = next(d for d in days if d["date"] > at(9).date() + timedelta(days=1)
+                   and [x["type"] for x in d["sessions"]] in (["short"], ["easy"]))
+    person = users.get(user.id)
+    now = datetime.combine(run_day["date"], time(20, 15), person.tz)
+    t = SimpleNamespace(user=person, day=day_of(person, now), now=now, use_fixtures=True, session_id="s", voice=False)
+    slot = {"day": (run_day["date"] + timedelta(days=1)).isoformat(), "start": "06:00", "workout_type": "easy_run",
+            "duration_min": 40, "intensity": 3}
+    assert program_tomorrow_offer(t, slot, "6:00am")
+    assert changes.decide(t, "no")["text"] == NOT_MOVED and db.program_days(plan["id"]) == days

@@ -279,6 +279,14 @@ def _only_added(before: list[dict] | None, after: list[dict]) -> bool:
     return after[:len(before)] == before and all(x.get("added") for x in after[len(before):])
 
 
+def _moved_away(before: list[dict] | None, after: list[dict], new_days: list[dict], day: date) -> bool:
+    """Today may also lose a session that moved to a later day (marked moved_from today): it's moved, not missed."""
+    before = before or []
+    gone = [x for x in before if x not in after]
+    later = [x for d in new_days if d["date"] > day for x in d["sessions"] if x.get("moved_from") == day.isoformat()]
+    return all(x in before for x in after) and len(gone) == len(later) and bool(gone)
+
+
 def save_changed_days(user, goal: dict, t: Template, new_days: list[dict], day: date, now: datetime,
                       use_fixtures: bool, kind: str, reason: str) -> str | None:
     """Save days changed by hand (add / edit / remove a session) once they pass validate_plan; else the first check
@@ -286,7 +294,9 @@ def save_changed_days(user, goal: dict, t: Template, new_days: list[dict], day: 
     old = {d["date"]: d for d in db.program_days(goal["id"])}
     for d in new_days:
         before = old.get(d["date"], {}).get("sessions")
-        if d["date"] <= day and d["sessions"] != before and not (d["date"] == day and _only_added(before, d["sessions"])):
+        if d["date"] <= day and d["sessions"] != before and not (
+                d["date"] == day and (_only_added(before, d["sessions"]) or _moved_away(before, d["sessions"],
+                                                                                     new_days, day))):
             return "days that have already started can't be changed"
     p, _ = profile_for(user, goal, t, new_days[0]["date"], now, use_fixtures)
     errors = validate_plan(new_days, p, t, goal["variant"])

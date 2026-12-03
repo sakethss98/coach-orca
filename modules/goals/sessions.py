@@ -162,3 +162,50 @@ def remove(days: list[dict], day: date, key: tuple[str, str] | None) -> list[dic
         return "there's no planned session like that on that day"
     d["sessions"][i]["status"] = "removed"
     return days
+
+
+# --- a session brought to a day (the bedtime offer: "Add it to tomorrow's plan?") ---------------------------------
+
+def _planned(d: dict) -> list[dict]:
+    return [x for x in d["sessions"] if x.get("status", "planned") == "planned"]
+
+
+def bring_to(days: list[dict], on: date, key: tuple[str, str], amount: float | None,
+             from_day: date | None = None) -> list[list[dict]] | str:
+    """The plans that put a `key` session on `on`, best first, or why not. With `from_day` (today), that day's
+    session of this type moves (marked `moved_from`: never missed); else a new one is added. When `on` has planned
+    sessions of its own, they either move to the next day that week with nothing planned (first choice) or are
+    replaced (status "rescheduled": not missed, not load). The caller validates each and takes the first that
+    passes."""
+    base = copy.deepcopy(days)
+    if _day(base, on) is None:
+        return "that day isn't in your plan"
+    source = _day(base, from_day) if from_day else None
+    i = _index(source, key) if source else None
+    if i is not None:
+        session = source["sessions"].pop(i)
+        session["moved_from"] = from_day.isoformat()
+    else:
+        session = {"discipline": key[0], "type": key[1], "amount": amount, "status": "planned", "added": True}
+    target = _day(base, on)
+    own = _planned(target)
+    if not own:
+        target["sessions"].append(session)
+        return [base]
+    candidates = []
+    free = next((d for d in base if d["week"] == target["week"] and d["date"] > on and not _planned(d)), None)
+    if free is not None:
+        moved = copy.deepcopy(base)
+        t, f = _day(moved, on), _day(moved, free["date"])
+        for x in _planned(t):
+            x["moved_from"] = on.isoformat()
+            f["sessions"].append(x)
+        t["sessions"] = [x for x in t["sessions"] if x.get("status", "planned") != "planned"] + [session]
+        candidates.append(moved)
+    replaced = copy.deepcopy(base)
+    t = _day(replaced, on)
+    for x in _planned(t):
+        x["status"] = "rescheduled"
+    t["sessions"].append(session)
+    candidates.append(replaced)
+    return candidates

@@ -46,9 +46,6 @@ def _session(user, day: date, band: str) -> dict:
     """{"type", "minutes", "label"}: a session they added for this day ("Add it to tomorrow's plan?" [Add]; with
     "start"), else today's program session (a hard one becomes a walk on a recover day), else the band's steer."""
     added = db.scheduled_session(user.id, day)
-    if added and not (band == "recover" and added["workout_type"] not in EASY):
-        return {"type": added["workout_type"], "minutes": added["minutes"],
-                "label": workout_phrase(added["workout_type"], added["minutes"]), "start": added["start"]}
     blocks = None
     if "goals" in user.enabled_modules:
         from modules.goals import service
@@ -57,7 +54,11 @@ def _session(user, day: date, band: str) -> dict:
         kind = min(blocks, key=lambda b: window.CLASSES.index(window.intensity_class(b["workout_type"])))
         minutes = sum(b.get("duration_min") or DEFAULT_MINUTES.get(b["workout_type"], 30) for b in blocks)
         label = " then ".join(workout_phrase(b["workout_type"], b.get("duration_min")) for b in blocks)
-        return {"type": kind["workout_type"], "minutes": minutes, "label": label}
+        found = {"type": kind["workout_type"], "minutes": minutes, "label": label}
+        return {**found, "start": added["start"]} if added else found     # on a program the time is all it adds
+    if added and not blocks and not (band == "recover" and added["workout_type"] not in EASY):
+        return {"type": added["workout_type"], "minutes": added["minutes"],
+                "label": workout_phrase(added["workout_type"], added["minutes"]), "start": added["start"]}
     steer = {"push": "long_run" if day.weekday() >= 5 else "HIIT", "maintain": "easy_run", "recover": "walk"}[band]
     return {"type": steer, "minutes": DEFAULT_MINUTES[steer], "label": workout_phrase(steer, DEFAULT_MINUTES[steer])}
 

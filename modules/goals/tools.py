@@ -676,3 +676,97 @@ def direction_check(config: RunnableConfig) -> str:
 TOOLS = [create_goal, answer_goal, confirm_goal, goal_today, goal_status, save_limit, end_limit, choose_plan_option,
          set_direction_goal, confirm_direction_rules, direction_check, add_session, edit_session, remove_session,
          edit_goal, end_goal]
+
+
+# --- the bedtime offer on a program day: through the program's own sessions (moved, never missed) -----------------
+
+TOMORROW_BUTTONS = [["Add", "yes"], ["Not now", "no"]]
+NOT_MOVED = "OK, I won't change tomorrow's plan."
+
+
+def _slot_session(template, days: list[dict], today: date, slot: dict):
+    """(key, from_day, amount) for the session the bedtime rule moved: today's program session of that kind (it
+    moves), else a session type the planner reads the same way (a new one); None when the template has none."""
+    today_ = next((d for d in days if d["date"] == today), None)
+    for x in sessions._planned(today_) if today_ else []:
+        if template.session_type(x["discipline"], x["type"]).plan_as == slot["workout_type"]:
+            return (x["discipline"], x["type"]), today, x.get("amount")
+    for discipline, d in template.disciplines.items():
+        for kind, st in d.session_types.items():
+            if st.plan_as == slot["workout_type"] and not (st.event or st.hard and not st.long):
+                key = (discipline, kind)
+                amount = slot["duration_min"] if d.measure == "min" else sessions.default_amount(
+                    template, days, date.fromisoformat(slot["day"]), key)
+                return key, None, amount
+    return None
+
+
+def _tomorrow_plan(user, slot: dict, today: date, now, use_fixtures: bool):
+    """The plan with the session on that day, the first way that passes every safety check: (goal, template, new
+    days, key, from_day, amount, what happened to that day's own sessions) or None."""
+    from programs.validate import validate_plan
+    found = service.active(user)
+    if not found:
+        return None
+    goal, template, days = found
+    on = date.fromisoformat(slot["day"])
+    picked = _slot_session(template, days, today, slot)
+    if picked is None:
+        return None
+    key, from_day, amount = picked
+    candidates = sessions.bring_to(days, on, key, amount, from_day)
+    if isinstance(candidates, str):
+        return None
+    own = [x for d in days if d["date"] == on for x in sessions._planned(d)]
+    for trial in candidates:
+        p, _ = service.profile_for(user, goal, template, trial[0]["date"], now, use_fixtures)
+        if validate_plan(trial, p, template, goal["variant"]):
+            continue
+        moved_to = next((d["date"] for d in trial if d["date"] > on and
+                         any(x.get("moved_from") == on.isoformat() for x in d["sessions"])), None)
+        return goal, template, trial, key, from_day, amount, own, moved_to
+    return None
+
+
+def _own_words(template, own: list[dict], moved_to) -> str:
+    if not own:
+        return ""
+    words = " and ".join(_session_words(template, x["discipline"], x["type"], x.get("amount")) for x in own)
+    return f" Tomorrow's {words} moves to {messages.day_label(moved_to)}." if moved_to else \
+        f" It takes the place of tomorrow's {words}."
+
+
+def program_tomorrow_offer(t, slot: dict, at: str) -> str | None:
+    """"Move your easy run to tomorrow at 6:00am?" [Add] [Not now] for someone on a program; None when it can't be
+    done safely (then no offer)."""
+    built = _tomorrow_plan(t.user, slot, t.day, t.now, t.use_fixtures)
+    if built is None:
+        return None
+    _, template, _, key, from_day, amount, own, moved_to = built
+    words = _session_words(template, *key, amount)
+    ask = (f"Move your {words} to tomorrow at {at}?" if from_day else f"Add {words} tomorrow at {at}?") + \
+        _own_words(template, own, moved_to)
+    result = changes.propose(t, "program_tomorrow", {"slot": slot, "at": at, "buttons": TOMORROW_BUTTONS,
+                                                     "declined": NOT_MOVED},
+                             f"put {words} on tomorrow's plan at {at}", ask=ask, always=True)
+    return result["text"]
+
+
+@changes.applies("program_tomorrow")
+def _apply_program_tomorrow(user, args: dict, now, use_fixtures: bool) -> str:
+    """Redo it on the plan as it is now, through the same checks, and save it (kind "moved")."""
+    from core.day import day_of
+    day = day_of(user, now)
+    built = _tomorrow_plan(user, args["slot"], day, now, use_fixtures)
+    if built is None:
+        return "That no longer fits your plan's safety rules, so nothing changed."
+    goal, template, new_days, key, from_day, amount, own, moved_to = built
+    words = _session_words(template, *key, amount)
+    problem = service.save_changed_days(user, goal, template, new_days, day, now, use_fixtures, "moved",
+                                        f"{words} to tomorrow (bedtime)")
+    if problem:
+        return f"Nothing changed: {problem}."
+    slot = args["slot"]
+    db.set_scheduled_session(user.id, date.fromisoformat(slot["day"]), slot["workout_type"], slot["duration_min"],
+                             slot.get("intensity"), slot["start"], now)          # the time; the session is the plan's
+    return f"Done: your {words} is on tomorrow's plan at {args['at']}.{_own_words(template, own, moved_to)}"

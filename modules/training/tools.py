@@ -119,6 +119,11 @@ def _offer_tomorrow(t, overrides: list[dict], text: str) -> str | None:
         return None
     wanted = workout_phrase(slot["workout_type"], slot["duration_min"])
     at = clock(datetime.combine(datetime.fromisoformat(slot["day"]).date(), time.fromisoformat(slot["start"])))
+    if "goals" in t.user.enabled_modules:
+        from modules.goals import service
+        if service.active(t.user):        # on a program: through its own sessions (moved, never missed), or no offer
+            from modules.goals.tools import program_tomorrow_offer
+            return program_tomorrow_offer(t, slot, at)
     ask = "Add it to tomorrow's plan?" if f"Tomorrow at {at}" in text else f"Add {wanted} tomorrow at {at}?"
     result = changes.propose(t, "schedule_tomorrow", {**slot, "buttons": TOMORROW_BUTTONS, "declined": NOT_ADDED},
                              f"add {wanted} to tomorrow's plan at {at}", ask=ask, always=True)
