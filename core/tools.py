@@ -214,7 +214,7 @@ def get_today(include_health: bool, state: Messages, config: RunnableConfig) -> 
             "today_call": _today_call(t, snap, state),
             "bedtime": clock(stated) if (stated := bedtime_.of(t.user)) else None,      # what they told us
             "usual_bedtime": clock(bed) if (bed := score.usual_bedtime_of(t.user, snap["oura"])) else None,
-            "lights_out_tonight": clock(score.lights_out(bed)) if bed else None,
+            "lights_out_tonight": _lights_out(t, bed),
             "vs_usual": {k: {"today": v["today"], "usual": v["avg_7d"]}
                          for k, v in snap["baseline"]["comparison"].items()},
         }
@@ -223,6 +223,20 @@ def get_today(include_health: bool, state: Messages, config: RunnableConfig) -> 
 
 UNWELL_CALL = {"effort": "easy", "workout": "rest, or an easy 20-min walk if you feel up to it", "from_program": False,
                "when": "today", "borderline": False, "unwell": True}
+
+
+def _lights_out(t, usual) -> str | None:
+    """Lights out tonight: 30 min before their usual (measured) bedtime, and never later than the bedtime they told
+    us (2026-12-03: a stated 11pm with a measured 1:25am is lights out by 11pm, not 12:45am). Compared as minutes
+    after 6pm, so 1:25am is later than 11pm."""
+    found = score.lights_out(usual) if usual else None
+    stated = bedtime_.of(t.user)
+
+    def evening(x) -> int:
+        return (x.hour * 60 + x.minute - 18 * 60) % (24 * 60)
+    if stated and (found is None or evening(found) > evening(stated)):
+        return clock(stated)
+    return clock(found) if found else None
 
 
 def _today_call(t, snap: dict, messages: list) -> dict:

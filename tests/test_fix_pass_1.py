@@ -363,3 +363,13 @@ def test_live_fp1_6_high_protein_dinner_ideas(coach, user, real_meals):
     reply = chat.send("high-protein dinner ideas", 19, 0)
     chat.print("FP1-6: high-protein dinner ideas")
     assert reply.endswith("Pick one for the recipe.") and " g (" not in reply
+
+
+def test_lights_out_is_never_later_than_the_bedtime_they_told_us(user):
+    """2026-12-03 eval: a stated 11pm with a measured 1:25am said "lights out at 12:45"."""
+    from datetime import datetime
+    from types import SimpleNamespace
+    from core.tools import _lights_out
+    t = SimpleNamespace(user=user, day=at(9).date())
+    measured = datetime.combine(at(9).date(), datetime.min.time().replace(hour=1, minute=25), user.tz)
+    assert _lights_out(t, measured) == "11:00pm"                  # the conftest bedtime, 23:00

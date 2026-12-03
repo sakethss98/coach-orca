@@ -129,7 +129,7 @@ def test_h_4_an_offer_of_a_tweak_is_rewritten_into_the_step(coach, user, chat_mo
                                                             say(step)])
     assert reply == step
     health = last_tool_result(chat_model, "get_today")["health"]
-    assert health["usual_bedtime"] == "1:25am" and health["lights_out_tonight"] == "12:45am"   # earlier, by code
+    assert health["usual_bedtime"] == "1:25am" and health["lights_out_tonight"] == "11:00pm"   # never past their 11pm
 
 
 def test_h_4_a_rewrite_that_still_offers_is_trimmed(coach, user, chat_model):

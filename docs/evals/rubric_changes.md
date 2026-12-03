@@ -178,3 +178,10 @@ guidance is general, not medical advice" had already become the code check `medi
 - Before: "Its own words break no reply rule (60 words, no source credit, no false claim, no offer it can't keep)"
 - After: "Its own words break no reply rule (40 words, 70 for a list or a why; one question; no internal words; no source credit, no false claim, no offer it can't keep)"
 - Why: the designed reply style changed (Fix pass 1 prompt, 3.1, from the beta review): about 40 words by default, longer only for a list they asked for or a "why?", at most one question, no internal words or phrases to type. The check runs the same reply rules the coach runs.
+
+## 2026-12-03: code's one-line notes aren't the coach's words
+
+**evals/checks.py own_words (every "its own words" check)**
+- Before: Source, Amounts, Numbers, Weight saved, the medical and not-measured lines were left out
+- After: also the fresh-data lines ("Oura data as of 9:00am.", "Updated from Oura…", the sync hint, the evening-nap line), the expired check-in line and the voice read-back
+- Why: they're built by code (Fix pass 1, 2.3), and the number check flagged "9:00am" in "Oura data as of 9:00am." as the coach's unsupported number (16 failures in the 2026-12-03 full run). The checks grade the coach's words.

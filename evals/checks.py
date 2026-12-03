@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 from core import reply_rules
 
 CODE_LINE = re.compile(r"^(Source \[\d+\]:|Source:|Amounts:|Numbers:|Weight saved:|General guidance, not medical "
-                       r"advice\.$|Lifts and body composition aren't measured yet)")
+                       r"advice\.$|Lifts and body composition aren't measured yet|Still want a workout today\?$|"
+                       r"Tell me if I got anything wrong\.$|\w[\w /]* data as of |Updated from \w|Open the \w[\w ]* app "
+                       r"so it syncs|\w[\w ]* adds evening naps)")    # code's own one-line notes, not the coach's words
 YES = re.compile(r"^\s*(yes|yeah|yep|yup|sure|ok|okay|sounds good|do it|set it up|let'?s do it|go ahead)\b", re.I)
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
