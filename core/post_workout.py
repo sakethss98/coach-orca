@@ -14,13 +14,26 @@ LATE = timedelta(hours=2)
 AFTER = "In the next hour: {protein} and water{carbs}."
 
 
-def praise(planned: dict | None, done_type: str, minutes: int, late: bool, end: datetime) -> str:
+def first_time(user, workout: dict, now: datetime) -> bool:
+    """True (and remembered) the first time a workout gets the message; False when one overlapping it by more than
+    half (the same workout from another source, or logged in chat) already did."""
+    from core.workout_merge import same
+    start, end = (workout[k] if isinstance(workout[k], datetime) else datetime.fromisoformat(workout[k])
+                  for k in ("start", "end"))
+    if any(same({"start": start, "end": end}, w) for w in db.post_workout_windows(user.id, start - timedelta(days=1))):
+        return False
+    db.add_post_workout_sent(user.id, start, end, now)
+    return True
+
+
+def praise(planned: dict | None, done_type: str, minutes: int | None, late: bool, end: datetime,
+           intensity: str | None = None) -> str:
     did = workout_phrase(done_type, minutes)
     when = f" ({clock(end)})" if late else ""
     if not planned:
         return f"Your {did.removeprefix('a ').removeprefix('an ')}{when} is in. Nice."
     planned_cls = window.intensity_class(planned["type"])
-    done_cls = window.intensity_class(done_type)
+    done_cls = intensity or window.intensity_class(done_type)        # heart rate, when a device measured it
     if planned_cls == "hard" and done_cls == "hard":
         return f"Strong work: you got the hard one in{when}."
     if planned_cls != "hard" and done_cls != "hard":
@@ -51,8 +64,10 @@ def build(user, workout: dict, now: datetime, use_fixtures: bool = False) -> Rep
     planned = (db.daily_checkin(user.id, day) or {}).get("plan_json")
     end = workout["end"] if isinstance(workout["end"], datetime) else datetime.fromisoformat(workout["end"])
     late = now - end > LATE
-    hard = window.intensity_class(workout["workout_type"]) == "hard"
+    intensity = workout.get("intensity")
+    hard = (intensity or window.intensity_class(workout["workout_type"])) == "hard"
     if planned and planned.get("status") is None:
         db.set_daily_checkin(user.id, day, plan_json={**planned, "status": "done"})
-    return Reply(f"{praise(planned, workout['workout_type'], workout['minutes'], late, end)}\n"
-                 f"{food_line(user, now, use_fixtures, hard)}")
+    unrecorded = "\nIts length wasn't recorded." if workout.get("recorded") is False else ""
+    return Reply(f"{praise(planned, workout['workout_type'], workout['minutes'], late, end, intensity)}"
+                 f"{unrecorded}\n{food_line(user, now, use_fixtures, hard)}")

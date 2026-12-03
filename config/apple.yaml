@@ -1,29 +1,22 @@
-# Apple Watch through iOS Shortcuts (minimal M5 D2; core/apple.py, POST /ingest/apple). Raw samples come in; all math
-# is ours. Values the Shortcuts "Find Health Samples" action gives for sleep analysis that count as asleep:
+# Apple Watch (connectors/apple.py, the adapter; core/apple.py, POST /ingest/apple). Raw samples come in as strings;
+# all math is ours. Sleep stages that count as asleep (in bed and awake don't):
 asleep_values: [asleep, asleep (unspecified), asleep core, core, asleep deep, deep, asleep rem, rem, asleepunspecified,
                 asleepcore, asleepdeep, asleeprem]
 sleep_day_starts: "18:00"     # a sleep sample belongs to the day it ends in, counted from 6pm the evening before
+guide_path: /guide/apple      # the tester guide (docs/apple_watch_setup.md), served by the coach's server
 rate_limit_per_hour: 30       # payloads a person can send in an hour
 max_payload_kb: 512
 
-# Apple's workout types (as Shortcuts names them) -> ours. Anything else is "other".
-workout_types:
-  running: easy_run
-  outdoor run: easy_run
-  indoor run: easy_run
-  walking: walk
-  outdoor walk: walk
-  indoor walk: walk
-  hiking: walk
-  high intensity interval training: HIIT
-  hiit: HIIT
-  traditional strength training: strength
-  functional strength training: strength
-  strength training: strength
-  yoga: yoga
-  pilates: mobility
-  flexibility: mobility
-  cooldown: mobility
-long_run_min: 75              # a run this long or longer is a long run
 
-no_sleep_line: "Open Health once after you wake so the shortcut can read it."
+# The workout_ended payload: one shortcut per type sends its type; never guessed.
+workout:
+  types: {run: easy_run, strength: strength, hiit: HIIT, other: other}
+  long_run_min: 75             # a run this long or longer is a long run
+  near_sent_at_min: 5          # exercise minutes may end a little after sent_at (clock drift)
+  ended_within_min: 20         # the last run of exercise minutes must end within this of sent_at
+  gap_min: 3                   # a gap longer than this ends the run of exercise minutes
+  heart_rate:                  # average heart rate in the window -> intensity (no age or max known: fixed bpm)
+    hard_bpm: 150
+    moderate_bpm: 120
+
+no_sleep_line: "Open Health once after you wake so I can read last night."

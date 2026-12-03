@@ -569,3 +569,29 @@ the tools it uses.
 | `config/` | `models.yaml`, `voice.yaml`, `score.yaml`, `fueling.yaml`, `program_safety.yaml`, `movements.yaml`, `direction_rules.yaml`, `mcp.yaml`, `meals.yaml` |
 | `docs/` | `scenarios.md` (scenario tests), `evals/` (eval reports, rubric changes), `demo.md`, plans, graph drawings |
 | `tests/` | Unit tests, scripted + live replay scenarios (`test_replay.py`) |
+
+
+## Devices and where each metric comes from
+
+A person can use several devices (onboarding asks: Oura, Whoop, Apple Watch, Fitbit/Pixel, none). Each metric comes
+from one source per day, by the priority in `config/sources.yaml` (their own choice per metric in chat, "use my Apple
+Watch for sleep", overrides it). Workouts come from every source and are merged.
+
+| Metric | Priority (first one they have) |
+|---|---|
+| Readiness score | Oura, Whoop (typed). Apple Watch has none: the daily question asks how they feel |
+| Sleep, HRV, overnight resting HR | Oura; for sleep, Whoop's copy in Apple Health; then Apple Watch |
+| Steps | Apple Watch, else Oura (one device, never summed) |
+| Workouts | All, merged: overlapping by more than half the shorter one = one workout (known type, then heart rate + distance, then the longer recording) |
+
+### Apple Watch payloads (POST /ingest/apple, `Authorization: Bearer <token>`)
+Every value is a string; every sample is `{start, end, value, source}`, newest first, with no date filter.
+
+```
+{"kind": "morning", "sent_at": "...", "sleep": [...], "hrv": [...], "resting_hr": [...], "steps": [...]}
+{"kind": "workout_ended", "workout_type": "run|strength|hiit|other", "sent_at": "...",
+ "exercise_minutes": [...], "heart_rate": [...], "active_energy": [...], "distance": [...]}
+```
+
+The adapter (`connectors/apple.py`) turns them into the neutral rows (`health_days`, `device_workouts`); nothing after it
+knows they came from Shortcuts. Tester guide: `docs/apple_watch_setup.md` (served at `/guide/apple`).

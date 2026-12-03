@@ -24,12 +24,13 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import uvicorn
+from pathlib import Path
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from langgraph.checkpoint.sqlite import SqliteSaver
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 from telegram import Update
 
@@ -70,9 +71,15 @@ def web_app(application, webhook_secret: str | None, started: datetime, apple_in
         code, body = await apple_ingest(request.headers.get("Authorization"), await request.body())
         return JSONResponse(body, status_code=code)
 
+    async def apple_guide(request: Request) -> Response:
+        """The Apple Watch tester guide (docs/apple_watch_setup.md), as plain text."""
+        guide = Path(__file__).parent / "docs" / "apple_watch_setup.md"
+        return PlainTextResponse(guide.read_text())
+
     return Starlette(routes=[Route("/healthz", healthz), Route("/webhooks/telegram", telegram_webhook,
                                                                methods=["POST"]),
-                             Route("/ingest/apple", ingest_apple, methods=["POST"])])
+                             Route("/ingest/apple", ingest_apple, methods=["POST"]),
+                             Route("/guide/apple", apple_guide)])
 
 
 def apple_ingest(coach, channel, loop, use_fixtures: bool):
@@ -97,9 +104,11 @@ def apple_ingest(coach, channel, loop, use_fixtures: bool):
         except ValueError:
             await asyncio.to_thread(db.log_ingest, user.id, None, None, "refused", "not JSON", now)
             return 400, {"status": "refused", "detail": "not JSON"}
-        result = await asyncio.to_thread(apple.ingest, user, payload, now)
+        result = await asyncio.to_thread(apple.ingest, user, payload, now, use_fixtures)
         if result.get("workout"):
             def after():
+                if not post_workout.first_time(user, result["workout"], now):
+                    return                       # the same workout from another source already got it
                 reply = post_workout.build(user, result["workout"], now, use_fixtures)
                 address = address_of(user, channel.name)
 

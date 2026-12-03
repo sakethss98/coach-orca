@@ -27,7 +27,7 @@ def _band(user, day: date, now: datetime, use_fixtures: bool) -> tuple[str, str]
     """(band, why in a few words): from today's answer, else their synced device, else a normal day."""
     from core import daily
     row = db.daily_checkin(user.id, day)
-    band = daily.band_from(row)
+    band = daily.band_from(row, daily.resting_hr_up(user, day, use_fixtures))
     if band and row.get("score") is not None:
         return band, f"recovery {row['score']:g}%"
     if band:

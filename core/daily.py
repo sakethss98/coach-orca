@@ -43,16 +43,18 @@ def question(ask: dict, missing: tuple = ("energy", "soreness", "sleep"), hint: 
     return Reply(f"{text}\n{hint}" if hint else text, buttons)
 
 
-def _from_watch(user, day: date) -> str | None:
-    """Apple Watch: last night's sleep from the shortcut fills the sleep answer; a morning payload without sleep
-    gets the line on how to make it readable. Returns that line, or None."""
-    if user.wearable != "apple_watch":
+def _from_watch(user, day: date, use_fixtures: bool = False) -> str | None:
+    """A device that sends us sleep (Apple Watch) and is their sleep source: last night's sleep fills the sleep
+    answer; a morning payload without it gets that source's line on how to make it readable. Returns the line, or
+    None."""
+    src = sources.for_metric(user, "sleep", use_fixtures)
+    if not src or src.get("connection") != "pushed":
         return None
-    found = db.apple_day(user.id, day)
+    found = db.health_day(user.id, day, src["key"])
     if found and found.get("sleep_hours"):
         db.set_daily_checkin(user.id, day, sleep_hours=found["sleep_hours"])
         return None
-    return settings()["no_sleep_line"] if found else None
+    return src.get("sync_hint") if found else None
 
 
 def _label(name: str, value) -> str:
@@ -106,8 +108,20 @@ def save(user, day: date, ask: dict, values: dict, now: datetime) -> dict:
 
 # --- the band from their answer ----------------------------------------------------------------------------------------
 
-def band_from(row: dict | None) -> str | None:
-    """push / maintain / recover from today's answer, or None (no answer yet)."""
+def resting_hr_up(user, day: date, use_fixtures: bool = False) -> float | None:
+    """How far last night's resting heart rate (from a device that sends it) is above their 7-day average, or None."""
+    src = sources.for_metric(user, "resting_hr", use_fixtures)
+    if not src or src.get("connection") != "pushed":
+        return None
+    rows = db.health_days(user.id, src["key"], day - timedelta(days=7), day)
+    today = next((r["resting_hr"] for r in rows if r["day"] == day.isoformat()), None)
+    before = [r["resting_hr"] for r in rows if r["day"] != day.isoformat() and r["resting_hr"] is not None]
+    return round(today - sum(before) / len(before), 1) if today is not None and len(before) >= 3 else None
+
+
+def band_from(row: dict | None, rhr_up: float | None = None) -> str | None:
+    """push / maintain / recover from today's answer, or None (no answer yet). `rhr_up`: last night's resting heart
+    rate above their average (a device that sends it): high enough, one band down."""
     if not row:
         return None
     if row.get("score") is not None and row.get("score_source"):
@@ -126,6 +140,8 @@ def band_from(row: dict | None) -> str | None:
     else:
         band = "maintain"
     if sleep is not None and sleep < rule["short_sleep_hours"] and band != "recover":
+        band = {"push": "maintain", "maintain": "recover"}[band]
+    if rhr_up is not None and rhr_up >= rule["high_resting_hr_bpm"] and band != "recover":
         band = {"push": "maintain", "maintain": "recover"}[band]
     return band
 
@@ -206,7 +222,7 @@ def tick(user, now: datetime, deliver, use_fixtures: bool = False) -> list[str]:
         row = db.daily_checkin(user.id, day)
         if ask and missing(row, ask):
             if not (row and row.get("asked_at")):
-                hint = _from_watch(user, day)
+                hint = _from_watch(user, day, use_fixtures)
                 row = db.daily_checkin(user.id, day)
                 if nudges.send(user, "daily_question", question(ask, missing(row, ask), hint), now, deliver):
                     db.set_daily_checkin(user.id, day, asked_at=now)

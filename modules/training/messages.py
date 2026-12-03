@@ -130,7 +130,7 @@ def _done_line(session: dict) -> str | None:
     return "Done: " + "; ".join(parts)
 
 
-def format_why(session: dict | None, readiness_source: str | None = None) -> str:
+def format_why(session: dict | None, readiness_source: str | None = None, data_from: str | None = None) -> str:
     """Everything behind the latest plan, in plain words. `readiness_source`: the name of where their readiness and
     sleep come from (None: "Your data")."""
     if session is None:
@@ -163,6 +163,8 @@ def format_why(session: dict | None, readiness_source: str | None = None) -> str
             lines.append(f"How you felt: {d['band']['plain']}")
     if "window" in d:
         lines.append(f"Free: {_slot('-'.join(d['window']))}" if d["window"] else "Free: no time left today")
+    if data_from:
+        lines.append(f"Data: {data_from}")
     if d.get("reasoning"):
         lines.append(f"Coach's reasoning: {d['reasoning']}")
     overrides = session["override_reasons"] or []

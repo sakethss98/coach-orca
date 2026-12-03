@@ -364,6 +364,33 @@ def _apply_ask_off(user, args: dict, now, use_fixtures: bool) -> str:
     return ASK_OFF
 
 
+DATA_METRICS = {"sleep": "sleep", "steps": "activity", "hrv": "hrv", "resting_hr": "resting_hr",
+                "readiness": "readiness"}
+METRIC_WORDS = {"sleep": "sleep", "steps": "steps", "hrv": "HRV", "resting_hr": "resting heart rate",
+                "readiness": "readiness"}
+
+
+@access(WRITE)
+@tool(response_format="content_and_artifact")
+def set_data_source(metric: Literal["sleep", "steps", "hrv", "resting_hr", "readiness"], device: str,
+                    config: RunnableConfig) -> tuple[str, dict]:
+    """They want one kind of data from a particular device of theirs ("use my Apple Watch for sleep", "take steps
+    from Oura"). metric: which data; device: the device exactly as they named it. Confirmed in one line, sent as is."""
+    t = turn(config)
+    have = sources.connected(t.user, t.use_fixtures)
+    said = set(re.findall(r"[a-z]+", device.lower()))
+    key = next((k for k, e in sources.entries().items() if k in have and said & set(e.get("aliases", []))), None)
+    if key is None:
+        return as_json({"set": False, "reason": "not a device they have connected", "device": device}), {}
+    entry = sources.entries()[key]
+    internal = DATA_METRICS[metric]
+    if internal not in entry.get("provides", []):
+        return as_json({"set": False, "reason": f"{entry['name']} doesn't give {METRIC_WORDS[metric]}"}), {}
+    users.update_rules(t.user, {"sources": {internal: key}})
+    text = f"Got it: {METRIC_WORDS[metric]} from your {entry['name']} from now on."
+    return as_json({"set": True, "sent_as_is": True}), {"verbatim": text, "wrote": True}
+
+
 @access(WRITE, confirm=True)
 @tool(response_format="content_and_artifact")
 def set_ask_before_changes(ask: bool, config: RunnableConfig) -> tuple[str, dict]:
@@ -437,7 +464,7 @@ def _last_human_text(messages: list) -> str:
 
 
 CORE_TOOLS = [remember, forget, list_memory, get_today, get_score, refresh_health, health_range, day_summary,
-              set_ask_before_changes, correct_log]
+              set_ask_before_changes, correct_log, set_data_source]
 CONFIRM_TOOL = confirm_change      # offered only while a change waits for their yes (agent.turn_setup)
 CORE_HELP = ['"remember I eat eggs", "forget that", "what do you know about me?"',
              '"how\'s my day?": your score so far, against your own recent average',

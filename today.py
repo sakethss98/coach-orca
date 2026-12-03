@@ -103,7 +103,10 @@ def day_activity(user, day: date, oura: dict, rules: dict) -> dict[str, list[dic
     result = {}
     for i in range(7):
         key = (day - timedelta(days=i)).isoformat()
-        from_oura = activity.oura_items(oura["workouts_by_day"].get(key, []), rules)
+        bounds = day_bounds(user, day - timedelta(days=i))
+        from_oura = activity.merge_devices(
+            activity.oura_items(oura["workouts_by_day"].get(key, []), rules)
+            + activity.device_items(db.device_workouts_between(user.id, *bounds), rules))
         mine = (activity.session_items([p for p in plans if p["date"] == key], rules)
                 + activity.manual_items(oura.get("manual_by_day", {}).get(key, []), rules))
         result[key] = activity.merge_activity(from_oura, mine)

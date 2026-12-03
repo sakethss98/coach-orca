@@ -291,10 +291,12 @@ def mark_done(feeling: str | None, messages: Messages, config: RunnableConfig, w
         from core import post_workout
         last = max(done.items(), key=lambda kv: kv[1]["end"])
         b = blocks_of(p)[last[0]]
-        mins = round((datetime.fromisoformat(last[1]["end"]) - datetime.fromisoformat(last[1]["start"])).total_seconds() / 60)
-        after = post_workout.build(t.user, {"workout_type": b["workout_type"], "minutes": mins,
-                                            "end": datetime.fromisoformat(last[1]["end"])}, t.now, t.use_fixtures)
-        said.append(after.text.split("\n", 1)[1])            # what to eat and drink next (the praise is the "Marked done")
+        w_start, w_end = datetime.fromisoformat(last[1]["start"]), datetime.fromisoformat(last[1]["end"])
+        if post_workout.first_time(t.user, {"start": w_start, "end": w_end}, t.now):
+            after = post_workout.build(t.user, {"workout_type": b["workout_type"],
+                                                "minutes": round((w_end - w_start).total_seconds() / 60),
+                                                "end": w_end}, t.now, t.use_fixtures)
+            said.append(after.text.split("\n", 1)[1])        # what to eat and drink next (the praise is the "Marked done")
     if result["done"] and not missing and not feeling:
         said.append("How did it feel?")
     result["say"] = " ".join(said)
@@ -367,6 +369,9 @@ FOOD_ASK = re.compile(r"\b(eat|food|meal|snack|hungry|protein|drink)\b", re.I)
 def _after_workout(t, workout_type: str, minutes: int, end) -> dict:
     """The post-workout message (core/post_workout.py) as code-built text of the reply: a workout logged in chat."""
     from core import post_workout
+    start = end - timedelta(minutes=minutes or 0)
+    if not post_workout.first_time(t.user, {"start": start, "end": end}, t.now):
+        return {}                        # a device already sent this workout, and it got the message then
     reply = post_workout.build(t.user, {"workout_type": workout_type, "minutes": minutes, "end": end}, t.now,
                                t.use_fixtures)
     return {"verbatim": reply.text}
@@ -378,7 +383,8 @@ def explain_plan(config: RunnableConfig) -> tuple[str, dict]:
     """The full reasoning, numbers and rule changes behind today's latest plan ("why?")."""
     t = turn(config)
     return "Explanation sent to them as is.", {"verbatim": format_why(db.latest_planned(t.user.id, t.day),
-                                                                      sources.name(t.user, "readiness", t.use_fixtures))}
+                                                                      sources.name(t.user, "readiness", t.use_fixtures),
+                                                                      sources.summary(t.user, t.use_fixtures))}
 
 
 @access(READ)

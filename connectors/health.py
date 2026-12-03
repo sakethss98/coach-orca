@@ -16,15 +16,30 @@ NOT_CONNECTED = ("No wearable is connected yet, so I don't have your sleep, read
 
 def neutral_day(day: date, metrics: dict | None, manual: list[dict]) -> dict:
     """One day in the neutral shape (connectors/base.NEUTRAL_DAY_KEYS) from a device's daily metrics (None = no
-    wearable) and the workouts they added in chat."""
+    wearable) and the workouts that came another way (chat, a device that sends them). The same workout from two
+    sources counts once (core/workout_merge.py)."""
+    from core.workout_merge import merge
     m = metrics or {}
     workouts = [{"kind": w["kind"], "start": w["start"], "end": w["end"], "minutes": w["minutes"],
                  "distance_km": w.get("distance_km"), "source": "device"} for w in m.get("workouts") or []]
     workouts += [{"kind": w["kind"], "start": w["start"], "end": w["end"], "minutes": w["minutes"],
-                  "distance_km": w.get("distance_km"), "source": "manual"} for w in manual]
+                  "distance_km": w.get("distance_km"), "source": w.get("source") or "manual",
+                  "workout_type": w.get("workout_type")} for w in manual]
+    workouts = merge(workouts)
     return {"day": day.isoformat(), "readiness": m.get("readiness_score"), "sleep_hours": m.get("sleep_hours"),
             "hrv_ms": m.get("hrv_ms"), "resting_hr": m.get("resting_hr"), "steps": m.get("steps"),
             "workouts": workouts}
+
+
+def pushed_workouts(user, day: date) -> list[dict]:
+    """Workouts a device sent us (device_workouts), in the manual workouts' shape."""
+    from connectors.manual import MANUAL_KINDS
+    from core import db
+    from core.day import day_bounds
+    return [{"source": w["source"], "id": w["id"], "workout_type": w["workout_type"],
+             "kind": MANUAL_KINDS.get(w["workout_type"], "other"), "start": w["start"], "end": w["end"],
+             "minutes": w["minutes"], "feeling": None, "distance_km": w["distance_km"], "avg_hr": w["avg_hr"]}
+            for w in db.device_workouts_between(user.id, *day_bounds(user, day))]
 
 
 class Health:
@@ -68,8 +83,9 @@ class Health:
         return {d: neutral_day(date.fromisoformat(d), metrics.get(d), manual.get(d, [])) for d in metrics}
 
     def manual_by_day(self, user, start: date, end: date) -> dict[str, list[dict]]:
+        """Workouts that didn't come from the API device: added in chat, or sent by a device (Apple Watch)."""
         days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
-        return {d.isoformat(): self.manual.workouts(user, d) for d in days}
+        return {d.isoformat(): self.manual.workouts(user, d) + pushed_workouts(user, d) for d in days}
 
     # --- what the training planner needs in one call -------------------------
 

@@ -3,9 +3,13 @@
 # from these entries, only for a metric the source provides, and only when this person has it connected; with no
 # source for a metric it says what it will do instead and names no device.
 #
-# Metrics: sleep, readiness (readiness or recovery score), workouts, activity (steps), body (weight, height, age).
-# connection: api = read through its API (a wearable_connections row); typed = they tell us the number in chat
-# (their wearable setting names it).
+# Metrics: sleep, readiness (readiness or recovery score), hrv, resting_hr (overnight), workouts, activity (steps),
+# body (weight, height, age).
+# connection: api = read through its API (a wearable_connections row); typed = they tell us the number in chat;
+# pushed = their own phone sends it (POST /ingest/apple); none = listed in onboarding, not read yet. A person can have
+# several (their rules' `devices`, from onboarding).
+# apple_health_names: how this device's data is labeled when its app copies it into Apple Health (a sample's
+# "source"); copies of a device we already read directly for that metric are dropped from Apple payloads.
 # Lines (all optional; {time} and {changes} are filled in by code):
 #   as_of        under a reply that states numbers we fetched from it
 #   changed      when a fresh fetch changed a number
@@ -19,14 +23,26 @@
 other_names: [Garmin, Apple Watch, Apple Health, Fitbit, Strava, Polar, Coros, Google Fit, Samsung Health, Withings,
               Suunto, Amazfit]
 
+# One source per metric per day: the first of these they have connected wins (their own choice per metric, from chat,
+# overrides it: their rules' `sources`). Workouts aren't picked: they come from every source, merged.
+priority:
+  readiness: [oura, whoop]
+  sleep: [oura, whoop, apple_watch]
+  hrv: [oura, apple_watch]
+  resting_hr: [oura, apple_watch]
+  activity: [apple_watch, oura]        # steps from one device only, never summed across devices
+  body: [oura]
+
 fixtures: oura          # fixtures mode (--fixtures, tests): this source's saved responses stand in for the API
 
 sources:
   oura:
     name: Oura
+    aliases: [oura, ring]           # how they may name it in chat ("use my ring for sleep")
     connection: api
-    provides: [sleep, readiness, workouts, activity, body]
+    provides: [sleep, readiness, hrv, resting_hr, workouts, activity, body]
     marks_workouts: true
+    apple_health_names: [oura]
     as_of: "Oura data as of {time}."
     changed: "Updated from Oura: {changes}."
     sync_hint: "Open the Oura app so it syncs, then ask me again."
@@ -35,14 +51,22 @@ sources:
     workouts_note: "Oura only shares workouts the ring recorded."
   whoop:
     name: Whoop
+    aliases: [whoop, strap, band]
     connection: typed               # no Whoop API yet: they tell us today's recovery each morning
     provides: [readiness]
+    apple_health_names: [whoop]     # Whoop's app copies sleep into Apple Health: used for sleep (we don't read it)
     sync_hint: "Open the Whoop app for today's recovery, then tell me the number."
     daily_question: "Morning! What's your Whoop recovery % today?"
     score: percent                  # read from "62", "62%", "recovery 62"
     bands: whoop                    # config/readiness_bands.yaml
   apple_watch:
     name: Apple Watch
-    connection: typed               # sent by their iOS Shortcuts (POST /ingest/apple), not fetched by us
-    provides: [sleep, workouts, activity]     # no readiness score: the daily question asks how they feel
-    sync_hint: "Open Health once after you wake so the shortcut can read it."
+    aliases: [apple, watch]
+    connection: pushed              # their own iPhone shortcuts send it (POST /ingest/apple)
+    provides: [sleep, hrv, resting_hr, workouts, activity]     # no readiness score: the daily question asks
+    sync_hint: "Open Health once after you wake so I can read last night."
+  fitbit:
+    name: Fitbit/Pixel
+    aliases: [fitbit, pixel]
+    connection: none                # asked in onboarding, not read yet: nothing comes from it
+    provides: []

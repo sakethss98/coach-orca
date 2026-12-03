@@ -173,3 +173,4 @@
 {"text": "high-protein dinner ideas", "categories": ["nutrition"], "source": "Fix pass 1: an open request gets ideas"}
 {"text": "any higher-protein ideas instead?", "categories": ["nutrition"], "source": "scenario 5 (2026-12-02: an open request after a recipe)"}
 {"text": "check my metrics", "categories": ["recovery_sleep"], "source": "Fix pass 1: fresh data (BUG-9)"}
+{"text": "take my sleep from the watch instead of the ring", "categories": ["memory"], "source": "multi-device (2026-12-02)"}

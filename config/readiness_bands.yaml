@@ -9,4 +9,5 @@ checkin:
   recover_if: {energy_at_most: 2, soreness_at_least: 4}
   push_if: {energy_at_least: 4, soreness_at_most: 2, sleep_hours_at_least: 7}
   short_sleep_hours: 6       # under this: one band down
+  high_resting_hr_bpm: 5     # last night's resting HR this far above their 7-day average (a device that sends it): one down
   skipped: maintain          # no answer by the time the plan goes out: a normal day

@@ -133,11 +133,12 @@ steps:
     buttons: {"No restrictions": none, "Vegetarian": vegetarian, "Vegan": vegan}
     default: none
 
-  - key: wearable
-    ask: "What do you track sleep or workouts with?"
-    kind: choice
-    buttons: {"Oura": oura, "Whoop": whoop, "Apple Watch": apple_watch, "Nothing": none}
-    default: none
+  - key: devices                    # several at once: tap each, then Done (or None)
+    ask: "What do you wear or use to track sleep and workouts? Tap all that apply, then Done."
+    kind: multi
+    buttons: {"Oura": oura, "Whoop": whoop, "Apple Watch": apple_watch, "Fitbit/Pixel": fitbit, "None": none,
+              "Done": done}
+    default: []
 
   - key: caffeine_tips
     ask: "Want tips on when to have caffeine?"

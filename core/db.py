@@ -266,17 +266,46 @@ CREATE TABLE IF NOT EXISTS ingest_log (
     detail        TEXT,
     received_at   TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS apple_days (
+-- Device data that comes to us (not fetched): one row per person, day and source, in the neutral shape. The Apple
+-- adapter (connectors/apple.py) writes it, and a native app will write the same rows. data_points: how much the day's
+-- payload held (a second payload replaces it only if it holds more).
+CREATE TABLE IF NOT EXISTS health_days (
     user_id      INTEGER NOT NULL,
     day          TEXT NOT NULL,
+    source       TEXT NOT NULL,
     sleep_hours  REAL,
     bedtime      TEXT,
     wake         TEXT,
+    sleep_from   TEXT,                        -- whose sleep it was (apple_watch, or whoop via Apple Health)
     hrv_ms       REAL,
     resting_hr   REAL,
     steps        INTEGER,
+    data_points  INTEGER NOT NULL DEFAULT 0,
     received_at  TEXT NOT NULL,
-    PRIMARY KEY (user_id, day)
+    PRIMARY KEY (user_id, day, source)
+);
+-- Workouts a device sent us (Apple Watch through Shortcuts), in the neutral shape.
+CREATE TABLE IF NOT EXISTS device_workouts (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL,
+    source       TEXT NOT NULL,
+    workout_type TEXT NOT NULL,               -- easy_run / long_run / strength / HIIT / other
+    start        TEXT NOT NULL,
+    end          TEXT NOT NULL,
+    minutes      INTEGER,                     -- NULL: the duration wasn't recorded
+    avg_hr       REAL,
+    max_hr       REAL,
+    intensity    TEXT,                        -- hard / moderate / light, from heart rate
+    kcal         REAL,
+    distance_km  REAL,
+    created_at   TEXT NOT NULL
+);
+-- One post-workout message per workout, whichever sources recorded it.
+CREATE TABLE IF NOT EXISTS post_workout_sent (
+    user_id  INTEGER NOT NULL,
+    start    TEXT NOT NULL,
+    end      TEXT NOT NULL,
+    sent_at  TEXT NOT NULL
 );
 
 -- Weather per ZIP (core/weather.py): the last forecast fetched, reused for an hour. Not about a person.
@@ -1564,22 +1593,64 @@ def ingests_since(user_id: int, since: datetime) -> int:
                             (user_id, _iso(since))).fetchone()[0]
 
 
-def set_apple_day(user_id: int, day: date, values: dict, now: datetime) -> None:
-    """Merge one day's numbers (a value that's None keeps what was there)."""
-    cols = ("sleep_hours", "bedtime", "wake", "hrv_ms", "resting_hr", "steps")
+def health_day(user_id: int, day: date, source: str) -> dict | None:
     with connect() as conn:
-        conn.execute("INSERT OR IGNORE INTO apple_days (user_id, day, received_at) VALUES (?, ?, ?)",
-                     (user_id, day.isoformat(), _iso(now)))
-        for c in cols:
-            if values.get(c) is not None:
-                conn.execute(f"UPDATE apple_days SET {c} = ?, received_at = ? WHERE user_id = ? AND day = ?",
-                             (values[c], _iso(now), user_id, day.isoformat()))
-
-
-def apple_day(user_id: int, day: date) -> dict | None:
-    with connect() as conn:
-        row = conn.execute("SELECT * FROM apple_days WHERE user_id = ? AND day = ?", (user_id, day.isoformat())).fetchone()
+        row = conn.execute("SELECT * FROM health_days WHERE user_id = ? AND day = ? AND source = ?",
+                           (user_id, day.isoformat(), source)).fetchone()
     return dict(row) if row else None
+
+
+def health_days(user_id: int, source: str, start: date, end: date) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM health_days WHERE user_id = ? AND source = ? AND day BETWEEN ? AND ? "
+                            "ORDER BY day", (user_id, source, start.isoformat(), end.isoformat())).fetchall()
+    return [dict(r) for r in rows]
+
+
+def set_health_day(user_id: int, day: date, source: str, values: dict, data_points: int, now: datetime) -> bool:
+    """Save one day from a device; a later payload for the same day replaces it only if it holds more data. Returns
+    whether it was saved."""
+    found = health_day(user_id, day, source)
+    if found and found["data_points"] >= data_points and found["data_points"] > 0:
+        return False
+    cols = ("sleep_hours", "bedtime", "wake", "sleep_from", "hrv_ms", "resting_hr", "steps")
+    with connect() as conn:
+        conn.execute("DELETE FROM health_days WHERE user_id = ? AND day = ? AND source = ?",
+                     (user_id, day.isoformat(), source))
+        conn.execute(f"INSERT INTO health_days (user_id, day, source, {', '.join(cols)}, data_points, received_at) "
+                     f"VALUES (?, ?, ?, {', '.join('?' * len(cols))}, ?, ?)",
+                     (user_id, day.isoformat(), source, *(values.get(c) for c in cols), data_points, _iso(now)))
+    return True
+
+
+def add_device_workout(user_id: int, source: str, w: dict, now: datetime) -> dict:
+    with connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO device_workouts (user_id, source, workout_type, start, end, minutes, avg_hr, max_hr, intensity, "
+            "kcal, distance_km, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, source, w["workout_type"], _iso(w["start"]), _iso(w["end"]), w.get("minutes"), w.get("avg_hr"),
+             w.get("max_hr"), w.get("intensity"), w.get("kcal"), w.get("distance_km"), _iso(now)))
+    return {**w, "id": cur.lastrowid, "source": source}
+
+
+def device_workouts_between(user_id: int, start: datetime, end: datetime) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM device_workouts WHERE user_id = ? AND start < ? AND end > ? ORDER BY start",
+                            (user_id, _iso(end), _iso(start))).fetchall()
+    return [dict(r) for r in rows]
+
+
+def post_workout_windows(user_id: int, since: datetime) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM post_workout_sent WHERE user_id = ? AND end >= ?",
+                            (user_id, _iso(since))).fetchall()
+    return [dict(r) for r in rows]
+
+
+def add_post_workout_sent(user_id: int, start: datetime, end: datetime, now: datetime) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO post_workout_sent (user_id, start, end, sent_at) VALUES (?, ?, ?, ?)",
+                     (user_id, _iso(start), _iso(end), _iso(now)))
 
 
 def weather_cache(zip_code: str) -> dict | None:

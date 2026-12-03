@@ -23,7 +23,7 @@ PRESSES = {"goal": "Half marathon", "event_date": "No date yet", "level": "Some"
            "minutes_per_session": "45 min", "long_session_day": "Sunday", "longest_session_min": "90 min",
            "equipment": "Gym", "run_surface": "Outdoors", "zip": "60614", "work_hours": "9am–5pm",
            "workdays": "Mon–Fri", "wake_time": "6:30am", "bedtime": "10:30pm", "preferred_time": "Morning",
-           "limits": "None", "diet": "Vegetarian", "wearable": "Whoop", "caffeine_tips": "Yes",
+           "limits": "None", "diet": "Vegetarian", "devices": "just Whoop", "caffeine_tips": "Yes",
            "ask_before_changes": "No, just do it", "consent": "I agree"}
 
 
@@ -166,7 +166,7 @@ def test_a_dated_half_marathon_becomes_a_program_and_diet_a_fact(coach, patch_ou
     from modules.goals import service
     history(patch_oura(), at(9).date(), novice_runs())               # a few weeks of runs, like the goal tests
     person, reply = newcomer(coach)
-    presses = {**PRESSES, "event_date": "Mar 1", "wearable": "Oura", "days_per_week": "4", "minutes_per_session": "60 min", "longest_session_min": "2 h"}
+    presses = {**PRESSES, "event_date": "Mar 1", "devices": "Oura only", "days_per_week": "4", "minutes_per_session": "60 min", "longest_session_min": "2 h"}
     for n in range(40):
         if reply.buttons and reply.buttons[0].label == onboarding.LOOKS_RIGHT:
             break
@@ -237,3 +237,31 @@ def test_the_admin_can_run_onboarding_again_for_one_person(coach, user):
     assert asked.text.endswith("What are you training for?") and db.profile_answers(person.id) == {}
     refused = coach.handle_command(person, "onboard", at(9, 4))
     assert refused.text.startswith("I don't have /onboard.")                         # not for anyone else
+
+
+
+def test_devices_are_picked_several_at_once_and_apple_watch_brings_its_token(coach):
+    person, reply = newcomer(coach)
+    for text in ("Get stronger", "just give me the plan", "60614"):
+        reply = coach.handle_text(person, text, at(9, 1))
+    db.set_profile(person.id, "_defaults", None)               # answer the rest by hand from here
+    for key in ("work_hours", "workdays", "wake_time", "bedtime", "preferred_time", "limits", "diet"):
+        db.set_profile(person.id, key, "none" if key in ("limits", "diet") else None)
+    db.set_profile(person.id, "work_hours", "none")
+    db.set_profile(person.id, "wake_time", "07:00")
+    db.set_profile(person.id, "bedtime", "23:00")
+    db.set_profile(person.id, "preferred_time", "morning")
+    from core import onboarding as ob
+    ob.db.set_profile(person.id, "devices", None)
+    with db.connect() as conn:
+        conn.execute("DELETE FROM profile WHERE user_id = ? AND key = 'devices'", (person.id,))
+    asked = ob.ask(next(s for s in ob.steps() if s["key"] == "devices"))
+    assert [b.label for b in asked.buttons] == ["Oura", "Whoop", "Apple Watch", "Fitbit/Pixel", "None", "Done"]
+    first = coach.handle_text(person, "Oura", at(9, 5))
+    assert first.text.startswith("Picked: Oura.")
+    second = coach.handle_text(person, "Apple Watch", at(9, 6))
+    assert second.text.startswith("Picked: Oura, Apple Watch.")
+    done = coach.handle_text(person, "Done", at(9, 7))
+    assert done.text.startswith("Your shortcut token") and "Setup guide: " in done.text and "/guide/apple" in done.text
+    person = users.get(person.id)
+    assert person.goals()["devices"] == ["oura", "apple_watch"] and person.wearable == "oura"

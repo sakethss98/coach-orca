@@ -9,6 +9,11 @@ This page is for testers. It lists what is kept about you, what leaves the coach
   tips, whether to ask before changing your plan, and your consent.
 - What you log (food, workouts), our chats, plans and daily scores.
 - Data from a device you connect, read only (for example Oura). Nothing is written back to it.
+- Apple Watch: only what your own iPhone shortcuts send (sleep stages, heart-rate variability, resting heart rate,
+  steps, and each workout's exercise minutes, heart rate, active energy and distance). The coach never reads Apple
+  Health itself; deleting the shortcuts stops it. Copies other apps write into Apple Health (for example Oura's) are
+  dropped when the coach already reads that device directly. Your shortcut token can be replaced with /token, and
+  /delete removes it.
 - `/delete` removes all of it. Nightly backups age out within 7 days on the server and 30 days off it.
 
 ## Outside services
@@ -19,6 +24,7 @@ This page is for testers. It lists what is kept about you, what leaves the coach
 | OpenAI | Writing replies, reading food and voice notes | Your messages and the facts a reply needs. Stored responses are off (store=false) | OpenAI API terms |
 | USDA FoodData Central | Food nutrition numbers | The food names you log | Public domain |
 | Oura (if you connect it) | Sleep, readiness, workouts, activity | Read-only access you grant | Oura API terms |
+| Your iPhone shortcuts (if you use Apple Watch) | Sleep, HRV, resting heart rate, steps, workouts | Nothing: they send to the coach | Yours: you can delete them any time |
 
 Weather is fetched at most once an hour per ZIP. If the weather service doesn't answer, the coach leaves the weather
 out; it never guesses.

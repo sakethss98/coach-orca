@@ -119,9 +119,35 @@ def manual_items(workouts: list[dict], rules: dict) -> list[dict]:
 
 
 def _overlaps(a: dict, b: dict) -> bool:
+    """The same workout: overlapping by more than half the shorter one (core/workout_merge.py)."""
+    from core.workout_merge import same
     if None in (a["start"], a["end"], b["start"], b["end"]):
         return False
-    return a["start"] < b["end"] and b["start"] < a["end"]
+    return same(a, b)
+
+
+def device_items(workouts: list[dict], rules: dict) -> list[dict]:
+    """Workouts a device sent us (Apple Watch: device_workouts rows) as activity items."""
+    run_rule = rules.get("hard_oura", {}).get(OURA_RUN)
+    items = []
+    for w in workouts:
+        start, end = _dt(w["start"]), _dt(w["end"])
+        minutes = w["minutes"] if w["minutes"] is not None else 0
+        long_run = w["workout_type"] in RUN_TYPES and run_rule is not None and minutes >= run_rule["min_minutes"]
+        items.append({
+            "source": w["source"], "activity": w["workout_type"], "label": workout_label(w["workout_type"]),
+            "workout_type": w["workout_type"], "start": start, "end": end, "minutes": minutes,
+            "km": w.get("distance_km"), "avg_hr": w.get("avg_hr"), "distance_km": w.get("distance_km"),
+            "is_walk": w["workout_type"] == "walk",
+            "hard": w["workout_type"] in HARD_TYPES or long_run or w.get("intensity") == "hard", "feeling": None,
+        })
+    return items
+
+
+def merge_devices(items: list[dict]) -> list[dict]:
+    """Workouts several devices recorded, each kept once (Apple Watch and Oura's auto-detect on the same run)."""
+    from core.workout_merge import merge
+    return merge(items)
 
 
 def merge_activity(oura: list[dict], sessions: list[dict]) -> list[dict]:

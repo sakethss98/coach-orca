@@ -95,7 +95,7 @@ def test_workouts_and_sleep_from_two_sources_name_each_for_its_own_metric(people
     assert m["no matching workout"].startswith("Strava doesn't have a matching workout. Strava only has")
     assert m["sync hint"] == "Open the Oura app so it syncs, then ask me again."           # sleep: still Oura
     assert m["why"].startswith("Oura: readiness 70")
-    assert m["settings"] == "- Your data: sleep, readiness, activity, body from Oura; workouts from Strava"
+    assert m["settings"] == "- Your data: sleep, readiness, activity, body from Oura; workouts from Oura and Strava"
 
 
 @pytest.mark.parametrize("who", ["oura", "whoop", "none", "two"])
@@ -139,4 +139,4 @@ def test_adding_a_source_is_a_config_entry():
 def test_today_block_says_where_the_data_comes_from(people):
     from core.today_so_far import block
     text = block(people["two"], at(14).date(), at(14), True)
-    assert "- Where their data comes from: sleep, readiness, activity, body from Oura; workouts from Strava." in text
+    assert "- Where their data comes from: sleep, readiness, activity, body from Oura; workouts from Oura and Strava." in text

@@ -205,8 +205,10 @@ def apply(user, key: str, value) -> None:
     """Settings other parts read, set from an answer."""
     if key == "bedtime" and value:
         bedtime_mod.save(user, time.fromisoformat(value))
-    elif key == "wearable":
-        db.set_setting(user.id, "wearable", value)
+    elif key == "devices":
+        picked = [d for d in value if d != "none"]
+        users.update_rules(user, {"devices": picked})
+        db.set_setting(user.id, "wearable", picked[0] if picked else "none")
     elif key == "ask_before_changes":
         db.set_setting(user.id, "ask_before_changes", int(bool(value)))
     elif key == "caffeine_tips":
@@ -284,6 +286,8 @@ def handle(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply 
         said = f"I'll assume {', '.join(assumed)}. You can change anything later." if assumed else \
             "I'll use sensible defaults. You can change anything later."
         return ask(nxt, f"{said}\n\n") if nxt else summary(user, now, said)
+    if step["kind"] == "multi":
+        return _multi(user, step, text, now)
     value = parse(step, text, now.date())
     if value is NOT_ANSWER:
         return None
@@ -305,6 +309,46 @@ def handle(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply 
         _defaults(user, now)
     nxt = next_step(db.profile_answers(user.id))
     return ask(nxt) if nxt else summary(user, now)
+
+
+PICKING = "_picking"
+
+
+def _multi(user, step: dict, text: str, now: datetime) -> Reply | None:
+    """Several answers to one question: each press adds one (shown back), Done or None ends it; typed names all at
+    once end it too. Picking Apple Watch brings its token and the setup guide."""
+    buttons = step["buttons"]
+    answers = db.profile_answers(user.id)
+    picked = list(answers.get(PICKING) or [])
+    pressed = _button(step, text)
+    if pressed is None:
+        named = [v for label, v in buttons.items() if v not in ("done", "none")
+                 and re.search(rf"\b{re.escape(label.split('/')[0])}\b", text, re.I)]
+        if not named and not re.search(r"\b(none|nothing|no)\b", text, re.I):
+            return None if ELSEWHERE.search(text) or "?" in text else ask(step, AGAIN)
+        pressed, picked = "done", named
+    if pressed not in ("done", "none"):
+        if pressed not in picked:
+            picked.append(pressed)
+        db.set_profile(user.id, PICKING, picked, "user", now)
+        names = [label for label, v in buttons.items() if v in picked]
+        return ask(step, f"Picked: {', '.join(names)}.\n")
+    chosen = [] if pressed == "none" else picked
+    save(user, step["key"], chosen, now)
+    db.set_profile(user.id, PICKING, None, "user", now)
+    nxt = next_step(db.profile_answers(user.id))
+    extra = ""
+    if "apple_watch" in chosen:
+        from core import apple, commands
+        token = apple.token_for(user, now)
+        extra = f"{commands.TOKEN_TEXT.format(token=token)}\nSetup guide: {apple_guide_url()}\n\n"
+    return ask(nxt, extra) if nxt else Reply(extra + summary(user, now).text, summary(user, now).buttons)
+
+
+def apple_guide_url() -> str:
+    from core.config import env_optional
+    from connectors.apple import settings as apple_settings
+    return (env_optional("PUBLIC_URL") or "").rstrip("/") + apple_settings()["guide_path"]
 
 
 def question_now(user) -> Reply | None:
