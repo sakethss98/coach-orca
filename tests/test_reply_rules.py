@@ -217,11 +217,11 @@ def test_next_to_a_plan_at_most_two_sentences_without_recap_amounts_offers_or_ta
 
 # The real Saturday plan for a 2:30 half (fueling.plan, 70 kg): its own line beside it has no numbers at all.
 HALF_PLAN = """\
-🏃 Race of 21.1 km Sat Nov 14 · about 150 min (as you said)
+🏃 Race of 13.1 mi Sat Nov 14 · about 150 min (as you said)
 Thu–Fri: carb loading, 10–12 g/kg → 700–840 g a day; lately about 180 g a day (5 days logged).
 Sat, 1–4 h before: carbs 1–4 g/kg → 70–280 g, less the closer to the start; easy on fat and fiber.
 During: 30–60 g carbs an hour → 75–150 g in all.
-Drink: plan it, so you lose under 2% of your weight (1.4 kg) and never gain weight (weigh yourself before and \
+Drink: plan it, so you lose under 2% of your weight (3.1 lb) and never gain weight (weigh yourself before and \
 after to learn your sweat loss: 1 kg is about 1 L), with 460–920 mg sodium per liter. I have no weather data: \
 drink more on a hot day.
 After: 20–25 g protein, with carbs, at your next meal or snack. Training hard again later that day? Carbs \

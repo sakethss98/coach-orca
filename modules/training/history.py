@@ -8,6 +8,7 @@ from collections import Counter
 from datetime import date, timedelta
 
 from core import db
+from core import units
 from core.labels import clock
 from modules.training import activity
 from modules.training.activity import done_blocks
@@ -59,7 +60,7 @@ def item_row(item: dict) -> dict:
     if item["start"] is not None:
         row["start"] = clock(item["start"])
     if item.get("km") is not None and (is_run(item) or item["is_walk"]):   # Oura gives a distance for any workout
-        row["km"] = round(item["km"], 1)
+        row["miles"] = round(units.miles(item["km"]), 1)
     if item["source"] == "manual":
         row["added_in_chat"] = True
     return row
@@ -106,9 +107,9 @@ def summarize(items_by_day: dict[str, list[dict]], plans: dict[str, list[dict]],
         "total_minutes": sum(i["minutes"] or 0 for i in counting),
         "hard_days": sum(1 for d in days if any(i["hard"] for i in by_day[d])),
         "runs": len(runs),
-        "run_km": round(sum(i["km"] for _, i in runs if i.get("km") is not None), 1),
+        "run_miles": round(units.miles(sum(i["km"] for _, i in runs if i.get("km") is not None)), 1),
         "longest_run": ({"day": day_label(longest[0]), "minutes": longest[1]["minutes"],
-                         **({"km": round(longest[1]["km"], 1)} if longest[1].get("km") else {})}
+                         **({"miles": round(units.miles(longest[1]["km"]), 1)} if longest[1].get("km") else {})}
                         if longest else None),
         "planned_but_not_done": sum(skipped(plans.get(d.isoformat(), [])) for d in days if d != today),
     }
@@ -148,7 +149,7 @@ def by_week(days: list[date], by_day: dict) -> list[dict]:
         items = [i for d in mine for i in by_day[d]]
         rows.append({"week_of": day_label(monday), "days_covered": len(mine), "workouts": len(items),
                      "minutes": sum(i["minutes"] or 0 for i in items),
-                     "run_km": round(sum(i["km"] for i in items if is_run(i) and i.get("km") is not None), 1),
+                     "run_miles": round(units.miles(sum(i["km"] for i in items if is_run(i) and i.get("km") is not None)), 1),
                      "hard_days": sum(1 for d in mine if any(i["hard"] for i in by_day[d]))})
     return rows
 

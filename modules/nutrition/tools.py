@@ -16,7 +16,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from connectors.health import Health
-from core import changesets, db, memory, sources, voice
+from core import changesets, db, memory, sources, units, voice
 from core.day import bounds_of_days, day_bounds
 from core.labels import clock
 from core.timeparse import parse_clock_time, resolve_dates, resolve_past_day
@@ -457,15 +457,18 @@ def _they_said(number: float, messages: list) -> bool:
 @tool(response_format="content_and_artifact")
 def fueling_plan(state: Messages, config: RunnableConfig, day_text: str | None = None, minutes: int | None = None,
                  distance_km: float | None = None, parts: list[FuelPart] | None = None,
-                 race: bool = False) -> tuple[str, dict]:
+                 race: bool = False, distance_miles: float | None = None) -> tuple[str, dict]:
     """Amounts for eating and drinking around a run (a long run, a race, a 10k): carbs the day before, the meal
     before, carbs during, drinking and sodium, caffeine, protein after. Code computes them from GSSI ranges and
     their body weight; the text is sent to them as is.
     day_text: the run's day exactly as they said it ("Saturday", "tomorrow"), or null.
     minutes, distance_km: only numbers THEY wrote in their messages ("a 10k" = distance_km 10, "a half marathon" =
     21.1, "a 90 min run" = minutes 90), never numbers from an earlier plan; else null (code finds their usual run).
+    distance_miles: a distance THEY wrote in miles ("a 6 mile run" = 6): code converts; never convert it yourself.
     parts: only what they asked about (["caffeine"] for coffee or energy drinks, ["fluids"] for water or
     electrolytes), or null for the whole plan. race: true for a race."""
+    if distance_miles is not None and distance_km is None:
+        distance_km = round(units.km_from_miles(distance_miles), 2)
     return _fueling(turn(config), state, day_text, minutes, distance_km, parts, race)
 
 
@@ -487,7 +490,7 @@ def _fueling(t, state: list, day_text: str | None = None, minutes: int | None = 
     run_min, how = fueling.run_minutes(minutes, distance_km, _recent_runs(t), _asked_pace(t))
     if run_min is None:                     # a distance and no pace known: ask how long, never guess a pace
         return (as_json({"sent_as_is": True, "minutes": None, "pace_known": False}),
-                {"verbatim": fueling.ASK_TIME.format(km=distance_km)})
+                {"verbatim": fueling.ASK_TIME.format(distance=units.distance(distance_km))})
     result = fueling.plan(run_min, how, weight, parts, run_day, t.day, _carbs_lately(t), race,
                           ask_weight=weight is None and db.ask_once(t.user.id, "body_weight"), distance_km=distance_km,
                           weight_from=weight_from, caffeine_day=_caffeine_day(t, run_day, parts), foods=_foods(t))

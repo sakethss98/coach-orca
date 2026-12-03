@@ -106,7 +106,8 @@ def _activity_lines(user, day: date, oura: dict) -> list[str]:
             if i["is_walk"] and (i["minutes"] or 0) < WALK_MIN:
                 continue                       # short walks aren't workouts (the walk rule)
             ran = "run" in i["label"].lower() or i["is_walk"]
-            km = f", {i['km']:.1f} km" if ran and (i.get("km") or 0) >= 1 else ""
+            from core import units
+            km = f", {units.distance(i['km'])}" if ran and (i.get("km") or 0) >= 1 else ""
             recent.append(f"{d:%a} {describe(i)}{km}")
     lines.append("- Workouts in the 6 days before: " + ("; ".join(recent) if recent else "none recorded") + ".")
     return lines

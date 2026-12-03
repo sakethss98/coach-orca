@@ -57,7 +57,7 @@ def test_training_totals_longest_run_and_weekday_patterns():
     items[days[5].isoformat()].append(item(days[5], "Run", 70, km=11.2, activity="running", hard=True))
     items[days[6].isoformat()].append(item(days[6], "Walk", 15, activity="walking", walk=True))   # too short to count
     result = training_history.summarize(items, {}, RULES, today=days[-1], group_by="weekday")
-    assert result["longest_run"] == {"day": "Sat Oct 10", "minutes": 70, "km": 11.2}
+    assert result["longest_run"] == {"day": "Sat Oct 10", "minutes": 70, "miles": 7.0}
     assert result["workouts_by_type"] == {"Strength": 10, "Run": 1} and result["hard_days"] == 1
     assert result["by_weekday"]["most_often_without_a_workout"] == ["Monday", "Friday"]   # ties are all listed
     assert result["days_without"] == 4

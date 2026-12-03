@@ -27,7 +27,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 
 from connectors.health import Health
 from core import bedtime, changes, changesets, chat_sessions, citations, classifier, db, freshness, memory, models
-from core import reply_rules, score, today_so_far
+from core import reply_rules, score, today_so_far, units
 from core import skills as skill_files
 from core.config import CONSULT_TTL_MIN
 from core.day import day_of
@@ -578,7 +578,7 @@ def _turn_facts(turn_messages: list, messages: list) -> reply_rules.TurnFacts:
     return reply_rules.TurnFacts(after_log=logged, carb_load=carb_load)
 
 
-WEIGHT_SAVED = "Weight saved: {kg:g} kg."
+WEIGHT_SAVED = "Weight saved: {weight}."
 # Pain, injury and illness answers (skill pain_injury) always end with this line, by code: it never depends on the
 # model remembering it. A disclaimer the model wrote itself is dropped, so the wording is always this one.
 MEDICAL_SKILL = "pain_injury"
@@ -733,7 +733,7 @@ def respond(state: AgentState, config) -> dict:
         parts = parts[:built] + [OWN_DISCLAIMER.sub("", p).strip() for p in parts[built:]] + [MEDICAL]
     weight = _saved_weight(turn_messages)
     if weight is not None and not state.get("code_reply") and not WEIGHT_SAID.search("\n".join(parts[built:])):
-        parts.insert(built, WEIGHT_SAVED.format(kg=weight))   # a saved weight is always confirmed
+        parts.insert(built, WEIGHT_SAVED.format(weight=units.weight(weight)))   # always confirmed, in lb
     if answer_first:
         built_parts = len(shown)
         parts = [parts[built_parts]] + parts[:built_parts] + parts[built_parts + 1:]

@@ -4,6 +4,7 @@ from datetime import date, timedelta
 
 import yaml
 
+from core import units
 from programs.schema import Template
 from programs.validate import CONFIG, minutes_of
 from modules.goals.profile import questions
@@ -21,7 +22,9 @@ def amount(t: Template, x: dict) -> str:
     value = x.get("amount")
     if value is None:
         return ""
-    return {"km": f"{value:.1f} km", "min": f"{value:.0f} min", "elevation_m": f"{value:.0f} m of climbing"}[measure]
+    from core import units
+    return {"km": units.distance(value), "min": f"{value:.0f} min",
+            "elevation_m": f"{value * 3.28084:,.0f} ft of climbing"}[measure]
 
 
 def session(t: Template, x: dict, profile=None) -> str:
@@ -62,14 +65,14 @@ def preview(t: Template, variant: str, a: dict, event: date | None, days: list[d
                      + ".")
     if finish and finish["predicted_minutes"]:
         predicted = _hm(finish["predicted_minutes"])
-        line = f"From your {finish['from']['distance_km']:.1f} km run, about {predicted} looks likely (approximate)"
+        line = f"From your {units.distance(finish['from']['distance_km'])} run, about {predicted} looks likely (approximate)"
         if finish["target_minutes"]:
             line += f", so {_hm(finish['target_minutes'])} looks " + ("within reach." if finish["within"] else "like a stretch.")
         else:
             line += "."
         lines.append(line)
     elif finish is not None:
-        lines.append("Not enough run data to predict a time yet. A run of 5 km or more with your watch or ring "
+        lines.append("Not enough run data to predict a time yet. A run of 3 miles or more with your watch or ring "
                      "on would let me.")
     if short_note:
         lines.append(short_note)
@@ -96,15 +99,16 @@ def strength_short(short: list[dict], rules: dict, days_per_week: int) -> str | 
 
 def not_feasible(t: Template, a: dict, event: date | None) -> str:
     if a["entry_week"] is None:
-        need = ", ".join(f"about {v:.1f} {_unit(t, k)}" for k, v in (a["build_to"] or {}).items())
+        need = ", ".join(f"about {_amount_text(t, k, v)}" for k, v in (a["build_to"] or {}).items())
         return (f"Week 1 of this plan asks for more than you've done lately. Build up to a longest session of "
                 f"{need} first, then we can start.")
     return (f"{day_label(event)} is {a['weeks_left']} weeks away, and this plan needs {a['weeks_needed']}. The "
             f"earliest date that fits is {day_label(a['earliest_event'])}. Want that date, or a shorter goal?")
 
 
-def _unit(t: Template, discipline: str) -> str:
-    return {"km": "km", "min": "min", "elevation_m": "m of climbing"}[t.disciplines[discipline].measure]
+def _amount_text(t: Template, discipline: str, value: float) -> str:
+    """"6.2 mi" / "45 min" / "1,200 ft of climbing" for one discipline's amount (stored metric)."""
+    return amount(t, {"discipline": discipline, "amount": value})
 
 
 def _hm(minutes: float) -> str:

@@ -62,8 +62,8 @@ def test_without_a_weight_everything_stays_per_kg_and_asks_once():
 
 def test_grams_from_a_stored_weight_say_where_it_came_from():
     noted = fueling.plan(110, "x", 69.9, None, SAT, MON, weight_from="from your Oura profile")
-    assert noted["text"].endswith("\n(using 70 kg from your Oura profile; tell me if that's off)")
-    assert noted["text"].count("using 70 kg") == 1
+    assert noted["text"].endswith("\n(using 154 lb from your Oura profile; tell me if that's off)")
+    assert noted["text"].count("using 154 lb") == 1
     assert "using" not in fueling.plan(110, "x", 69.9, None, SAT, MON)["text"]          # not asked to say it
     assert "using" not in fueling.plan(140, "x", None, None, SAT, MON, weight_from="x")["text"]    # per kg
     short = fueling.plan(40, "x", 69.9, ["before"], SAT, MON, weight_from="from your Oura profile")
@@ -108,21 +108,21 @@ def test_only_the_parts_asked_for():
                                 "late in a long one). Start low (1.5–3 mg/kg → 105–210 mg); more doesn't help. Try it "
                                 "in training first.")
     assert "about 100 mg for you today" in fueling.plan(40, "x", None, ["caffeine"], None, MON)["text"]
-    fluids = fueling.plan(62, "10 km at your usual 6:12 per km", 70, ["fluids"], None, MON, distance_km=10)
-    assert fluids["text"].splitlines()[0] == "🏃 Run of 10 km · about 62 min (10 km at your usual 6:12 per km)"
+    fluids = fueling.plan(62, "6.2 mi at your usual 9:59 per mile", 70, ["fluids"], None, MON, distance_km=10)
+    assert fluids["text"].splitlines()[0] == "🏃 Run of 6.2 mi · about 62 min (6.2 mi at your usual 9:59 per mile)"
     assert "water is fine" in fluids["text"] and "sodium_mg_per_liter" not in fluids["amounts"]
 
 
 def test_run_minutes_their_words_then_pace_then_longest_run():
     runs = [{"minutes": 62, "distance_km": 10.0}, {"minutes": 95, "distance_km": 14.0}, {"minutes": 30, "distance_km": None}]
     assert fueling.run_minutes(80, 21.1, runs) == (80, "as you said")
-    assert fueling.run_minutes(None, 10, runs) == (65, "10 km at your usual 6:30 per km")    # median pace
+    assert fueling.run_minutes(None, 10, runs) == (65, "6.2 mi at your usual 10:27 per mile")    # median pace
     assert fueling.run_minutes(None, None, runs) == (95, "your longest run in the last 4 weeks; tell me if it's longer")
     no_gps = [{"minutes": 37, "distance_km": 2.2}]                         # 17 min/km: not a usable pace
-    assert fueling.run_minutes(None, 10, no_gps) == (None, "10 km, but I don't know your usual pace yet")   # no guess
-    assert fueling.run_minutes(None, 10, no_gps, asked_pace=6.5) == (65, "10 km at your usual 6:30 per km")
+    assert fueling.run_minutes(None, 10, no_gps) == (None, "6.2 mi, but I don't know your usual pace yet")   # no guess
+    assert fueling.run_minutes(None, 10, no_gps, asked_pace=6.5) == (65, "6.2 mi at your usual 10:28 per mile")
     assert fueling.run_minutes(None, None, [])[0] == fueling.TYPICAL_LONG_RUN_MIN
-    assert fueling.run_minutes(None, 1, [{"minutes": 6.999, "distance_km": 1.0}])[1].endswith("7:00 per km")
+    assert fueling.run_minutes(None, 1, [{"minutes": 6.999, "distance_km": 1.0}])[1].endswith("11:16 per mile")
 
 
 def test_recent_carbs_count_only_logged_days():

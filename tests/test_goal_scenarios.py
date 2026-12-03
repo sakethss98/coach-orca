@@ -41,7 +41,7 @@ def test_e_1_questions_two_at_a_time_then_the_plan_then_yes(coach, user, chat_mo
     preview = chat.send("a gym, and under 2:30", 9, 6, [
         call("answer_goal", equipment="gym", target_time_text="2:30"), say("")])
     assert preview.startswith("Half marathon, Mon Feb 15 · 18 weeks from now.\nPlan: novice (Hal Higdon")
-    assert "Long sessions on Sundays, 6.4 km → 16.1 km; strength about 2 times a week." in preview
+    assert "Long sessions on Sundays, 4 mi → 10 mi; strength about 2 times a week." in preview
     assert "about 2:27 looks likely (approximate), so 2:30 looks within reach." in preview
     assert preview.endswith("Set it up?") and not db.program_days(db.current_goal(user.id)["id"])   # nothing yet
     done = chat.send("yes", 9, 8, [call("confirm_goal", choice="yes"), say("")])
@@ -91,7 +91,7 @@ def test_e_2_a_date_too_soon_gets_the_earliest_that_fits(coach, user, chat_model
 def test_e_3_and_e_11_todays_session_is_the_programs_run_then_strength(coach, user, chat_model, runner):
     set_up(user, at(9).date() - timedelta(days=3))                   # starts Mon Oct 5: today is week 1's Wednesday
     reply = Chat(coach, user, chat_model).send("what's today's session?", 9, 0, [call("goal_today"), say("")])
-    assert reply.startswith("Today (week 1 of ") and ", base): short easy run, 3.2 km (about 21 min), then " \
+    assert reply.startswith("Today (week 1 of ") and ", base): short easy run, 2 mi (about 21 min), then " \
                                                        "lower-body strength, 40 min." in reply
 
 
@@ -291,7 +291,7 @@ def test_live_e_3_and_e_11_todays_session(coach, user, runner):
     chat = Chat(coach, user)
     reply = chat.send("what's today's session?", 9, 0)
     chat.print("scenario E-3/E-11: today's session")
-    assert "short easy run, 3.2 km" in reply and "then lower-body strength" in reply
+    assert "short easy run, 2 mi" in reply and "then lower-body strength" in reply
 
 
 @live

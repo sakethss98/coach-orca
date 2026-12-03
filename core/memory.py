@@ -68,7 +68,11 @@ def current(user, day: date) -> list[dict]:
 
 
 def describe(fact: dict) -> str:
-    """One fact in plain words, with its dates if it has any."""
+    """One fact in plain words, with its dates if it has any. A saved body weight is shown in lb."""
+    m = BODY_WEIGHT_KG.match(fact["text"])
+    if m:
+        from core import units
+        return f"Body weight: {units.weight(float(m.group(1)))}"
     if fact["start_date"] and fact["end_date"]:
         start, end = date.fromisoformat(fact["start_date"]), date.fromisoformat(fact["end_date"])
         span = f"{start:%a %b %d}" if start == end else f"{start:%a %b %d} - {end:%a %b %d}"

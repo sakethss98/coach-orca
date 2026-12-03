@@ -24,7 +24,7 @@ QUESTIONS = {
     "equipment": "Any equipment: none, some at home, or a gym?",
     "long_session_day": "Which day suits your long session?",
     "target_time": "Do you have a target time? (No is fine.)",
-    "easy_pace": "What's your usual easy pace per km (like 6:30)?",
+    "easy_pace": "What's your usual easy pace per mile (like 10:30)?",
 }
 ASKED_AT_A_TIME = 2
 PACE_WEEKS = 6
@@ -62,8 +62,16 @@ def questions(keys: list[str]) -> list[str]:
 
 
 def parse_pace(text: str) -> float | None:
-    """"6:30" (per km) -> 6.5 min per km; None if unreadable or implausible."""
-    minutes = paces.parse_time(f"0:{text.strip()}") if text and ":" in text else None
+    """"10:30" (per mile; "6:30 per km" or "/km" when they say so) -> min per km; None if unreadable or
+    implausible."""
+    import re
+    from core import units
+    if not text or ":" not in text:
+        return None
+    found = re.search(r"\d{1,2}:\d{2}", text)
+    minutes = paces.parse_time(f"0:{found.group(0)}") if found else None
+    if minutes and not re.search(r"\bkm\b|kilomet", text, re.I):
+        minutes = units.pace_per_km(minutes)                       # US: a pace is per mile unless they say km
     return minutes if minutes and paces.PLAUSIBLE_PACE[0] <= minutes <= paces.PLAUSIBLE_PACE[1] else None
 
 

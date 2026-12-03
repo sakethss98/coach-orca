@@ -14,6 +14,7 @@ from functools import lru_cache
 import yaml
 
 from core.config import ROOT
+from core import units
 from core.labels import clock
 from modules.goals.paces import easy_pace
 from modules.nutrition import caffeine, fueling_foods
@@ -27,9 +28,9 @@ LONG_RUN_MIN = 60
 SODIUM_MG_PER_MMOL = 23
 RECENT_DAYS = 7
 ASK_WEIGHT = "Tell me your weight and I'll turn these into grams."
-ASK_TIME = ("🏃 Run of {km:g} km · I don't know your usual pace yet (no run with a usable pace in your data). "
+ASK_TIME = ("🏃 Run of {distance} · I don't know your usual pace yet (no run with a usable pace in your data). "
             "Roughly how long will it take you? Then I'll work out what you need.")
-WEIGHT_NOTE = "(using {kg:.0f} kg {source}; tell me if that's off)"
+WEIGHT_NOTE = "(using {weight} {source}; tell me if that's off)"
 FROM_WEIGHT = ("day_before_g", "before_g", "max_loss_kg", "caffeine_mg", "recovery_g_per_hour")   # amounts × kg
 MIN_RECENT_DAYS_LOGGED = 2
 
@@ -68,10 +69,9 @@ def run_minutes(said_minutes: float | None, distance_km: float | None, recent_ru
         return round(said_minutes), "as you said"
     pace = easy_pace(recent_runs) or asked_pace
     if distance_km and pace:
-        seconds = round(pace * 60)
-        return round(distance_km * pace), f"{distance_km:g} km at your usual {seconds // 60}:{seconds % 60:02d} per km"
+        return round(distance_km * pace), f"{units.distance(distance_km)} at your usual {units.pace(pace)}"
     if distance_km:
-        return None, f"{distance_km:g} km, but I don't know your usual pace yet"
+        return None, f"{units.distance(distance_km)}, but I don't know your usual pace yet"
     if recent_runs:
         return max(r["minutes"] for r in recent_runs), "your longest run in the last 4 weeks; tell me if it's longer"
     return TYPICAL_LONG_RUN_MIN, "a typical long run; tell me if yours is different"
@@ -106,7 +106,7 @@ def plan(minutes: int, how: str, weight_kg: float | None, parts: list[str] | Non
     if set(parts) & DURATION_PARTS:
         what = "Race" if race else ("Long run" if minutes >= LONG_RUN_MIN and not distance_km else "Run")
         if distance_km:
-            what = f"{what} of {distance_km:g} km"
+            what = f"{what} of {units.distance(distance_km)}"
         when = f" {run_day:%a %b} {run_day.day}" if run_day else ""
         lines.append(f"🏃 {what}{when} · about {minutes} min ({how})")
 
@@ -177,7 +177,7 @@ def plan(minutes: int, how: str, weight_kg: float | None, parts: list[str] | Non
             line = "Drink: to thirst"
         else:
             pct = rule["max_loss_pct"]
-            loss = f"{pct}% of your weight ({kg * pct / 100:.1f} kg)" if kg else f"{pct}% of your body weight"
+            loss = f"{pct}% of your weight ({units.lb(kg * pct / 100):.1f} lb)" if kg else f"{pct}% of your body weight"
             amounts["max_loss_kg"] = round(kg * pct / 100, 1) if kg else None
             line = (f"Drink: plan it, so you lose under {loss} and never gain weight (weigh yourself before and "
                     "after to learn your sweat loss: 1 kg is about 1 L)")
@@ -240,7 +240,7 @@ def plan(minutes: int, how: str, weight_kg: float | None, parts: list[str] | Non
     if kg is None and ask_weight:
         lines.append(ASK_WEIGHT)
     if kg and weight_from and any(amounts.get(name) for name in FROM_WEIGHT):
-        lines.append(WEIGHT_NOTE.format(kg=kg, source=weight_from))
+        lines.append(WEIGHT_NOTE.format(weight=units.weight(kg), source=weight_from))
     titles = {url: r["titles"][key] for key, url in r["sources"].items()}
     source_list = [{"title": titles[url], "url": url} for url in dict.fromkeys(sources.values())]
     carb_load = (amounts["day_before_g"] is not None or bool(pick(r["race_day_before" if race else "day_before"],
