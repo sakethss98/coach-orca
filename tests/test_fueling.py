@@ -7,6 +7,11 @@ from mcp_servers.gssi.ingest import normalize, read_sources
 from modules.nutrition import caffeine, fueling, fueling_foods
 from tests.test_gssi_index import SOURCES
 
+
+def plain(text: str) -> str:
+    """The plan without its "How it was worked out" line (tested on its own)."""
+    return "\n".join(line for line in text.splitlines() if not line.startswith(fueling.WORKED))
+
 MON = date(2026, 11, 9)
 SAT = date(2026, 11, 14)
 
@@ -36,7 +41,7 @@ def test_a_long_saturday_run_with_a_known_weight():
     assert a["recovery_g_per_hour"] == [70, 85]
     lines = result["text"].splitlines()
     assert lines[0] == "🏃 Long run Sat Nov 14 · about 110 min (your longest run in the last 4 weeks)"
-    assert lines[1] == ("Fri: carbs 7–12 g/kg → 490–840 g over the day, more for a longer run; lately about 180 g a "
+    assert lines[1] == ("Fri: carbs about 490–840 g for you over the day, more for a longer run; lately about 180 g a "
                         "day (5 days logged).")
     assert "no weather data" in result["text"] and not result["per_kg"]
 
@@ -90,7 +95,9 @@ def test_carbs_during_by_run_length():
 def test_recovery_carbs_after_a_hard_session_for_a_second_one_that_day():
     result = fueling.plan(110, "x", 70, ["after"], None, MON)
     assert result["amounts"]["recovery_g_per_hour"] == [70, 85]
-    assert result["text"].endswith("Carbs 1–1.2 g/kg an hour → 70–85 g an hour for the first 4 h.")
+    assert plain(result["text"]).endswith("Carbs about 70–85 g an hour for you for the first 4 h.")
+    assert result["text"].splitlines()[-1] == ("How it was worked out: the ranges per kg of body weight: carbs after, "
+                                               "when training again 1–1.2 g/kg an hour, for your 154 lb.")
 
 
 def test_a_race_of_90_minutes_or_more_is_carb_loading():
@@ -104,8 +111,8 @@ def test_a_race_of_90_minutes_or_more_is_carb_loading():
 def test_only_the_parts_asked_for():
     caffeine = fueling.plan(40, "x", 70, ["caffeine"], None, MON)
     assert caffeine["amounts"] == {"caffeine_mg": [105, 210], "caffeine_minutes_before": 60, "caffeine_for_you_mg": 110}
-    assert caffeine["text"] == ("Caffeine, if you use it: about 110 mg for you today, about 60 min before the run (or "
-                                "late in a long one). Start low (1.5–3 mg/kg → 105–210 mg); more doesn't help. Try it "
+    assert plain(caffeine["text"]) == ("Caffeine, if you use it: about 110 mg for you today, about 60 min before the run (or "
+                                "late in a long one). Start low (about 105–210 mg for you); more doesn't help. Try it "
                                 "in training first.")
     assert "about 100 mg for you today" in fueling.plan(40, "x", None, ["caffeine"], None, MON)["text"]
     fluids = fueling.plan(62, "6.2 mi at your usual 9:59 per mile", 70, ["fluids"], None, MON, distance_km=10)
@@ -149,12 +156,12 @@ def test_the_dose_for_them_never_rounds_below_the_range():
 
 def test_caffeine_so_far_and_their_bedtime_change_the_line():
     assert "about 110 mg for you today (with the 80 mg you've had today)" in caffeine_text(so_far_mg=80)
-    assert caffeine_text(so_far_mg=350) == "Caffeine: skip more today: you've had about 350 mg already."
-    assert caffeine_text(hours_to_bed=4) == ("Caffeine: skip it today: your bedtime (11:30pm) is about 4 h away, "
+    assert plain(caffeine_text(so_far_mg=350)) == "Caffeine: skip more today: you've had about 350 mg already."
+    assert plain(caffeine_text(hours_to_bed=4)) == ("Caffeine: skip it today: your bedtime (11:30pm) is about 4 h away, "
                                              "and caffeine this late can cut into your sleep.")
     later = fueling.plan(40, "x", 70, ["caffeine"], SAT, MON, caffeine_day={"today": False, "so_far_mg": 300,
                                                                             "hours_to_bed": None, "bedtime": BED})
-    assert "about 110 mg for you on Sat," in later["text"] and later["text"].endswith(
+    assert "about 110 mg for you on Sat," in later["text"] and plain(later["text"]).endswith(
         "Keep it at least 6 h before your 11:30pm bedtime.")       # another day: today's caffeine doesn't count
 
 
@@ -230,9 +237,9 @@ def test_a_short_saturday_run_names_real_foods_and_timing_and_no_carb_loading():
     assert any(line.startswith("After: 20–25 g protein (2 eggs or Greek yogurt works), with carbs") for line in lines)
     assert result["carb_load"] is False
     long = fueling.plan(100, "x", 70, ["day_before"], SAT, MON, foods=foods)
-    assert long["text"].endswith("; at dinner, your usual dal + rice.") and long["carb_load"] is True
+    assert plain(long["text"]).endswith("; at dinner, your usual dal + rice.") and long["carb_load"] is True
 
 
 def test_todays_caffeine_line_says_the_latest_time_from_their_bedtime():
     """G-2/G-4 (2026-12-02): the personal fact the plan lacked: how late caffeine can be today, from their bedtime."""
-    assert caffeine_text().endswith("Today, no later than 5:30pm (6 h before your 11:30pm bedtime).")
+    assert plain(caffeine_text()).endswith("Today, no later than 5:30pm (6 h before your 11:30pm bedtime).")

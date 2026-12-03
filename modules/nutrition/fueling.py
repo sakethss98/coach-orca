@@ -31,6 +31,7 @@ ASK_WEIGHT = "Tell me your weight and I'll turn these into grams."
 ASK_TIME = ("🏃 Run of {distance} · I don't know your usual pace yet (no run with a usable pace in your data). "
             "Roughly how long will it take you? Then I'll work out what you need.")
 WEIGHT_NOTE = "(using {weight} {source}; tell me if that's off)"
+WORKED = "How it was worked out"
 FROM_WEIGHT = ("day_before_g", "before_g", "max_loss_kg", "caffeine_mg", "recovery_g_per_hour")   # amounts × kg
 MIN_RECENT_DAYS_LOGGED = 2
 
@@ -110,8 +111,16 @@ def plan(minutes: int, how: str, weight_kg: float | None, parts: list[str] | Non
         when = f" {run_day:%a %b} {run_day.day}" if run_day else ""
         lines.append(f"🏃 {what}{when} · about {minutes} min ({how})")
 
-    def per(g_per_kg, grams_):
-        return f"{_span(*g_per_kg)} g/kg → {_span(*grams_)} g" if grams_ else f"{_span(*g_per_kg)} g per kg"
+    worked = []        # (what, the source's per-kg range): the "how it was worked out" line at the end
+
+    def per(g_per_kg, grams_, what="carbs", unit="g", rate=""):
+        """The amount for them ("about 490–840 g for you") when we know their weight, else per lb; the source's
+        per-kg range goes to the "how it was worked out" line."""
+        worked.append((what, f"{_span(*g_per_kg)} {unit}/kg{rate}"))
+        if grams_:
+            return f"about {_span(*grams_)} {unit}{rate} for you"
+        per_lb = [round(x * units.KG_PER_LB, 1) for x in g_per_kg]
+        return f"{_span(*per_lb)} {unit} per lb{rate}"
 
     if "day_before" in parts:
         rule = pick(r["race_day_before" if race else "day_before"], minutes)
@@ -122,11 +131,11 @@ def plan(minutes: int, how: str, weight_kg: float | None, parts: list[str] | Non
         if loading:
             start = run_day - timedelta(days=2) if run_day else None
             label = f"{start:%a}–{run_day - timedelta(days=1):%a}" if run_day else "The 2 days before"
-            line = f"{label}: carb loading, {per(rule['g_per_kg'], grams_)} a day"
+            line = f"{label}: carb loading, {per(rule['g_per_kg'], grams_, 'carb loading')} a day"
         else:
             label = f"{run_day - timedelta(days=1):%a}" if run_day else "The day before"
             if rule["g_per_kg"]:
-                line = f"{label}: carbs {per(rule['g_per_kg'], grams_)} over the day, {rule['note']}"
+                line = f"{label}: carbs {per(rule['g_per_kg'], grams_, 'carbs the day before')} over the day, {rule['note']}"
                 if foods:
                     line += f"; at dinner, {fueling_foods.phrase(foods['dinner'])}"
             elif foods:          # no extra carbs: a real dinner, and why nothing more is needed
@@ -146,7 +155,7 @@ def plan(minutes: int, how: str, weight_kg: float | None, parts: list[str] | Non
             grams_ = _grams(rule["g_per_kg"], kg)
             amounts["before_g"] = grams_
             lines.append(f"{day + ', ' if day else ''}{_span(*rule['hours'])} h before: carbs "
-                         f"{per(rule['g_per_kg'], grams_)}, less the closer to the start; easy on fat and fiber"
+                         f"{per(rule['g_per_kg'], grams_, 'carbs before')}, less the closer to the start; easy on fat and fiber"
                          + (f" ({fueling_foods.phrase(foods['snack'])} works)" if foods else "") + ".")
         else:
             amounts["before_g"] = None
@@ -180,7 +189,7 @@ def plan(minutes: int, how: str, weight_kg: float | None, parts: list[str] | Non
             loss = f"{pct}% of your weight ({units.lb(kg * pct / 100):.1f} lb)" if kg else f"{pct}% of your body weight"
             amounts["max_loss_kg"] = round(kg * pct / 100, 1) if kg else None
             line = (f"Drink: plan it, so you lose under {loss} and never gain weight (weigh yourself before and "
-                    "after to learn your sweat loss: 1 kg is about 1 L)")
+                    "after to learn your sweat loss: 1 lb is about 16 fl oz)")
         if sodium["mmol_per_liter"]:
             sources["sodium"] = r["sources"][sodium["source"]]
             mg = [n * SODIUM_MG_PER_MMOL for n in sodium["mmol_per_liter"]]
@@ -195,8 +204,8 @@ def plan(minutes: int, how: str, weight_kg: float | None, parts: list[str] | Non
         sources["caffeine"] = r["sources"][rule["source"]]
         mg = _grams(rule["mg_per_kg"], kg, 5)
         amounts["caffeine_mg"] = mg
-        span = (f"{_span(*rule['mg_per_kg'])} mg/kg → {_span(*mg)} mg" if mg
-                else f"about {_span(*rule['mg_fixed'])} mg, {_span(*rule['mg_per_kg'])} mg/kg")
+        span = (per(rule["mg_per_kg"], mg, "caffeine", "mg") if mg
+                else f"about {_span(*rule['mg_fixed'])} mg, {per(rule['mg_per_kg'], None, 'caffeine', 'mg')}")
         sources["caffeine_timing"] = r["sources"][rule["timing_source"]]
         amounts["caffeine_minutes_before"] = rule["minutes_before"]
         day = caffeine_day or {}
@@ -231,12 +240,15 @@ def plan(minutes: int, how: str, weight_kg: float | None, parts: list[str] | Non
         sources["recovery"] = r["sources"][fast["source"]]
         per_hour = [_round(fast["g_per_kg_per_hour"][0] * kg, 5), _round(fast["g_per_kg_per_hour"][1] * kg, 5)] if kg else None
         amounts["recovery_g_per_hour"] = per_hour
-        rate = (f"{_span(*fast['g_per_kg_per_hour'])} g/kg an hour → {_span(*per_hour)} g an hour" if per_hour
-                else f"{_span(*fast['g_per_kg_per_hour'])} g per kg an hour")
+        rate = per(fast["g_per_kg_per_hour"], per_hour, "carbs after, when training again", "g", " an hour")
         food = f" ({fueling_foods.phrase(foods['after'])} works)" if foods else ""
         lines.append(f"After: {_span(*rule['protein_g'])} g protein{food}, with carbs, at your next meal or snack. Training "
                      f"hard again later that day? Carbs {rate} for the first {fast['hours']} h.")
 
+    if worked:
+        lines.append(WORKED + ": the ranges per kg of body weight: "
+                     + "; ".join(f"{what} {rng}" for what, rng in dict.fromkeys(worked))
+                     + (f", for your {units.weight(kg)}." if kg else "."))
     if kg is None and ask_weight:
         lines.append(ASK_WEIGHT)
     if kg and weight_from and any(amounts.get(name) for name in FROM_WEIGHT):

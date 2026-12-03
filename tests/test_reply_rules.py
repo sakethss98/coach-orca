@@ -218,14 +218,12 @@ def test_next_to_a_plan_at_most_two_sentences_without_recap_amounts_offers_or_ta
 # The real Saturday plan for a 2:30 half (fueling.plan, 70 kg): its own line beside it has no numbers at all.
 HALF_PLAN = """\
 🏃 Race of 13.1 mi Sat Nov 14 · about 150 min (as you said)
-Thu–Fri: carb loading, 10–12 g/kg → 700–840 g a day; lately about 180 g a day (5 days logged).
-Sat, 1–4 h before: carbs 1–4 g/kg → 70–280 g, less the closer to the start; easy on fat and fiber.
+Thu–Fri: carb loading, about 700–840 g for you a day; lately about 180 g a day (5 days logged).
+Sat, 1–4 h before: carbs about 70–280 g for you, less the closer to the start; easy on fat and fiber.
 During: 30–60 g carbs an hour → 75–150 g in all.
-Drink: plan it, so you lose under 2% of your weight (3.1 lb) and never gain weight (weigh yourself before and \
-after to learn your sweat loss: 1 kg is about 1 L), with 460–920 mg sodium per liter. I have no weather data: \
-drink more on a hot day.
-After: 20–25 g protein, with carbs, at your next meal or snack. Training hard again later that day? Carbs \
-1–1.2 g/kg an hour → 70–85 g an hour for the first 4 h."""
+Drink: plan it, so you lose under 2% of your weight (3.1 lb) and never gain weight (weigh yourself before and after to learn your sweat loss: 1 lb is about 16 fl oz), with 460–920 mg sodium per liter. I have no weather data: drink more on a hot day.
+After: 20–25 g protein, with carbs, at your next meal or snack. Training hard again later that day? Carbs about 70–85 g an hour for you for the first 4 h.
+How it was worked out: the ranges per kg of body weight: carb loading 10–12 g/kg; carbs before 1–4 g/kg; carbs after, when training again 1–1.2 g/kg an hour, for your 154 lb."""
 
 
 def test_next_to_a_plan_the_own_line_has_no_numbers():
@@ -257,7 +255,7 @@ def test_logged_as_an_opener_only_when_something_was_logged():
 
 def test_a_fueling_answer_keeps_only_amounts_a_tool_returned():
     from core.reply_rules import amounts_from
-    tools = "After: 20–25 g protein, with carbs. Carbs 1–1.2 g/kg an hour → 60–75 g an hour."
+    tools = "After: 20–25 g protein, with carbs. Carbs about 60–75 g an hour for you."
     text = "Aim for 20-25 g protein after. That's ~62–74 g/h (~250–300 g total). Go easy."
     assert amounts_from(text, tools) == "Aim for 20-25 g protein after. Go easy."
 

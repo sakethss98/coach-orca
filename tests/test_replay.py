@@ -1865,7 +1865,7 @@ def test_m4_12_coffee_before_a_run_is_timed_and_sized_for_their_weight(coach, us
         call("search_gssi", query="caffeine timing before exercise", k=3), call("fueling_plan", parts=["caffeine"]),
         say(f"A modest dose about an hour before helps many people. {GSSI_URLS['caffeine']}")])        # pasted url
     assert reply.startswith("Caffeine, if you use it: about 110 mg for you today, about 60 min before the run (or "
-                            "late in a long one). Start low (1.5–3 mg/kg → 105–210 mg)")      # 69.9 kg, rounded up (H-6)
+                            "late in a long one). Start low (about 105–210 mg for you)")      # 69.9 kg, rounded up (H-6)
     assert reply.count("(using 154 lb from your Oura profile; tell me if that's off)") == 1    # said where, once
     assert "helps many people." in reply and "Source [" not in reply and "gssiweb.org/en/sports-science-exchange/" \
         "article/caffeine-and-exercise" not in reply.split("Amounts:")[0]          # the pasted url: gone, no marker
@@ -1905,16 +1905,16 @@ def test_m4_14_no_weight_means_per_kg_one_question_then_grams(coach, user, chat_
     patch_oura()["personal_info"]["weight"] = None
     chat = Chat(coach, user, chat_model)
     first = chat.send(LONG_RUN_QUESTION, 9, 0, [call("fueling_plan", day_text="Saturday"), say("Fuel up Friday.")])
-    assert "1–1.2 g per kg an hour" in first and "Tell me your weight" in first
+    assert "0.5 g per lb an hour" in first and "Tell me your weight" in first
     again = chat.send("And for Sunday instead?", 9, 2, [call("fueling_plan", day_text="Sunday"), say("")])
-    assert "g per kg" in again and "Tell me your weight" not in again                 # asked once only
+    assert "g per lb" in again and "Tell me your weight" not in again                 # asked once only
     saved = chat.send("I'm 62 kg", 9, 5, [call("save_body_weight", weight=62, unit="kg"),
                                           say("Saved 62 kg. That's 1–4 g/kg → 62–248 g.")])   # its own math: dropped
     assert memory.body_weight(user) == 62 and "\n\nWeight saved: 137 lb.\nAmounts: GSSI" in saved   # by code
     assert chat_model.tool_choices[-2:] == ["save_body_weight", None]   # code made it call the tool first (no math)
-    assert "1–1.2 g/kg an hour → 60–75 g an hour" in saved and "62–248" not in saved          # redone by code
+    assert "about 60–75 g an hour for you" in saved and "62–248" not in saved          # redone by code
     grams = chat.send(LONG_RUN_QUESTION, 9, 8, [call("fueling_plan", day_text="Saturday"), say("")])
-    assert "1–1.2 g/kg an hour → 60–75 g an hour" in grams
+    assert "about 60–75 g an hour for you" in grams
     assert "using 137 lb" not in saved + grams                     # they just told us: no "(using 62 kg …)" note
 
 
@@ -1927,7 +1927,7 @@ def test_m4_14_a_weight_answer_routed_elsewhere_still_saves_it_and_code_does_the
     monkeypatch.setattr(classifier, "classify", lambda *a, **k: {"categories": ["memory"], "reason": "misrouted"})
     saved = chat.send("I'm 62 kg", 9, 2, [call("save_body_weight", weight=62, unit="kg"), say("Saved 62 kg.")])
     assert memory.body_weight(user) == 62 and chat_model.tool_choices[-2] == "save_body_weight"
-    assert "1–1.2 g/kg an hour → 60–75 g an hour" in saved                     # redone by code, not the model
+    assert "about 60–75 g an hour for you" in saved                     # redone by code, not the model
 
 
 def test_m4_14_a_saved_weight_the_reply_doesnt_mention_is_confirmed_by_code(coach, user, chat_model, patch_oura):
