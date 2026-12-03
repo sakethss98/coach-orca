@@ -241,7 +241,7 @@ def test_the_admin_can_run_onboarding_again_for_one_person(coach, user):
 
 
 
-def test_devices_are_picked_several_at_once_and_apple_watch_brings_its_token(coach):
+def test_devices_are_picked_several_at_once_and_apple_watch_brings_its_token(coach, monkeypatch):
     person, reply = newcomer(coach)
     for text in ("Get stronger", "just give me the plan", "60614"):
         reply = coach.handle_text(person, text, at(9, 1))
@@ -262,8 +262,12 @@ def test_devices_are_picked_several_at_once_and_apple_watch_brings_its_token(coa
     assert first.text.startswith("Picked: Oura.")
     second = coach.handle_text(person, "Apple Watch", at(9, 6))
     assert second.text.startswith("Picked: Oura, Apple Watch.")
+    from core import public
+    monkeypatch.setattr(public, "settings", lambda: {"base_url": "https://coach.example.org", "serves": "all"})
     done = coach.handle_text(person, "Done", at(9, 7))
-    assert done.text.startswith("Your shortcut token") and "Setup guide: " in done.text and "/guide/apple" in done.text
+    assert done.text.startswith("Your shortcut token")
+    assert "Shortcut address: https://coach.example.org/ingest/apple" in done.text
+    assert "Setup guide: https://coach.example.org/guide/apple" in done.text
     person = users.get(person.id)
     assert person.goals()["devices"] == ["oura", "apple_watch"] and person.wearable == "oura"
 

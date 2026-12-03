@@ -4,8 +4,11 @@
 
 - Telegram: polling when PUBLIC_URL is not set (your Mac), a webhook at PUBLIC_URL/webhooks/telegram when it is
   (the host; Telegram checks TELEGRAM_WEBHOOK_SECRET on every call).
-- A small HTTP app (Starlette on uvicorn, PORT, default 8080): /healthz and the Telegram webhook. Wearable
-  ingest and sign-in callbacks join it in Parts C and D.
+- A small HTTP app (Starlette on uvicorn, PORT, default 8080): /healthz, the Telegram webhook, POST /ingest/apple
+  and /guide/apple. A second listener on 127.0.0.1 (config/public.yaml ingest_only_port, 8081) serves POST
+  /ingest/apple and nothing else: the Mac's Cloudflare quick tunnel points there.
+- The 15-min coach-day job logs one line per run ("coach day: N people checked; sent …") and /status shows its
+  last run.
 - An AsyncIOScheduler on the same loop: the nightly backup and the weekly checkpoint prune. Jobs that message
   someone go through Coach.handle_event, so the message lands in their chat session.
 - The GSSI and USDA MCP servers start with the process.
@@ -36,7 +39,7 @@ from telegram import Update
 
 from channels import telegram as tg
 from channels.base import address_of
-from core import alerts, apple, daily, db, maintenance, mcp_tools, nudges, post_workout, status, users
+from core import alerts, apple, daily, db, maintenance, mcp_tools, nudges, post_workout, public, status, users
 from core.coach import Coach
 from core.config import CHECKPOINT_DB_PATH, DEMO_CHECKPOINT_DB_PATH, DEMO_DB_PATH, env, env_optional
 
@@ -65,12 +68,6 @@ def web_app(application, webhook_secret: str | None, started: datetime, apple_in
         await application.update_queue.put(Update.de_json(await request.json(), application.bot))
         return Response(status_code=200)
 
-    async def ingest_apple(request: Request) -> Response:
-        if apple_ingest is None:
-            return Response(status_code=404)
-        code, body = await apple_ingest(request.headers.get("Authorization"), await request.body())
-        return JSONResponse(body, status_code=code)
-
     async def apple_guide(request: Request) -> Response:
         """The Apple Watch tester guide (docs/apple_watch_setup.md), as plain text."""
         guide = Path(__file__).parent / "docs" / "apple_watch_setup.md"
@@ -78,8 +75,22 @@ def web_app(application, webhook_secret: str | None, started: datetime, apple_in
 
     return Starlette(routes=[Route("/healthz", healthz), Route("/webhooks/telegram", telegram_webhook,
                                                                methods=["POST"]),
-                             Route("/ingest/apple", ingest_apple, methods=["POST"]),
-                             Route("/guide/apple", apple_guide)])
+                             ingest_route(apple_ingest), Route("/guide/apple", apple_guide)])
+
+
+def ingest_route(apple_ingest) -> Route:
+    async def ingest_apple(request: Request) -> Response:
+        if apple_ingest is None:
+            return Response(status_code=404)
+        code, body = await apple_ingest(request.headers.get("Authorization"), await request.body())
+        return JSONResponse(body, status_code=code)
+    return Route(public.INGEST_PATH, ingest_apple, methods=["POST"])
+
+
+def ingest_only_app(apple_ingest) -> Starlette:
+    """What the Mac's Cloudflare tunnel points at: POST /ingest/apple and nothing else (every other path is a 404, so
+    no admin route, webhook or health check is reachable through the tunnel)."""
+    return Starlette(routes=[ingest_route(apple_ingest)])
 
 
 def apple_ingest(coach, channel, loop, use_fixtures: bool):
@@ -125,8 +136,10 @@ def apple_ingest(coach, channel, loop, use_fixtures: bool):
 
 
 def coach_day(coach, channel, loop, use_fixtures: bool) -> None:
-    """Every 15 min: for each person, what's due in their day (core/daily.py), each through the limits."""
-    for user_id in db.all_user_ids():
+    """Every 15 min: for each person, what's due in their day (core/daily.py), each through the limits. Logs one line
+    per run and records it for /status, so you can see the job is alive."""
+    ids, sent = db.all_user_ids(), []
+    for user_id in ids:
         user = users.get(user_id)
         address = address_of(user, channel.name)
         if not address:
@@ -137,10 +150,12 @@ def coach_day(coach, channel, loop, use_fixtures: bool) -> None:
             sent.result(timeout=30)
             coach.handle_event(user, reply.text, datetime.now(user.tz))
         try:
-            daily.tick(user, datetime.now(user.tz), deliver, use_fixtures)
+            sent += [f"user {user_id} {kind}" for kind in daily.tick(user, datetime.now(user.tz), deliver, use_fixtures)]
         except Exception as e:                  # one person's failure never stops the others
             log.error("coach day failed for user %d (%s)", user_id, type(e).__name__)
             alerts.exception(e, f"the coach day for user {user_id}")
+    db.set_meta("coach_day_last", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    log.info("coach day: %d people checked; sent %s", len(ids), ", ".join(sent) or "nothing")
 
 
 def schedule(scheduler: AsyncIOScheduler, checkpoints, day_job=None) -> None:
@@ -217,16 +232,25 @@ async def serve(use_fixtures: bool) -> None:
                                                 apple_ingest(coach, channel, loop, use_fixtures)), host=host,
                                         port=int(env_optional("PORT") or 8080), log_level="warning"))
     web.install_signal_handlers = lambda: None          # we handle SIGTERM / SIGINT below
+    # The Mac's tunnel target: only POST /ingest/apple, on 127.0.0.1 (config/public.yaml ingest_only_port).
+    ingest_web = uvicorn.Server(uvicorn.Config(ingest_only_app(apple_ingest(coach, channel, loop, use_fixtures)),
+                                               host="127.0.0.1", port=public.ingest_only_port(), log_level="warning"))
+    ingest_web.install_signal_handlers = lambda: None
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     web_task = asyncio.create_task(web.serve())
+    ingest_task = asyncio.create_task(ingest_web.serve())
+    log.info("listening: 127.0.0.1:%d (ingest only, for a tunnel); %s:%d (everything); shortcuts send to %s",
+             public.ingest_only_port(), host, int(env_optional("PORT") or 8080), public.ingest_url() or
+             "nowhere yet (set base_url in config/public.yaml)")
     try:
         await stop.wait()
     finally:
         log.info("stopping")
-        web.should_exit = True
+        web.should_exit = ingest_web.should_exit = True
         await web_task
+        await ingest_task
         scheduler.shutdown(wait=False)
         if application.updater and application.updater.running:
             await application.updater.stop()

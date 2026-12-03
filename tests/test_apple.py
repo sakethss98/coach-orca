@@ -234,3 +234,45 @@ def test_the_endpoint_logs_without_health_values_and_sends_the_message_once(user
         details = " ".join(r["detail"] or "" for r in conn.execute("SELECT detail FROM ingest_log"))
     assert "152" not in details and "kcal" not in details and "bpm" not in details      # counts only
     loop.call_soon_threadsafe(loop.stop)
+
+
+# --- the Mac's tunnel: only POST /ingest/apple; the address in config/public.yaml ----------------------------------
+
+def test_the_tunnel_listener_serves_only_the_ingest_route(user, coach):
+    from starlette.testclient import TestClient
+    from server import apple_ingest, ingest_only_app
+
+    class Channel:
+        name = "telegram"
+
+        async def send(self, address, text, buttons=None):
+            pass
+
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    client = TestClient(ingest_only_app(apple_ingest(coach, Channel(), loop, True)))
+    for method, path in [("get", "/healthz"), ("post", "/webhooks/telegram"), ("get", "/guide/apple"),
+                         ("get", "/status"), ("get", "/"), ("get", "/ingest/apple")]:
+        assert getattr(client, method)(path).status_code in (404, 405), path
+    assert client.post("/ingest/apple", headers={"Authorization": "Bearer wrong"}, content=b"{}").status_code == 401
+    w = person("828", ["apple_watch"])
+    token = apple.token_for(w, at(9))
+    ok = client.post("/ingest/apple", headers={"Authorization": f"Bearer {token}"}, json={"kind": "ping"})
+    assert ok.status_code == 200 and ok.json() == {"status": "ok", "detail": "token works"}
+    with db.connect() as conn:
+        logged = [tuple(r) for r in conn.execute("SELECT user_id, kind, status FROM ingest_log ORDER BY id")]
+    assert logged[-2:] == [(None, None, "refused"), (w.id, "ping", "ok")]
+    assert db.health_day(w.id, at(9).date(), "apple_watch") is None              # a ping saves nothing
+    loop.call_soon_threadsafe(loop.stop)
+
+
+def test_the_token_reply_names_the_address_from_config(user, monkeypatch):
+    from core import public
+    w = person("829", ["apple_watch"])
+    monkeypatch.setattr(public, "settings", lambda: {"base_url": "https://some-words.trycloudflare.com/",
+                                                     "serves": "ingest"})
+    text = commands.token_reply(w, "", at(9)).text
+    assert text.splitlines()[-1] == "Shortcut address: https://some-words.trycloudflare.com/ingest/apple"
+    assert public.guide_url() is None              # the tunnel doesn't serve the guide: no broken link
+    monkeypatch.setattr(public, "settings", lambda: {"base_url": "", "serves": "ingest"})
+    assert commands.token_reply(w, "", at(9)).text.splitlines()[-1] == commands.NO_ADDRESS

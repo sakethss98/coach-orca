@@ -13,13 +13,15 @@ you can stop by deleting them. `/delete` in the chat removes everything the coac
 [screenshot: the device question with Apple Watch picked]
 
 ## 2. Get your token
-The coach sends your token right after you pick Apple Watch. You can also send **/token** any time. Keep it private:
+The coach sends your token and the shortcut address right after you pick Apple Watch. You can also send **/token**
+any time. Keep it private:
 it lets your shortcuts send your data. If it ever leaks, tap **[New token]** and the old one stops working at once.
 
 [screenshot: /token reply with the New token button]
 
 ## 3. Add the five shortcuts
-Tap each iCloud link, then **Add Shortcut**. When a shortcut asks for your token, paste it.
+Tap each iCloud link, then **Add Shortcut**. When a shortcut asks for your token and the address, paste the ones
+/token showed you.
 
 | Shortcut | What it sends |
 |---|---|

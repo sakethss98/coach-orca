@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from connectors import apple as adapter
 from core import crypto, db
 
-KINDS = ("morning", "workout_ended")
+KINDS = ("morning", "workout_ended", "ping")      # ping: checks the token and the address; saves nothing
 log = logging.getLogger(__name__)
 
 
@@ -60,11 +60,14 @@ def _payload_hash(payload: dict) -> str:
 
 
 def ingest(user, payload, now: datetime, use_fixtures: bool = False) -> dict:
-    """{"status": saved | duplicate | refused, "kind", "detail", "last_night" (morning), "workout" (workout_ended)}.
+    """{"status": saved | duplicate | refused | ok (a ping), "kind", "detail", "last_night" (morning), "workout" (workout_ended)}.
     Logged either way, without health values."""
     if not isinstance(payload, dict) or payload.get("kind") not in KINDS:
         db.log_ingest(user.id, None, None, "refused", "not a morning or workout_ended payload", now)
         return {"status": "refused", "detail": "not a morning or workout_ended payload"}
+    if payload["kind"] == "ping":
+        db.log_ingest(user.id, "ping", None, "ok", "token works", now)
+        return {"status": "ok", "kind": "ping", "detail": "token works"}
     kind, digest = payload["kind"], _payload_hash(payload)
     if db.ingest_seen(user.id, kind, digest):
         db.log_ingest(user.id, kind, digest, "duplicate", "the same payload again", now)

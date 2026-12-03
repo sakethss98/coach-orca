@@ -227,6 +227,9 @@ def test_status_lists_uptime_syncs_backup_jobs_and_mcp(temp_db):
     assert text.splitlines()[0] == "Up 2d 3h 0m."
     assert "- user 1 oura: 20 min ago" in text and "Last backup: 8 h ago, off the host." in text
     assert "- nightly backup: Sat 03:00 UTC" in text and text.endswith("MCP: gssi up, usda down.")
+    assert "Coach day (every 15 min): hasn't run yet." in text
+    db.set_meta("coach_day_last", (now - timedelta(minutes=7)).isoformat())
+    assert "Coach day (every 15 min): last ran 7 min ago." in status.build(now, [], now, {})
     for secret in ("a", "r"):
         assert f" {secret} " not in text
 

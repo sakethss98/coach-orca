@@ -398,6 +398,30 @@ python scripts/check_models.py       # one call per configured model
 langgraph dev                        # LangGraph Studio on fixtures
 ```
 
+### Live on the Mac, with a Cloudflare quick tunnel (before the host)
+
+The Mac runs everything; only the Apple shortcuts need to reach it from outside, so only `POST /ingest/apple` is
+exposed. `server.py` opens a second listener on `127.0.0.1:8081` (`config/public.yaml` `ingest_only_port`) with that
+one route; the tunnel points there. `/healthz`, the guide and everything else stay on `127.0.0.1:8080`. Telegram
+polls (no `PUBLIC_URL`), so nothing Telegram-side goes through the tunnel. `/status` is a Telegram command for the
+admin only, never an HTTP route.
+
+1. Back up and migrate: `cp oura_coach.db "oura_coach.manual-$(date +%Y%m%d-%H%M%S).db"`, then
+   `.venv/bin/python -c "from core import db; db.init_db()"` (a migration step makes its own backup first and prints
+   its path).
+2. Start, kept awake (plugged in, lid open; `-s` holds off sleep on power, `-i` idle sleep; the screen may sleep):
+   `caffeinate -i -s .venv/bin/python server.py`. Look for "server started (live; Telegram polling; MCP gssi up,
+   usda up)" and "listening: 127.0.0.1:8081 (ingest only…)".
+3. Tunnel, in a second terminal (cloudflared from its GitHub release; no account):
+   `caffeinate -i -s ~/bin/cloudflared tunnel --url http://127.0.0.1:8081`. It prints
+   `https://<words>.trycloudflare.com`. Put that in `config/public.yaml` `base_url` (read on every use, no restart).
+   A new cloudflared run = a new URL = that one line again, and the shortcuts' address again (`/token` shows it).
+4. Check: `/status` from the admin chat ("Coach day (every 15 min): last ran N min ago"); the terminal logs
+   "coach day: N people checked; sent …" every 15 minutes; `python scripts/show_log.py` prints nudge_log (sent,
+   held, dropped, with reasons) and ingest_log (saved, duplicate, refused, ping; counts only).
+5. `curl -s -X POST <base_url>/ingest/apple -H "Authorization: Bearer <token>" -d '{"kind":"ping"}'` →
+   `{"status": "ok", "detail": "token works"}` (logged, saves nothing); a wrong token → 401.
+
 ## Host setup
 
 One process (`server.py`) on a small host with a persistent disk and a public HTTPS URL. It holds the
@@ -591,6 +615,7 @@ Every value is a string; every sample is `{start, end, value, source}`, newest f
 {"kind": "morning", "sent_at": "...", "sleep": [...], "hrv": [...], "resting_hr": [...], "steps": [...]}
 {"kind": "workout_ended", "workout_type": "run|strength|hiit|other", "sent_at": "...",
  "exercise_minutes": [...], "heart_rate": [...], "active_energy": [...], "distance": [...]}
+{"kind": "ping"}      checks the token and the address: 200 {"status": "ok"}, logged, saves nothing
 ```
 
 The adapter (`connectors/apple.py`) turns them into the neutral rows (`health_days`, `device_workouts`); nothing after it

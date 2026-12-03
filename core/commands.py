@@ -22,6 +22,15 @@ MENU = [("today", "your day so far"), ("plan", "today's workout"), ("goals", "yo
 COMMANDS = {name for name, _ in MENU} | {"start", "connect", "token"}
 TOKEN_TEXT = ("Your shortcut token (keep it private: it lets your shortcut send your health data):\n{token}\n"
               "Paste it into the shortcut's Authorization field as: Bearer {token}")
+SEND_TO = "Shortcut address: {url}"
+NO_ADDRESS = "The shortcut address isn't ready yet. I'll send it soon."
+
+
+def token_text(token: str) -> str:
+    """The token, how to paste it, and the address the shortcuts send to (config/public.yaml)."""
+    from core import public
+    url = public.ingest_url()
+    return TOKEN_TEXT.format(token=token) + "\n" + (SEND_TO.format(url=url) if url else NO_ADDRESS)
 NEW_TOKEN = Button("New token", "/token new")
 UNKNOWN = "I don't have /{command}. Here's what I do have:"
 NON_TEXT = "I can read text and voice notes. Can you type it or send a voice note?"
@@ -184,4 +193,4 @@ def token_reply(user, args: str, now: datetime) -> Reply:
     """/token: their Apple Watch shortcut token; "/token new" (the button) replaces it, and the old one stops working."""
     from core import apple
     token = apple.new_token(user, now) if args.strip().lower() == "new" else apple.token_for(user, now)
-    return Reply(TOKEN_TEXT.format(token=token), (NEW_TOKEN,))
+    return Reply(token_text(token), (NEW_TOKEN,))

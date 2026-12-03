@@ -347,14 +347,15 @@ def _multi(user, step: dict, text: str, now: datetime) -> Reply | None:
     if "apple_watch" in chosen:
         from core import apple, commands
         token = apple.token_for(user, now)
-        extra = f"{commands.TOKEN_TEXT.format(token=token)}\nSetup guide: {apple_guide_url()}\n\n"
+        guide = apple_guide_url()
+        extra = commands.token_text(token) + (f"\nSetup guide: {guide}" if guide else "") + "\n\n"
     return ask(nxt, extra) if nxt else Reply(extra + summary(user, now).text, summary(user, now).buttons)
 
 
-def apple_guide_url() -> str:
-    from core.config import env_optional
-    from connectors.apple import settings as apple_settings
-    return (env_optional("PUBLIC_URL") or "").rstrip("/") + apple_settings()["guide_path"]
+def apple_guide_url() -> str | None:
+    """None where the address doesn't serve the guide (the Mac's ingest-only tunnel): no broken link is sent."""
+    from core import public
+    return public.guide_url()
 
 
 def question_now(user) -> Reply | None:

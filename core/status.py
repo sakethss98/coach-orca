@@ -46,6 +46,9 @@ def build(started: datetime, jobs: list[tuple[str, datetime | None]], now: datet
         lines.append(f"Last backup: {_ago(backup['created_at'], now)}, {where}.")
     else:
         lines.append("Last backup: none yet.")
+    last_day = db.get_meta("coach_day_last")
+    lines.append(f"Coach day (every 15 min): last ran {_ago(last_day, now)}." if last_day
+                 else "Coach day (every 15 min): hasn't run yet.")
     if jobs:
         lines.append("Next jobs:")
         lines += [f"- {name}: {when.astimezone(timezone.utc):%a %H:%M} UTC" if when else f"- {name}: paused"

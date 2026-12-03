@@ -1,0 +1,15 @@
+# The address phones reach. One line to change when it moves:
+#   Mac:  the Cloudflare quick tunnel URL cloudflared printed (https://<words>.trycloudflare.com). It changes every
+#         time cloudflared starts. The coach reads this file on every use, so editing it needs no restart.
+#   AWS:  https://<elastic-ip-with-dashes>.sslip.io (or your domain).
+# Empty: the shortcuts can't reach the coach yet (the /token reply says so).
+base_url: ""
+
+# What that address serves.
+#   ingest: POST /ingest/apple and nothing else (the Mac: the tunnel points at ingest_only_port, a listener with that
+#           one route; /healthz, the Telegram webhook and the guide stay on 127.0.0.1:8080).
+#   all:    the whole web app behind Caddy (AWS: /ingest/apple, /guide/apple, /healthz, the Telegram webhook).
+serves: ingest
+
+# The local port the Mac's tunnel points at (127.0.0.1 only).
+ingest_only_port: 8081
