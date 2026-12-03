@@ -1,0 +1,14 @@
+# Weather for their ZIP (core/weather.py): the US National Weather Service API (api.weather.gov). Free, no key,
+# "open data, free to use for any purpose" (checked 2026-12-02 on weather.gov/documentation/services-web-api). It asks
+# for a User-Agent naming the app, with a contact so they can reach us about a problem: never a tester's details.
+user_agent: "coach-beta (admin contact to be set)"
+timeout_s: 8
+cache_minutes: 60            # one fetch per ZIP per hour
+
+# What the weather means for a workout, decided in code (°F, mph, %). The model only words these.
+rules:
+  hot_feels_like_f: 85       # heat: drink a bit more before and during
+  very_hot_feels_like_f: 95  # very hot: an indoor option, or earlier/later in the day
+  cold_feels_like_f: 32      # cold: layers, a longer warm-up
+  rain_pct: 50               # likely rain: an indoor option
+  windy_mph: 20              # windy: start into the wind

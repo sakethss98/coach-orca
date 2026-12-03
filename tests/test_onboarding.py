@@ -177,3 +177,18 @@ def test_no_date_means_no_program_yet(coach):
         reply = coach.handle_text(person, text, at(9, n + 1))
     assert coach.handle_text(person, onboarding.LOOKS_RIGHT, at(9, 10)).text == onboarding.DONE_TEXT
     assert service.active(person) is None
+
+
+def test_the_zip_sets_their_time_zone(coach, monkeypatch):
+    import json
+    from pathlib import Path
+    from core import weather
+    data = Path(__file__).parent / "data" / "nws" / "points.json"
+    points = json.loads(data.read_text())
+    points["properties"]["timeZone"] = "America/Denver"
+    monkeypatch.setattr(weather, "_get", lambda url: points)
+    person, reply = newcomer(coach)
+    for text in ("Get stronger", "Some", "3", "30 min", "Gym"):
+        reply = coach.handle_text(person, text, at(9, 1))
+    coach.handle_text(person, "80202", at(9, 2))
+    assert users.get(person.id).tz.key == "America/Denver"

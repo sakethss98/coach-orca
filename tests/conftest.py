@@ -179,6 +179,18 @@ FAKE_SOURCES = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def no_weather_calls(request, monkeypatch):
+    """The weather service is "down" in tests unless a test serves saved responses (tests/test_weather.py's nws)."""
+    if request.node.get_closest_marker("live_llm"):
+        return
+    from core import weather
+
+    def down(url):
+        raise ConnectionError("no network in tests")
+    monkeypatch.setattr(weather, "_get", down)
+
+
 TEST_BEDTIME = "23:00"
 
 

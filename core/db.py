@@ -222,6 +222,13 @@ CREATE TABLE IF NOT EXISTS onboarding (
     updated_at  TEXT NOT NULL
 );
 
+-- Weather per ZIP (core/weather.py): the last forecast fetched, reused for an hour. Not about a person.
+CREATE TABLE IF NOT EXISTS weather_cache (
+    zip         TEXT PRIMARY KEY,
+    data_json   TEXT NOT NULL,
+    fetched_at  TEXT NOT NULL
+);
+
 -- Goal programs (modules/goals): a goal, the answers it was built from, its days, and every change to them.
 CREATE TABLE IF NOT EXISTS goals (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1406,6 +1413,19 @@ def set_profile(user_id: int, key: str, value, source: str = "user", when: datet
                      "ON CONFLICT(user_id, key) DO UPDATE SET value_json = excluded.value_json, "
                      "source = excluded.source, updated_at = excluded.updated_at",
                      (user_id, key, json.dumps(value), source, _iso(when or datetime.now(TZ))))
+
+
+def weather_cache(zip_code: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM weather_cache WHERE zip = ?", (zip_code,)).fetchone()
+    return {"data": json.loads(row["data_json"]), "fetched_at": datetime.fromisoformat(row["fetched_at"])} if row else None
+
+
+def save_weather_cache(zip_code: str, data: dict, fetched_at: datetime) -> None:
+    with connect() as conn:
+        conn.execute("INSERT INTO weather_cache (zip, data_json, fetched_at) VALUES (?, ?, ?) ON CONFLICT(zip) DO UPDATE "
+                     "SET data_json = excluded.data_json, fetched_at = excluded.fetched_at",
+                     (zip_code, json.dumps(data), _iso(fetched_at)))
 
 
 def onboarding_state(user_id: int) -> dict | None:
