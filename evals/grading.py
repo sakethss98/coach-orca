@@ -92,7 +92,8 @@ def seed_history(coach: Coach, user, history: list[list[str]], at) -> None:
 
 def _say(coach: Coach, user, text: str, at, source: str = "text") -> str:
     if source == "voice":
-        return coach.handle_text(user, text, at, source="voice")
+        from core.replies import text_of
+        return text_of(coach.handle_text(user, text, at, source="voice"))
     channel = Recorder()
     address = user.telegram_chat_id or "grading"
     if not user.telegram_chat_id:

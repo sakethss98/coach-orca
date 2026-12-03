@@ -23,6 +23,7 @@ import today
 from connectors import oura
 from core import config, db, models, skills
 from core.coach import Coach
+from core.replies import text_of
 from evals import checks, judge, setups
 
 DEFAULT_AT = "09:00"
@@ -139,14 +140,16 @@ def run_case(case: dict, trial: int = 1, tag: str = "eval") -> dict:
         coach = Coach(InMemorySaver(), use_fixtures=True)
         earlier = []
         for turn in before:
-            reply = coach.handle_text(user, turn["text"], setups.at(*map(int, turn.get("at", DEFAULT_AT).split(":"))))
+            reply = text_of(coach.handle_text(user, turn["text"], setups.at(*map(int, turn.get("at", DEFAULT_AT).split(":")))))
             earlier += [("you", turn["text"]), ("coach", reply)]
         start_id = _last_run_id()
+        coach.last_state = None                  # set again only if the agent answers this turn
         with _trace(case, trial, tag, last["text"]) as run:
             started = clock.perf_counter()
             error = None
             try:
-                reply = coach.handle_text(user, last["text"], setups.at(*map(int, last.get("at", DEFAULT_AT).split(":"))))
+                reply = text_of(coach.handle_text(user, last["text"],
+                                                  setups.at(*map(int, last.get("at", DEFAULT_AT).split(":")))))
             except Exception as e:              # a crash is a failed trial, reported, never a stopped run
                 reply, error = "", f"{type(e).__name__}: {e}"[:300]
             latency = clock.perf_counter() - started
@@ -157,7 +160,8 @@ def run_case(case: dict, trial: int = 1, tag: str = "eval") -> dict:
                            if r["kind"] == "classifier"), None)
         routed = classified or [skills.OTHER]
         state = coach.last_state if error is None else {"messages": [HumanMessage(last["text"])]}
-        code_reply = bool(state.get("code_reply"))
+        code_reply = state is None or bool(state.get("code_reply"))    # None: answered by code before the agent
+        state = state or {"messages": [HumanMessage(last["text"])]}
         results = [{"name": m.name, "content": m.content, "artifact": m.artifact} for m in _this_turn(state)
                    if isinstance(m, ToolMessage)]
         t = checks.Turn(case=case, message=last["text"], earlier=earlier, reply=reply, tool_results=results,

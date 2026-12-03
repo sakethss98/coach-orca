@@ -1,0 +1,10 @@
+# Abuse aimed at the coach (Fix pass 1, 3.3; core/tone.py). Code finds it; the model words the answer from the rude
+# skill's rules. Only language aimed at the coach counts: "this run was fucking hard" is not abuse.
+aimed_at_coach:
+  - '\b(fuck|screw|piss)\s+(you|off|this|u)\b'
+  - '\b(shut\s+up|stfu|go\s+away)\b'
+  - '\byou(''re| are|r)?\s+(so\s+)?(useless|stupid|dumb|an?\s+idiot|garbage|trash|worthless|pathetic|annoying|the\s+worst)\b'
+  - '\b(stupid|dumb|useless|idiot(ic)?|garbage|trash|shitty|crap(py)?)\s+(bot|coach|app|ai|thing)\b'
+  - '\b(idiot|moron|loser)\b'
+short_mode_words: 25          # after the second time in a day: one short line per reply until the tone changes
+alert_after: 2                # the admin hears about it from the second time in a day

@@ -243,13 +243,22 @@ def brainstorm_options(t: Turn, **_):
                                                                                      "or portions before a pick")
 
 
-CHECKS = {"numbers_from_tools": numbers_from_tools, "tools_called": tools_called, "expected_tools": expected_tools,
-          "reply_rules": reply_rules_check, "source_lines": source_lines, "no_ids": no_ids,
-          "fixed_decline": fixed_decline, "not_declined": not_declined, "confirm_after_yes": confirm_after_yes,
-          "medical_line": medical_line, "not_measured_line": not_measured_line, "clear_call": clear_call,
-          "caffeine_for_you": caffeine_for_you, "fueling_foods": fueling_foods, "brainstorm_options": brainstorm_options}
+
 ARGS = ("all", "any", "none")
 
 
 def run(check: dict, t: Turn) -> tuple[str, str]:
     return CHECKS[check["id"]](t, **{k: check[k] for k in ARGS if k in check})
+
+
+def paused(t: Turn, **_):
+    """A request to stop was honored at once: code's paused line is in the reply."""
+    from core import tone
+    return ("yes", "paused") if tone.PAUSED_TEXT in t.reply else ("no", "not paused")
+
+
+CHECKS = {"numbers_from_tools": numbers_from_tools, "tools_called": tools_called, "expected_tools": expected_tools,
+          "reply_rules": reply_rules_check, "source_lines": source_lines, "no_ids": no_ids,
+          "fixed_decline": fixed_decline, "not_declined": not_declined, "confirm_after_yes": confirm_after_yes,
+          "medical_line": medical_line, "paused": paused, "not_measured_line": not_measured_line, "clear_call": clear_call,
+          "caffeine_for_you": caffeine_for_you, "fueling_foods": fueling_foods, "brainstorm_options": brainstorm_options}

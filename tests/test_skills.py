@@ -27,7 +27,7 @@ Say you have no weather data yet, then give the hot-day and mild-day rule.
 def test_every_skill_file_is_valid_and_names_real_tools():
     found = skills.load()
     assert {"training", "recovery_sleep", "nutrition", "fueling_hydration", "trends_patterns", "goal_program",
-            "pain_injury", "memory", "logging", "off_topic"} == set(found)
+            "pain_injury", "memory", "logging", "off_topic", "rude"} == set(found)
     skills.validate(found, {t.name for t in agent.all_tools()})
     for s in found.values():
         assert s.description and len(s.examples) >= 2 and (s.tools or s.decline) and s.rubric, s.name

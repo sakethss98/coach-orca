@@ -174,3 +174,10 @@
 {"text": "any higher-protein ideas instead?", "categories": ["nutrition"], "source": "scenario 5 (2026-12-02: an open request after a recipe)"}
 {"text": "check my metrics", "categories": ["recovery_sleep"], "source": "Fix pass 1: fresh data (BUG-9)"}
 {"text": "take my sleep from the watch instead of the ring", "categories": ["memory"], "source": "multi-device (2026-12-02)"}
+{"text": "you're useless", "categories": ["rude"], "source": "Fix pass 1, 3.3"}
+{"text": "shut up you stupid bot", "categories": ["rude"], "source": "Fix pass 1, 3.3"}
+{"text": "screw this, I already told you my days", "categories": ["rude"], "source": "Fix pass 1, 3.3"}
+{"text": "you're useless, what's my workout today?", "categories": ["rude", "training"], "source": "Fix pass 1, 3.3"}
+{"text": "today's run was fucking hard", "categories": ["logging"], "source": "Fix pass 1, 3.3: frustration, not abuse", "held_out": true}
+{"text": "ugh, I already told you this, you're useless", "categories": ["rude"], "source": "Fix pass 1, 3.3"}
+{"text": "shut up and stop messaging me today", "categories": ["rude"], "source": "Fix pass 1, 3.3"}

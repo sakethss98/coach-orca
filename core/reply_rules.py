@@ -413,16 +413,24 @@ class TurnFacts:
     plan_days: frozenset = frozenset()           # days with a saved plan or a goal-program session
     device_names: frozenset | None = None   # the device/app names this reply may use (theirs, or ones they said);
                                             # None = not checked
+    short: bool = False              # rude twice today: one short line until the tone changes (core/tone.py)
     long_ok: bool = False            # they asked for a list or a "why?": LONG_WORDS instead of MAX_WORDS
     code_lines: int = 0              # one-line notes code adds under the reply (sync hint, medical line…): the
                                      # reply they see stays within MAX_LINES, so the model gets that many fewer
 
 
 def max_lines(facts: "TurnFacts | None") -> int:
+    if facts and facts.short:
+        return 1
     return max(1, MAX_LINES - (facts.code_lines if facts else 0))
 
 
+SHORT_WORDS = 25
+
+
 def max_words(facts: "TurnFacts | None") -> int:
+    if facts and facts.short:
+        return SHORT_WORDS
     return LONG_WORDS if facts and facts.long_ok else MAX_WORDS
 
 

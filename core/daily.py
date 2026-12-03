@@ -213,6 +213,9 @@ def tick(user, now: datetime, deliver, use_fixtures: bool = False) -> list[str]:
     onboarding is done."""
     if onboarding.state(user) != onboarding.DONE:
         return []
+    from core import tone
+    if tone.paused_today(user, day_of(user, now)):        # they said stop or pause today: nothing more today
+        return []
     from core import day_plan
     day = day_of(user, now)
     at = send_time(user, day)

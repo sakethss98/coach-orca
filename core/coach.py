@@ -10,9 +10,9 @@ from datetime import datetime
 from langchain_core.messages import AIMessage, HumanMessage
 
 from connectors.oura import latest_day, load_fixtures
-from core import alerts, chat_sessions, commands, daily, db, models, onboarding, users, voice
+from core import alerts, chat_sessions, commands, daily, db, models, onboarding, tone, users, voice
 from core.agent import build_agent
-from core.replies import Reply
+from core.replies import Button, Reply
 from core.tools import CORE_HELP
 from modules.registry import enabled_modules
 
@@ -78,8 +78,11 @@ class Coach:
                 message = db.latest_user_message(user.id)
                 return MODEL_DOWN_SAVED if message and db.saved_from(user.id, message["id"]) else MODEL_DOWN
             self.last_state = result
+            if result.get("buttons"):
+                agent_buttons["buttons"] = tuple(Button(b["label"], b["data"]) for b in result["buttons"])
             return result["messages"][-1].content
         code_reply = {}
+        agent_buttons = {}
 
         def by_code(session, now):          # the daily question's answer, an activity-check button: code only
             code_reply["reply"] = daily.activity_answer(user, text, now, self.use_fixtures) or \
@@ -87,6 +90,20 @@ class Coach:
             return code_reply["reply"].text if code_reply["reply"] else None
         if not onboarding.active(user) and onboarding.state(user) != onboarding.PENDING:
             now_ = self.clock(user, msg_time)
+            if tone.stop_asked(text) or tone.RESUME.match(text):     # "stop" / "pause": honored at once, in code
+                from core.day import day_of
+
+                def pause_or_go(session, now):
+                    if tone.stop_asked(text):
+                        paused = tone.pause(user, day_of(user, now))
+                        rude = tone.is_rude(text)
+                        tone.note(user, day_of(user, now), rude, now)
+                        code_reply["reply"] = Reply(f"{tone.BOUNDARY} {paused.text}" if rude else paused.text)
+                    else:
+                        code_reply["reply"] = tone.keep_going(user)
+                    return code_reply["reply"].text
+                self._exchange(user, msg_time, text, pause_or_go)
+                return code_reply["reply"]
             if daily.is_code_answer(user, text, now_, self.use_fixtures):
                 self._exchange(user, msg_time, text, by_code, "voice" if source == "voice" else None)
                 return code_reply["reply"]
@@ -108,7 +125,8 @@ class Coach:
             self._exchange(user, msg_time, text, answer, "voice" if source == "voice" else None)
             return built["reply"]
 
-        return self._exchange(user, msg_time, text, ask_agent, "voice" if source == "voice" else None)
+        text_reply = self._exchange(user, msg_time, text, ask_agent, "voice" if source == "voice" else None)
+        return Reply(text_reply, agent_buttons["buttons"]) if agent_buttons.get("buttons") else text_reply
 
     def handle_voice(self, user, audio: bytes | None, filename: str, seconds: float | None,
                      msg_time: datetime) -> str:

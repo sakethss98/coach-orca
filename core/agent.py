@@ -27,7 +27,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 
 from connectors.health import Health
 from core import bedtime, changes, changesets, chat_sessions, citations, classifier, db, freshness, memory, models
-from core import reply_rules, score, today_so_far, units
+from core import reply_rules, score, today_so_far, tone, units
 from core import skills as skill_files
 from core.config import CONSULT_TTL_MIN
 from core.day import day_of
@@ -100,6 +100,8 @@ class AgentState(MessagesState):
     categories: list[str]   # this turn's skills (core/classifier.py), or ["other"]
     decide_change: str | None  # "yes" / "no": a bare answer to the coach's "I'll <change>. OK?" (code applies it)
     fresh: dict | None      # a data question: the wearable refetched if stale, for the reply's lines (core/freshness)
+    tone: dict | None       # they were rude to the coach: {"rude_today", "short_mode", "coach_mistake"} (core/tone.py)
+    buttons: list | None    # buttons code adds under this turn's reply
 
 
 def all_tools() -> list:
@@ -197,6 +199,7 @@ def ingest(state: AgentState, config) -> dict:
     first_message = sum(isinstance(m, HumanMessage) for m in state["messages"]) == 1
     previous = chat_sessions.previous_question(t.user, t.session_id, t.now) if t.session_id and first_message else None
     return {"greeting": bool(GREETING.match(message)), "expired_checkin": expired, "code_reply": False, "fresh": None,
+            "tone": None, "buttons": None,
             "confirm_previous": chat_sessions.needs_confirming(previous, message, t.now),
             "decide_change": _change_answer(t, state["messages"], message),
             "bedtime_answer": _bedtime_answer(t, state["messages"], message)}
@@ -348,6 +351,17 @@ def classify(state: AgentState, config) -> dict:
         categories = [WEIGHT_OWNER] + [c for c in categories if c != "off_topic"]   # the weight goes to code's math
     # Food they report and a question in one message needs the question's tools too (Fix pass 1): when the classifier
     # kept logging alone, the turn gets every tool and every skill's guidance, like "other".
+    tone_ = None
+    rude = tone.is_rude(message) or "rude" in categories
+    counted = tone.note(t.user, t.day, rude, t.now)
+    if rude:
+        categories = ["rude"] + [c for c in categories if c not in ("rude", "off_topic")]
+        history = [{"role": m["role"], "text": m["text"]} for m in chat_sessions.history(
+            {"id": t.session_id}) ] if t.session_id else []
+        tone_ = {**counted, "coach_mistake": tone.coach_mistake(history)}
+        if counted["alert"]:
+            from core import alerts
+            alerts.alert("abuse", f"user {t.user.id} was rude to the coach {counted['rude_today']} times today")
     if categories == [LOG_CATEGORY] and "?" in message:
         categories, route["reason"] = [], "logging alone, but the message also asks a question"
     if not categories:
@@ -359,7 +373,7 @@ def classify(state: AgentState, config) -> dict:
             fresh = freshness.before_answer(t.user, t.day, t.now, t.use_fixtures)
         except Exception as e:
             log.warning("Refreshing the wearable failed: %s", type(e).__name__)
-    return {"categories": categories, "fresh": fresh}
+    return {"categories": categories, "fresh": fresh, "tone": tone_}
 
 
 def decline(state: AgentState, config) -> dict:
@@ -412,7 +426,12 @@ def _answers_weight_question(messages: list) -> bool:
 def agent(state: AgentState, config) -> dict:
     t = turn(config)
     tools, guidance, override = turn_setup(t, state.get("categories") or [skill_files.OTHER])
-    messages = [SystemMessage(system_prompt(t, guidance))] + recent(state["messages"])
+    prompt = system_prompt(t, guidance)
+    if state.get("tone"):                 # they were rude: the facts the rude skill's rules use
+        tone_ = state["tone"]
+        prompt += (f"\nTone: rude_today {tone_['rude_today']}, coach_mistake {str(tone_['coach_mistake']).lower()}, "
+                   f"short_mode {str(tone_['short_mode']).lower()}.")
+    messages = [SystemMessage(prompt)] + recent(state["messages"])
     started = time.perf_counter()
     model = make_model(override)
     forced = _forced_tool(state, tools)
@@ -716,7 +735,8 @@ def respond(state: AgentState, config) -> dict:
         answer_first = should and len(parts) > len(shown)
     elif draft:
         # What they see is at most 3 lines: each one-line note code adds below takes one from the model.
-        facts = dataclasses.replace(facts, code_lines=_added_lines(state, t, turn_messages, draft))
+        facts = dataclasses.replace(facts, code_lines=_added_lines(state, t, turn_messages, draft),
+                                    short=bool((state.get("tone") or {}).get("short_mode")))
         parts.append(guarded(_within_rules(draft, tools_called, t, offered, sources, facts)))
     if t.voice and not state.get("code_reply") and _saved_something(turn_messages):
         # Code's "Tell me if I got anything wrong." is the one confirm line: the model's own goes.
@@ -752,7 +772,10 @@ def respond(state: AgentState, config) -> dict:
         reply = reply.rstrip() + "".join(f"\n{line}" for line in fresh_lines)
     if state.get("expired_checkin"):
         reply += f"\n{EXPIRED_CHECKIN}"
-    return {"messages": [AIMessage(content=reply, id=final.id)]}   # same id: replaces the draft in the thread
+    buttons = None
+    if state.get("tone") and not state["tone"].get("coach_mistake"):     # rude, out of nowhere: keep going or pause
+        buttons = [{"label": b.label, "data": b.data} for b in tone.BUTTONS]
+    return {"messages": [AIMessage(content=reply, id=final.id)], "buttons": buttons}
 
 
 # Answers that may run to LONG_WORDS: a list or a why they asked for, a trend over days (a day-by-day breakdown, the

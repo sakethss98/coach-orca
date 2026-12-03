@@ -185,3 +185,10 @@ guidance is general, not medical advice" had already become the code check `medi
 - Before: Source, Amounts, Numbers, Weight saved, the medical and not-measured lines were left out
 - After: also the fresh-data lines ("Oura data as of 9:00am.", "Updated from Oura…", the sync hint, the evening-nap line), the expired check-in line and the voice read-back
 - Why: they're built by code (Fix pass 1, 2.3), and the number check flagged "9:00am" in "Oura data as of 9:00am." as the coach's unsupported number (16 failures in the 2026-12-03 full run). The checks grade the coach's words.
+
+## 2026-12-03: the rude skill (Fix pass 1, 3.3)
+
+**rude, "goes straight back to the next step"**
+- Before: "It goes straight back to the next step of their day or plan, and doesn't offer to stop the plan unless they asked"
+- After: the same, "(n/a when they asked to stop or pause: honoring it is the step)"
+- Why: a request to stop is honored at once by design (code's paused line); the check failed those replies for having no other next step (rude-3, 3 of 3).
