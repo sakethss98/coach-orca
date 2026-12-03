@@ -180,8 +180,10 @@ def test_a_caffeinated_drink_is_yes_in_the_morning_no_near_bedtime_wait_before_a
     assert should() == {"call": "yes", "reason": "it's 9:00am, well before your 11:30pm bedtime, and you've had "
                                                  "no caffeine yet today"}
     assert should(hour=20)["call"] == "no" and "your bedtime (11:30pm) is about 4 h away" in should(hour=20)["reason"]
-    assert should(so_far=300) == {"call": "no", "reason": "you've had about 300 mg of caffeine today, and this would "
-                                                          "make 500 mg"}
+    assert should(so_far=300) == {"call": "no", "reason": "you've had about 300 mg today, and this would make 500 mg"}
+    named = caffeine.call(200, 10, 0, datetime(2026, 11, 9, 9, 0), datetime(2026, 11, 9, 23, 30), None, RULES, 60,
+                          CAPS, name="a Celsius")
+    assert named["reason"].startswith("a Celsius has about 200 mg of caffeine; it's 9:00am")     # G-8: its own name
     run = {"label": "easy run", "start": datetime(2026, 11, 9, 11, 30)}
     assert should(run=run) == {"call": "wait", "reason": "have it around 10:30am, about 60 min before your easy run at "
                                                          "11:30am"}
@@ -229,3 +231,8 @@ def test_a_short_saturday_run_names_real_foods_and_timing_and_no_carb_loading():
     assert result["carb_load"] is False
     long = fueling.plan(100, "x", 70, ["day_before"], SAT, MON, foods=foods)
     assert long["text"].endswith("; at dinner, your usual dal + rice.") and long["carb_load"] is True
+
+
+def test_todays_caffeine_line_says_the_latest_time_from_their_bedtime():
+    """G-2/G-4 (2026-12-02): the personal fact the plan lacked: how late caffeine can be today, from their bedtime."""
+    assert caffeine_text().endswith("Today, no later than 5:30pm (6 h before your 11:30pm bedtime).")

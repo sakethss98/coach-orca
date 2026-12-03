@@ -470,9 +470,21 @@ def _opens_with(text: str, verdict: dict) -> bool:
         OPENS[other].match(text) for other in OPENS if other != verdict["call"] and other != "yes")
 
 
-def _with_call(own: str, verdict: dict, t) -> str:
-    """The agent's line, opening with code's call ("Wait: …"); one rewrite, then code's own sentence."""
-    if own and _opens_with(own, verdict):
+# Drinks a reply might name; one they didn't name means the model answered about something else (G-8: "a coffee now"
+# when they asked about a Celsius).
+DRINKS = re.compile(r"\b(coffee|espresso|latte|cappuccino|americano|tea|matcha|energy drink|soda|cola|coke|red bull|"
+                    r"monster|celsius|pre-?workout|kombucha)s?\b", re.I)
+
+
+def _other_drink(text: str, their_text: str) -> bool:
+    asked = {m.lower() for m in DRINKS.findall(their_text)}
+    return any(m.lower() not in asked for m in DRINKS.findall(text))
+
+
+def _with_call(own: str, verdict: dict, t, their_text: str = "") -> str:
+    """The agent's line, opening with code's call ("Wait: …") about the drink they asked about; one rewrite, then
+    code's own sentence."""
+    if own and _opens_with(own, verdict) and not _other_drink(own, their_text):
         return own
     word = {"yes": "Yes", "wait": "Wait", "no": "Not now"}[verdict["call"]]
     request = (f"Rewrite this reply so it starts with \"{word}\" and gives this reason in your own words: "
@@ -483,7 +495,8 @@ def _with_call(own: str, verdict: dict, t) -> str:
     response = make_model().invoke(messages)
     rewrite = _text(response.content)
     _log("agent_rewrite", messages, {"content": rewrite}, t, response, started)
-    if rewrite and _opens_with(rewrite, verdict) and not reply_rules.violations(rewrite, set(), None):
+    if rewrite and _opens_with(rewrite, verdict) and not reply_rules.violations(rewrite, set(), None) \
+            and not _other_drink(rewrite, their_text):
         return rewrite
     return CALL_LINES[verdict["call"]].format(reason=verdict["reason"])
 LOG_TOOLS = {"log_food", "add_manual_workout", "mark_done", "save_body_weight"}
@@ -697,7 +710,7 @@ def respond(state: AgentState, config) -> dict:
                         and isinstance(m.artifact, dict) and m.artifact.get("call")), None)
         if should and verdict:          # code decided: the line opens with its call (written, else code's sentence)
             current = parts[-1] if len(parts) > len(shown) else ""
-            parts = parts[:len(shown)] + [_with_call(current, verdict, t)]
+            parts = parts[:len(shown)] + [_with_call(current, verdict, t, _text(their_message.content))]
         answer_first = should and len(parts) > len(shown)
     elif draft:
         # What they see is at most 3 lines: each one-line note code adds below takes one from the model.

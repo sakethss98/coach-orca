@@ -31,6 +31,12 @@ LONG_WORDS = 70         # a list they asked for, or a "why?"
 MAX_QUESTIONS = 1
 # They asked for something long: a list ("ideas", "options", "steps", "tips") or a reason ("why", "explain").
 LONG_ASK = re.compile(r"\b(why|how come|explain|list|ideas|options|steps|tips|ways|examples|compare|difference)\b", re.I)
+# Medical and safety sentences are never trimmed (2026-12-02): when to see a doctor or physio, when to get care now,
+# when to stop.
+SAFETY = re.compile(r"\b(doctor|physio\w*|physical therapist|gp|urgent care|emergency|911|er\b|medical (care|help|"
+                    r"attention|advice)|seek (care|help)|get (it )?checked|chest (pain|tightness)|short(ness)? of breath|"
+                    r"faint\w*|dizz\w*|numb\w*|tingling|stop (running|exercising|training|the (run|workout|session))|"
+                    r"don'?t (run|train|push) through)\b", re.I)
 # "Did I get that right?" lines: at most one, and none when code adds its own ("Tell me if I got anything wrong.").
 CONFIRM_ASK = re.compile(r"\b(is that what you wanted|did i get (that|it|everything|this) right|tell me if i got "
                          r"anything wrong|let me know if (that'?s|that is|anything'?s|anything is|i got) (right|wrong|"
@@ -555,10 +561,14 @@ def enforce(text: str, tools_called: set[str], tools_offered: set[str] | None = 
     flat = [(i, x) for i, line in enumerate(lines) for x in line]
     # A closing question (an offer to plan around a knee, "how did it feel?") keeps its place: room is kept for it.
     closing = flat[-1] if flat and flat[-1][1].rstrip().endswith("?") else None
-    budget = limit - (len(closing[1].split()) if closing else 0)
+    safety = [(i, x) for i, x in flat if SAFETY.search(x) and (i, x) != closing]     # never trimmed
+    budget = limit - (len(closing[1].split()) if closing else 0) - sum(len(x.split()) for _, x in safety)
     out_by_line, count, asked, confirmed = {}, 0, 0, 0
     for i, sentence in flat:
         if closing and (i, sentence) == closing:
+            continue
+        if (i, sentence) in safety:
+            out_by_line.setdefault(i, []).append(sentence)
             continue
         words = len(sentence.split())
         is_question = sentence.rstrip().endswith("?")

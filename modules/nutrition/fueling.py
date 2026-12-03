@@ -215,6 +215,10 @@ def plan(minutes: int, how: str, weight_kg: float | None, parts: list[str] | Non
             had = f" (with the {so_far:.0f} mg you've had today)" if so_far else ""
             later = (f" Keep it at least {sleep['stop_hours_before_bed']} h before your {bed} bedtime."
                      if bed and not on_the_day else "")
+            if bed and on_the_day:           # their day: the latest it can be today, from the bedtime they told us
+                last = day["bedtime"] - timedelta(hours=sleep["stop_hours_before_bed"])
+                later = (f" Today, no later than {clock(last)} ({sleep['stop_hours_before_bed']} h before your {bed} "
+                         "bedtime).")
             lines.append(f"Caffeine, if you use it: about {mine['mg']} mg for you {when}{had}, about "
                          f"{rule['minutes_before']} min before the run (or late in a long one). Start low ({span}); more "
                          f"doesn't help. Try it in training first.{later}")

@@ -42,6 +42,13 @@ def _bedtime(t):
     return bedtime_at(t.day, stated, t.user.tz) if stated else None
 
 
+def _drink_name(text: str, items: list[dict]) -> str:
+    """The drink as they named it ("a Celsius"), for the call's reason: the first item's name, with "a"."""
+    first = (items[0].get("name") if items else None) or text
+    name = first.strip()
+    return name if name.lower().startswith(("a ", "an ", "the ", "my ")) or name[:1].isdigit() else f"a {name}"
+
+
 def _caffeine_so_far(t) -> float:
     return food_totals(today_view.food_on(t.user, t.day))["caffeine_mg"] or 0
 
@@ -206,7 +213,7 @@ def food_facts(text: str, config: RunnableConfig) -> tuple[str, dict]:
     rules = fueling.rules()
     verdict = caffeine.call(sums.get("caffeine_mg") or 0, sums.get("calories") or 0, _caffeine_so_far(t), t.now,
                             _bedtime(t), _next_run(t), rules["caffeine_sleep"], rules["caffeine"]["minutes_before"],
-                            t.user.goals()["recent_food_caps"])
+                            t.user.goals()["recent_food_caps"], name=_drink_name(text, found["items"]))
     facts = {"sent_as_is": True, "from_usda": any(i.get("source") for i in found["items"])}
     if verdict:
         facts |= {"call": verdict["call"], "call_reason": verdict["reason"]}

@@ -96,7 +96,8 @@ def test_h_3_late_in_the_evening_is_no_and_a_wrong_yes_becomes_codes_sentence(co
     reply = Chat(coach, user, chat_model).send(CELSIUS_Q, 21, 0, [
         call("food_facts", text="a can of Celsius"), say("Sure, go for it."), say("Sure, enjoy it.")])  # + rewrite
     first = reply.split("\n\n")[0]
-    assert first.startswith("Not now: your bedtime (") and "caffeine this late can cut into your sleep" in first
+    assert first.startswith("Not now: a Celsius has about 200 mg of caffeine; your bedtime (") \
+        and "caffeine this late can cut into your sleep" in first
 
 
 def test_h_3_a_run_later_today_is_wait(coach, user, chat_model, fake_llm):
@@ -106,7 +107,17 @@ def test_h_3_a_run_later_today_is_wait(coach, user, chat_model, fake_llm):
         call("food_facts", text="a can of Celsius"), say("Wait until about 10:30, an hour before your run.")])
     assert reply.startswith("Wait until about 10:30, an hour before your run.\n\nA can of Celsius")
     assert last_tool_result(chat_model, "food_facts")["call_reason"] == (
-        "have it around 10:30am, about 60 min before your easy run at 11:30am")
+        "a Celsius has about 200 mg of caffeine; have it around 10:30am, about 60 min before your easy run at "
+        "11:30am")
+
+
+def test_g_8_a_reply_about_another_drink_becomes_codes_sentence(coach, user, chat_model, fake_llm):
+    """G-8 (2026-12-02 pilot): asked about a Celsius, the model said "a coffee now is fine"."""
+    fake_llm.food_items_queue = [CELSIUS]
+    reply = Chat(coach, user, chat_model).send(CELSIUS_Q, 9, 0, [
+        call("food_facts", text="a can of Celsius"), say("Yes, a coffee now is fine."), say("Yes, coffee is fine.")])
+    first = reply.split("\n\n")[0]
+    assert first.startswith("Yes: a Celsius has about 200 mg of caffeine;") and "coffee" not in first.lower()
 
 
 # --- H-4 the next step itself, never an offer of it ----------------------------------------------------------

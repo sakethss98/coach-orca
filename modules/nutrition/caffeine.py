@@ -45,27 +45,30 @@ def dose(range_mg: list[float], so_far_mg: float, hours_to_bed: float | None, ru
 
 
 def call(item_mg: float, item_kcal: float, so_far_mg: float, now: datetime, bedtime: datetime | None,
-         next_run: dict | None, rules: dict, minutes_before: int, food_caps: list[dict]) -> dict | None:
+         next_run: dict | None, rules: dict, minutes_before: int, food_caps: list[dict],
+         name: str | None = None) -> dict | None:
     """Should they have it now? next_run: today's next planned workout not done, {"label", "start"} (a datetime).
     Caffeine: no within the cutoff before bed or past the daily maximum; wait when a workout starts later (have it
     about `minutes_before` before it); else yes. Other food: wait when it is a real meal or snack by goals.yaml
     recent_food_caps and a workout starts within that time; else None (no rule of ours applies)."""
     to_run = (next_run["start"] - now).total_seconds() / 60 if next_run else None
+    # The drink by its own name and its own caffeine (G-8: never "a coffee" when they asked about a Celsius).
+    has = f"{name} has about {item_mg:.0f} mg of caffeine; " if name and item_mg > 0 else ""
     if item_mg > 0:
         to_bed = hours_until(bedtime, now)
         if to_bed is not None and to_bed < rules["stop_hours_before_bed"]:
-            return {"call": "no", "reason": f"your bedtime ({clock(bedtime)}) is {_hours(to_bed)} away, and "
+            return {"call": "no", "reason": f"{has}your bedtime ({clock(bedtime)}) is {_hours(to_bed)} away, and "
                                             "caffeine this late can cut into your sleep"}
         if so_far_mg + item_mg > rules["daily_max_mg"]:
-            return {"call": "no", "reason": f"you've had about {so_far_mg:.0f} mg of caffeine today, and this would "
+            return {"call": "no", "reason": f"{has}you've had about {so_far_mg:.0f} mg today, and this would "
                                             f"make {so_far_mg + item_mg:.0f} mg"}
         if to_run is not None and to_run > rules["wait_if_run_in_min"]:
             at = next_run["start"] - timedelta(minutes=minutes_before)
-            return {"call": "wait", "reason": f"have it around {clock(at)}, about {minutes_before} min before your "
-                                              f"{next_run['label']} at {clock(next_run['start'])}"}
+            return {"call": "wait", "reason": f"{has}have it around {clock(at)}, about {minutes_before} min before "
+                                              f"your {next_run['label']} at {clock(next_run['start'])}"}
         before_bed = f", well before your {clock(bedtime)} bedtime" if bedtime else ""
         had = f"you've had {so_far_mg:.0f} mg of caffeine today" if so_far_mg else "you've had no caffeine yet today"
-        return {"call": "yes", "reason": f"it's {clock(now)}{before_bed}, and {had}"}
+        return {"call": "yes", "reason": f"{has}it's {clock(now)}{before_bed}, and {had}"}
     if to_run is not None and 0 <= to_run:
         cap = next((c for c in sorted(food_caps, key=lambda c: c["within_min"])
                     if item_kcal >= c["min_calories"] and to_run <= c["within_min"]), None)

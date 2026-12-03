@@ -385,3 +385,16 @@ def test_a_rewrite_is_logged_with_its_problems_and_outcome(coach, user, chat_mod
     out = json.loads(row["output_json"])
     assert out["problems"] == ["has 49 words (max 40)"] and out["outcome"] == "rewrite kept"
     assert out["sent"] == "About 118 g of protein."
+
+
+
+def test_medical_and_safety_sentences_are_never_trimmed():
+    """Seen in the 3.1 pilot (pain-1): "seek prompt medical care for chest tightness" was trimmed away."""
+    text = ("Skip the run while you're sick. An easy walk is enough if you feel up to it, and keep it short and "
+            "gentle today. Rest if you have a fever or symptoms below the neck.\n"
+            "Hydrate well and sleep early tonight, it helps more than anything else.\n"
+            "See a doctor if it doesn't improve in a few days. Seek prompt medical care for chest tightness.")
+    for facts in (None, TurnFacts(code_lines=1), TurnFacts(code_lines=1, long_ok=True)):
+        out = enforce(text, set(), facts=facts)
+        assert "See a doctor if it doesn't improve in a few days." in out, facts
+        assert "Seek prompt medical care for chest tightness." in out, facts
