@@ -2,8 +2,8 @@
 
 Code finds abuse aimed at the coach (a word list; the classifier's "rude" label adds the skill too) and counts it per
 day. The model words the answer from the rude skill: one calm line that sets the boundary, owning a recent mistake of
-the coach's if there was one, then straight back to the next step. It never offers to stop the plan first; "pause" or
-"stop" is honored at once, in code. The second time in a day: a second boundary line, short replies until a message
+the coach's if there was one, then straight back to the next step. It never offers to stop or pause (no buttons
+either); "pause" or "stop" is honored at once, in code, only when they ask. The second time in a day: a second boundary line, short replies until a message
 that isn't rude, and an alert to the admin.
 
 Facts the model gets: `coach_mistake` (the coach asked the same thing twice in the last 6 messages, or they corrected
@@ -17,7 +17,7 @@ import yaml
 
 from core import db, users
 from core.config import ROOT
-from core.replies import Button, Reply
+from core.replies import Reply
 
 PAUSE = re.compile(r"^\s*(please\s+)?(stop|pause|pause\s+(today|for today|messages)|stop\s+(for\s+)?today|"
                    r"stop\s+messaging\s+me|leave\s+me\s+alone(\s+today)?|take\s+a\s+break|no\s+more\s+messages"
@@ -27,7 +27,6 @@ PAUSED_TEXT = "Done. No more messages from me today. I'll be back tomorrow morni
 STOP_IN = re.compile(r"\b(stop|pause|leave\s+me\s+alone|no\s+more\s+messages)\b", re.I)
 BOUNDARY = "Let's keep it respectful."
 KEEP_GOING_TEXT = "Good. I'm here when you need me."
-BUTTONS = (Button("Keep going", "keep going"), Button("Pause today", "pause today"))
 
 
 @lru_cache(maxsize=1)

@@ -19,8 +19,9 @@ def test_only_abuse_aimed_at_the_coach_counts():
 def test_rude_out_of_nowhere(coach, user, chat_model):
     chat_model.script = [say("Not cool. I'm on your side here. Next up: an easy run this evening.")]
     reply = coach.handle_text(user, "you're useless", at(9))
-    assert isinstance(reply, Reply) and reply.text.startswith("Not cool.")
-    assert [b.label for b in reply.buttons] == ["Keep going", "Pause today"]
+    text = reply.text if isinstance(reply, Reply) else reply
+    assert text.startswith("Not cool.")
+    assert not isinstance(reply, Reply) or not reply.buttons      # no pause offer: pause only when they ask
     assert "Tone: rude_today 1, coach_mistake false, short_mode false." in system_of(chat_model)
 
 

@@ -772,10 +772,8 @@ def respond(state: AgentState, config) -> dict:
         reply = reply.rstrip() + "".join(f"\n{line}" for line in fresh_lines)
     if state.get("expired_checkin"):
         reply += f"\n{EXPIRED_CHECKIN}"
-    buttons = None
-    if state.get("tone") and not state["tone"].get("coach_mistake"):     # rude, out of nowhere: keep going or pause
-        buttons = [{"label": b.label, "data": b.data} for b in tone.BUTTONS]
-    return {"messages": [AIMessage(content=reply, id=final.id)], "buttons": buttons}
+    # Rude out of nowhere gets no buttons (2026-12-03): a calm boundary line and the next step; pause only when asked.
+    return {"messages": [AIMessage(content=reply, id=final.id)], "buttons": None}
 
 
 # Answers that may run to LONG_WORDS: a list or a why they asked for, a trend over days (a day-by-day breakdown, the
