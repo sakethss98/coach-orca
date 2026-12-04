@@ -317,7 +317,7 @@ def test_a_person_with_no_wearable_gets_the_connect_line_not_an_empty_result(coa
     assert result["connected"] is False
 
 
-READ_ARGS = {"get_today": {"include_health": True}, "get_score": {"day": None}, "day_summary": {"day_text": "today"},
+READ_ARGS = {"session_details": {"day_text": None, "session": None}, "get_today": {"include_health": True}, "get_score": {"day": None}, "day_summary": {"day_text": "today"},
              "list_food": {"day": "today"}, "explain_plan": {}, "workouts": {"days_back": 7},
              "health_range": {"days_back": 7}, "food_totals": {"days_back": 7}, "training_load": {},
              "list_memory": {}, "goal_today": {}, "goal_status": {}, "direction_check": {}, "refresh_health": {},
