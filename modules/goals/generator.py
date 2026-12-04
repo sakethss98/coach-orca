@@ -121,7 +121,9 @@ def _place_strength(t: Template, week: _Week, count: int, max_days: int, profile
         for name in types[k % len(types):] + types[:k % len(types)]:
             discipline, type_ = _ref(name)
             st = t.session_type(discipline, type_)
-            x = _session(t, discipline, type_, st.default_min)
+            size = min(st.default_min, profile.minutes_per_session) if profile and profile.minutes_per_session \
+                and st.default_min else st.default_min           # a lift fits their session time
+            x = _session(t, discipline, type_, size)
             prefer = [week.anchor + timedelta(days=o) for r in _rule(week, "prefer_days_before_long", x)
                       for o in r.offsets]
             paired = [d for d in week.window() if week.days.get(d) and d not in prefer]
@@ -179,6 +181,17 @@ def _drop_to_days(t: Template, week: _Week, max_days: int) -> list[str]:
                 dropped.append(f"week {week.n} {day:%a %b %-d}: {week.days[day][0]['discipline']}."
                                f"{week.days[day][0]['type']} (fewer days a week)")
                 week.days[day] = []
+    # Still too many days (the drop order ran out): the shortest days that aren't the long one or the event go.
+    while week.training_days() > max_days:
+        days = [d for d in week.window() if week.days.get(d) and d != week.anchor
+                and not any(t.session_type(x["discipline"], x["type"]).event for x in week.days[d])]
+        if not days:
+            break
+        day = min(days, key=lambda d: (sum(x.get("amount") or 0 for x in week.days[d] if x["discipline"] ==
+                                           week.days[d][0]["discipline"]), d.weekday() >= 5))
+        dropped.append(f"week {week.n} {day:%a %b %-d}: " + ", ".join(f"{x['discipline']}.{x['type']}"
+                                                                     for x in week.days[day]) + " (fewer days a week)")
+        week.days[day] = []
     return dropped
 
 
@@ -327,6 +340,42 @@ def _taper_lifts(t: Template, weeks: list, race_day: date | None) -> list[str]:
     return dropped
 
 
+def _smooth_growth(t: Template, weeks: list, profile: Profile) -> list[str]:
+    """A week whose load in a discipline would grow past the limit over the highest of the 3 weeks before (their own
+    weeks first) has its midweek sessions of it trimmed, the longest first, until it fits: lower load only, so
+    nothing else gets less safe. (Dropped or capped days can make one week bigger than the last.)"""
+    from programs.validate import safety
+    growth, back = safety()["weekly_growth_max"], safety()["growth_lookback_weeks"]
+    trimmed = []
+    for name, d in t.disciplines.items():
+        if d.measure != "km":
+            continue
+        loads = list((profile.history.get(name) or {}).get("weekly", []))
+        for week in weeks:
+            def load():
+                return sum(x.get("amount") or 0 for xs in week.days.values() for x in xs if x["discipline"] == name
+                           and not t.session_type(x["discipline"], x["type"]).recovery
+                           and not t.session_type(x["discipline"], x["type"]).event)
+            base = max(loads[-back:], default=0)
+            limit = base * (1 + growth) - 0.05
+            if base > 0 and load() > limit:
+                mid = sorted((x for day, xs in week.days.items() if day != week.anchor for x in xs
+                              if x["discipline"] == name and x.get("amount")
+                              and not t.session_type(x["discipline"], x["type"]).event),
+                             key=lambda x: -x["amount"])
+                for x in mid:
+                    over = load() - limit
+                    if over <= 0:
+                        break
+                    cut = min(over, x["amount"] - 1.0)
+                    if cut > 0:
+                        x.setdefault("capped_from", x["amount"])
+                        x["amount"] = int((x["amount"] - cut) * 10) / 10
+                trimmed.append(f"week {week.n}: {name} trimmed to grow at most {growth * 100:.0f}%")
+            loads.append(load())
+    return trimmed
+
+
 def _cap_to_time(t: Template, profile: Profile, week: _Week) -> list[str]:
     """A midweek session measured in distance that takes longer than their time is shortened to fit it (at their
     pace, to 0.1 km; marked `capped_from`): lower load only, so every safety check still holds. The long day is never
@@ -339,12 +388,13 @@ def _cap_to_time(t: Template, profile: Profile, week: _Week) -> list[str]:
         for x in sessions:
             st = t.session_type(x["discipline"], x["type"])
             minutes = minutes_of(x, t, profile)
-            if st.event or not x.get("amount") or t.disciplines[x["discipline"]].measure != "km" or not minutes \
+            measure = t.disciplines[x["discipline"]].measure
+            if st.event or not x.get("amount") or measure not in ("km", "min") or not minutes \
                     or minutes <= limit * (1 + TIME_SLACK):
                 continue
-            fits = int(limit / (minutes / x["amount"]) * 10) / 10
-            capped.append(f"{day:%a %b %-d}: {x['discipline']}.{x['type']} {x['amount']:.1f} -> {fits:.1f} km "
-                          f"(their {limit} min)")
+            fits = int(limit / (minutes / x["amount"]) * 10) / 10 if measure == "km" else limit
+            capped.append(f"{day:%a %b %-d}: {x['discipline']}.{x['type']} {x['amount']:.1f} -> {fits:.1f} "
+                          f"{measure} (their {limit} min)")
             x["capped_from"], x["amount"] = x["amount"], fits
     return capped
 
@@ -399,6 +449,11 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
         changes += _fit_time(t, profile, week)
         week.wanted = wanted
         built.append(week)
+    for week in built:                     # never a week without the rest days the rules ask for
+        rest_needed = max(t.shared.min_rest_days, 1)
+        if week.training_days() > 7 - rest_needed:
+            changes += _drop_to_days(t, week, 7 - rest_needed)
+    changes += _smooth_growth(t, built, profile)
     changes += _steady_lifts(t, built)
     changes += _taper_lifts(t, built, race_day)
     for week in built:

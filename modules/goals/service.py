@@ -58,13 +58,14 @@ def replan_future(user, goal: dict, day: date, now: datetime, use_fixtures: bool
     start = _start(day)
     event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
     p, _ = profile_for(user, goal, t, start, now, use_fixtures)
-    a = feasibility.assess(t, goal["variant"], p.history, start, event, p.anchor_weekday, recovery_for(goal, start))
-    if not a["feasible"]:
-        return "the plan wouldn't fit before your race that way"
     rules = db.confirmed_direction_rules(user.id)
-    plan = generate(t, goal["variant"], p, start, event, a["entry_week"], a["extra_weeks"],
-                    direction.strength_by_phase(rules), max_days=direction.days_by_discipline(rules),
-                    build_up=a.get("build_up") or (), recovery=a.get("recovery") or ())
+    best = best_plan(t, p, start, event, direction.strength_by_phase(rules), direction.days_by_discipline(rules),
+                     recovery_for(goal, start))
+    if best["plan"] is None:
+        return "the plan wouldn't fit before your race that way" if not best["a"]["feasible"] else \
+            "it wouldn't pass the plan's safety checks"
+    plan = best["plan"]
+    db.update_goal(goal["id"], variant=best["variant"], preview_json=best["a"])
     old = db.program_days(goal["id"])
     past = [d for d in old if d["date"] <= day]
     offset = max((d["week"] for d in past), default=0)
@@ -87,25 +88,43 @@ def _start(day: date) -> date:
     return day + timedelta(days=1)      # a plan starts tomorrow
 
 
+def best_plan(t: Template, p, start: date, event: date | None, strength: dict, max_days: dict,
+              recovery: list[float] | tuple = ()) -> dict:
+    """The plan for this profile, trying every plan level (variant) before giving up: the one their level picks
+    first, then the others. {"variant", "a" (assess), "plan" (generate's result) or None, "first" (the preferred
+    variant's assess, for what's missing when none fits)}. Pure (2026-12-03 audit: a date that one level can't
+    make may suit another, and a level that can't fit their days falls back to one that can)."""
+    preferred = feasibility.choose_variant(t, profiles_facts(t, p))
+    first = None                        # the preferred level's outcome: what's missing when no level fits
+    for variant in [preferred] + [v for v in t.variants if v != preferred]:
+        a = feasibility.assess(t, variant, p.history, start, event, p.anchor_weekday, recovery)
+        plan = None if not a["feasible"] else generate(
+            t, variant, p, start, event, a["entry_week"], a["extra_weeks"], strength, max_days=max_days,
+            build_up=a.get("build_up") or (), recovery=a.get("recovery") or ())
+        if plan and not plan["errors"]:
+            return {"variant": variant, "a": a, "plan": plan, "first": first or a}
+        if first is None:
+            first = a if plan is None else {**a, "errors": plan["errors"]}
+    return {"variant": preferred, "a": first, "plan": None, "first": first}
+
+
 def proposal(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> tuple[str, dict]:
     """(text, preview) once every question is answered: the plan they'd get, or why it doesn't fit yet."""
     t = library.load(goal["template"])
     start = _start(day)
     event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
     p, sig = profile_for(user, goal, t, start, now, use_fixtures)
-    variant = feasibility.choose_variant(t, profiles_facts(t, p))
-    a = feasibility.assess(t, variant, p.history, start, event, p.anchor_weekday, recovery_for(goal, start))
-    if not a["feasible"]:
+    rules = db.confirmed_direction_rules(user.id)
+    best = best_plan(t, p, start, event, direction.strength_by_phase(rules), direction.days_by_discipline(rules),
+                     recovery_for(goal, start))
+    variant, a, plan = best["variant"], best["a"], best["plan"]
+    if plan is None and not a["feasible"]:
         db.update_goal(goal["id"], status="not_feasible", variant=variant, preview_json=a, asked_at=now.isoformat())
         return messages.not_feasible(t, a, event), a
-    plan = generate(t, variant, p, start, event, a["entry_week"], a["extra_weeks"],
-                    direction.strength_by_phase(db.confirmed_direction_rules(user.id)),
-                    max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)),
-                    build_up=a.get("build_up") or (), recovery=a.get("recovery") or ())
-    if plan["errors"]:
-        db.update_goal(goal["id"], status="not_feasible", variant=variant, preview_json={**a, "errors": plan["errors"]})
+    if plan is None:
+        db.update_goal(goal["id"], status="not_feasible", variant=variant, preview_json=a)
         return ("I couldn't make a plan that keeps every safety check with these answers: "
-                + _plain_error(plan["errors"][0]) + " Can you give me a bit more time per session or day?"), a
+                + _plain_error(a["errors"][0]) + " Can you give me a bit more time per session or day?"), a
     finish = None
     if t.event and t.event.measure == "km":
         kinds = sorted({k for d in t.disciplines.values() if d.measure == "km" for k in d.kinds})
@@ -181,15 +200,10 @@ def with_minutes(user, goal: dict, day: date, now: datetime, use_fixtures: bool,
     event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
     p, _ = profile_for(user, goal, t, start, now, use_fixtures)
     p = dataclasses.replace(p, minutes_per_session=minutes)
-    variant = feasibility.choose_variant(t, profiles_facts(t, p))
-    a = feasibility.assess(t, variant, p.history, start, event, p.anchor_weekday, recovery_for(goal, start))
-    if not a["feasible"]:
-        return {"ok": False, "short": []}
     rules = db.confirmed_direction_rules(user.id)
-    plan = generate(t, variant, p, start, event, a["entry_week"], a["extra_weeks"], direction.strength_by_phase(rules),
-                    max_days=direction.days_by_discipline(rules), build_up=a.get("build_up") or (),
-                    recovery=a.get("recovery") or ())
-    return {"ok": not plan["errors"], "short": plan["strength_short"]}
+    best = best_plan(t, p, start, event, direction.strength_by_phase(rules), direction.days_by_discipline(rules),
+                     recovery_for(goal, start))
+    return {"ok": best["plan"] is not None, "short": best["plan"]["strength_short"] if best["plan"] else []}
 
 
 def activate(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> str:
