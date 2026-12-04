@@ -148,9 +148,20 @@ def _link(title: str, url: str) -> str:
 
 
 def to_html(text: str) -> str:
-    """Telegram HTML: everything escaped; a source line with known urls becomes links."""
-    out = []
+    """Telegram HTML: everything escaped; a source line with known urls becomes links; a block between ``` lines
+    (a code-built table) becomes <pre>, monospace."""
+    out, block = [], None
     for line in text.split("\n"):
+        if line.strip() == "```":
+            if block is None:
+                block = []
+            else:
+                out.append("<pre>" + "\n".join(html.escape(x, quote=False) for x in block) + "</pre>")
+                block = None
+            continue
+        if block is not None:
+            block.append(line)
+            continue
         found = SOURCE_LINE.match(line)
         items = [LINKED.match(item) for item in line[len(AMOUNTS):].split(AMOUNTS_JOIN)] \
             if line.startswith(AMOUNTS) else []
@@ -161,6 +172,8 @@ def to_html(text: str) -> str:
             out.append(f"{html.escape(AMOUNTS)}{AMOUNTS_JOIN.join(_link(*item.groups()) for item in items)}")
         else:
             out.append(BOLD.sub(r"<b>\1</b>", html.escape(line, quote=False)))
+    if block is not None:                              # an unclosed fence: shown as it was written
+        out += [html.escape(x, quote=False) for x in ["```", *block]]
     return "\n".join(out)
 
 

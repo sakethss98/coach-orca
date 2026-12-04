@@ -70,7 +70,9 @@ def _session(user, day: date, band: str) -> dict:
                 "label": workout_phrase(added["workout_type"], added["minutes"]), "start": added["start"]}
     steer = {"push": "long_run" if day.weekday() >= 5 else "HIIT", "maintain": "easy_run", "recover": "walk"}[band]
     if "goals" in user.enabled_modules and service.before_week_one(user, day):
-        steer = "walk" if band == "recover" else "easy_run"     # before week 1: an easy day, never HIIT
+        from core import exercises                       # before week 1: a primer, an easy day, never HIIT
+        p = exercises.primer(day, db.profile_answers(user.id).get("equipment"))
+        return {"type": "mobility", "minutes": p["minutes"], "label": f"a {p['minutes']}-min primer", "primer": True}
     return {"type": steer, "minutes": DEFAULT_MINUTES[steer], "label": workout_phrase(steer, DEFAULT_MINUTES[steer])}
 
 
@@ -203,8 +205,13 @@ def build(user, now: datetime, use_fixtures: bool = False, no_answer: bool = Fal
     """The day plan Reply, saved as today's plan (the activity check and "your plan" read it)."""
     f = facts(user, now, use_fixtures, no_answer)
     code_text = text(f)
+    primer = ""
+    if f["session"].get("primer"):                   # the intent line and the movements: code's, never reworded
+        from core import exercises
+        primer = "\n" + exercises.primer_text(date.fromisoformat(f["day"]),
+                                               db.profile_answers(user.id).get("equipment"))
     if f["start"]:
         db.set_daily_checkin(user.id, date.fromisoformat(f["day"]),
                              plan_json={"type": f["session"]["type"], "session": f["session"]["label"],
                                         "start": f["start"].isoformat(), "minutes": f["session"]["minutes"]})
-    return Reply(_worded(code_text, user) if word else code_text, BUTTONS)
+    return Reply((_worded(code_text, user) if word else code_text) + primer, BUTTONS)

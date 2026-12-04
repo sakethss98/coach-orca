@@ -520,7 +520,7 @@ def test_early_morning_and_a_typed_start_tomorrow(coach):
     assert daily.tick(users.get(person.id), at(7, 0), lambda r: None) == []        # not today: tomorrow it is
 
 
-def test_before_week_one_start_today_is_an_easy_day_never_hiit(coach, runs, monkeypatch):
+def test_before_week_one_start_today_is_a_primer_never_hiit(coach, runs, monkeypatch):
     """The program's first session is days away and readiness says push (HIIT by the usual steer): today is easy."""
     from core import day_plan
     from modules.goals import service
@@ -530,7 +530,11 @@ def test_before_week_one_start_today_is_an_easy_day_never_hiit(coach, runs, monk
     offered = coach.handle_text(person, onboarding.LOOKS_RIGHT, at(11, 30))
     assert offered.text.endswith(onboarding.START_ASK) and service.before_week_one(person, at(11).date())
     started = coach.handle_text(person, onboarding.START_TODAY, at(11, 31))
-    assert "HIIT" not in started.text and "easy run" in started.text, started.text
+    assert "HIIT" not in started.text and "-min primer at " in started.text, started.text
+    assert "Today is a primer: wake up the muscles and joints so week 1 starts fresh, no fatigue." in started.text
+    lines = started.text.splitlines()
+    table = lines[lines.index("```") + 1:len(lines) - 1 - lines[::-1].index("```")]
+    assert table[0].split() == ["Movement", "Dose"] and 5 <= len(table) <= 7 and all(len(x) <= 30 for x in table)
 
 
 def test_a_new_runner_gets_build_up_weeks_counted_in_the_plan(coach):

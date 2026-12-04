@@ -58,3 +58,9 @@ def test_markdown_bold_becomes_telegram_bold_and_nothing_else_is_unescaped():
     assert to_html("**Week 1**: easy run <3 mi") == "<b>Week 1</b>: easy run &lt;3 mi"
     assert to_html("a ** lone star") == "a ** lone star"
     assert to_html("**<script>**") == "<b>&lt;script&gt;</b>"
+
+
+def test_a_fenced_table_becomes_monospace():
+    from core.citations import to_html
+    assert to_html("Hi\n```\nSquat  3 × 8\n<b>\n```\nBye") == "Hi\n<pre>Squat  3 × 8\n&lt;b&gt;</pre>\nBye"
+    assert to_html("```\nopen") == "```\nopen"

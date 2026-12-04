@@ -1,0 +1,99 @@
+# The exercise library (2026-12-03): every movement code may put in a primer or a strength session. Code picks from
+# here (core/primer.py, modules/goals/content.py); the model never names an exercise of its own.
+#
+# Names stay short (they go in a 30-character monospace table). `needs`: equipment it needs (none, band, dumbbells,
+# barbell, machine, bench, pullup_bar); a person with a gym has everything, at home: none + band + dumbbells.
+# `minutes`: about how long it takes as written (for the primer's 20-30 min total).
+
+equipment:
+  gym: [none, band, dumbbells, barbell, machine, bench, pullup_bar]
+  home: [none, band, dumbbells]
+  none: [none]
+
+primer:
+  intent: "Today is a primer: wake up the muscles and joints so week 1 starts fresh, no fatigue."
+  total_min: [20, 30]
+  # One from each group, in this order; the first that fits their equipment, rotated by date so it isn't always the same.
+  groups:
+    - name: easy cardio
+      pick: 1
+      items:
+        - {name: Easy walk or jog, dose: "10 min", minutes: 10, needs: none}
+        - {name: Brisk walk, dose: "10 min", minutes: 10, needs: none}
+    - name: mobility
+      pick: 2
+      items:
+        - {name: Leg swings, dose: "2 × 10/side", minutes: 3, needs: none}
+        - {name: Hip openers, dose: "2 × 8/side", minutes: 3, needs: none}
+        - {name: Ankle circles, dose: "2 × 10/side", minutes: 2, needs: none}
+        - {name: Cat-cow, dose: "2 × 8", minutes: 2, needs: none}
+    - name: activation
+      pick: 2
+      items:
+        - {name: Glute bridges, dose: "2 × 12", minutes: 3, needs: none}
+        - {name: Bodyweight squats, dose: "2 × 10", minutes: 3, needs: none}
+        - {name: Band pull-aparts, dose: "2 × 15", minutes: 3, needs: band}
+        - {name: Calf raises, dose: "2 × 15", minutes: 2, needs: none}
+        - {name: Bird dogs, dose: "2 × 8/side", minutes: 3, needs: none}
+    - name: easy finish
+      pick: 1
+      items:
+        - {name: Easy walk, dose: "5 min", minutes: 5, needs: none}
+        - {name: Light stretch, dose: "5 min", minutes: 5, needs: none}
+
+# Strength sessions by split: 5-6 exercises, picked in order of the groups (a main lift first), the first in each
+# group that fits their equipment, rotated by the session's date. sets × reps as written.
+strength:
+  legs:
+    - [{name: Back squat, dose: "3 × 8", needs: barbell}, {name: Goblet squat, dose: "3 × 10", needs: dumbbells},
+       {name: Bodyweight squat, dose: "3 × 15", needs: none}]
+    - [{name: Romanian deadlift, dose: "3 × 8", needs: barbell}, {name: DB Romanian deadlift, dose: "3 × 10", needs: dumbbells},
+       {name: Single-leg hinge, dose: "3 × 8/side", needs: none}]
+    - [{name: Walking lunges, dose: "3 × 10/side", needs: none}, {name: Reverse lunges, dose: "3 × 10/side", needs: none}]
+    - [{name: Leg press, dose: "3 × 10", needs: machine}, {name: Step-ups, dose: "3 × 10/side", needs: none}]
+    - [{name: Calf raises, dose: "3 × 15", needs: none}]
+    - [{name: Plank, dose: "3 × 40 s", needs: none}, {name: Side plank, dose: "2 × 30 s/side", needs: none}]
+  lower:
+    - [{name: Back squat, dose: "3 × 8", needs: barbell}, {name: Goblet squat, dose: "3 × 10", needs: dumbbells},
+       {name: Bodyweight squat, dose: "3 × 15", needs: none}]
+    - [{name: Romanian deadlift, dose: "3 × 8", needs: barbell}, {name: DB Romanian deadlift, dose: "3 × 10", needs: dumbbells},
+       {name: Single-leg hinge, dose: "3 × 8/side", needs: none}]
+    - [{name: Reverse lunges, dose: "3 × 10/side", needs: none}, {name: Walking lunges, dose: "3 × 10/side", needs: none}]
+    - [{name: Glute bridges, dose: "3 × 12", needs: none}, {name: Hip thrusts, dose: "3 × 10", needs: bench}]
+    - [{name: Calf raises, dose: "3 × 15", needs: none}]
+    - [{name: Dead bugs, dose: "3 × 8/side", needs: none}]
+  push:
+    - [{name: Bench press, dose: "3 × 8", needs: barbell}, {name: DB bench press, dose: "3 × 10", needs: dumbbells},
+       {name: Push-ups, dose: "3 × 12", needs: none}]
+    - [{name: Overhead press, dose: "3 × 8", needs: barbell}, {name: DB shoulder press, dose: "3 × 10", needs: dumbbells},
+       {name: Pike push-ups, dose: "3 × 8", needs: none}]
+    - [{name: Incline DB press, dose: "3 × 10", needs: dumbbells}, {name: Decline push-ups, dose: "3 × 10", needs: none}]
+    - [{name: Dips, dose: "3 × 8", needs: bench}, {name: Bench dips, dose: "3 × 10", needs: none}]
+    - [{name: Lateral raises, dose: "3 × 12", needs: dumbbells}, {name: Band lateral raise, dose: "3 × 15", needs: band}]
+  pull:
+    - [{name: Pull-ups, dose: "3 × 6", needs: pullup_bar}, {name: Lat pulldown, dose: "3 × 10", needs: machine},
+       {name: Band pulldown, dose: "3 × 12", needs: band}, {name: Doorway row, dose: "3 × 10", needs: none}]
+    - [{name: Barbell row, dose: "3 × 8", needs: barbell}, {name: One-arm DB row, dose: "3 × 10/side", needs: dumbbells},
+       {name: Inverted row, dose: "3 × 8", needs: none}]
+    - [{name: Face pulls, dose: "3 × 15", needs: machine}, {name: Band pull-aparts, dose: "3 × 15", needs: band},
+       {name: Prone Y-raise, dose: "3 × 10", needs: none}]
+    - [{name: DB curls, dose: "3 × 10", needs: dumbbells}, {name: Band curls, dose: "3 × 15", needs: band},
+       {name: Reverse snow angels, dose: "3 × 10", needs: none}]
+    - [{name: Superman hold, dose: "3 × 30 s", needs: none}]
+  upper:
+    - [{name: Bench press, dose: "3 × 8", needs: barbell}, {name: DB bench press, dose: "3 × 10", needs: dumbbells},
+       {name: Push-ups, dose: "3 × 12", needs: none}]
+    - [{name: Pull-ups, dose: "3 × 6", needs: pullup_bar}, {name: One-arm DB row, dose: "3 × 10/side", needs: dumbbells},
+       {name: Inverted row, dose: "3 × 8", needs: none}]
+    - [{name: Overhead press, dose: "3 × 8", needs: barbell}, {name: DB shoulder press, dose: "3 × 10", needs: dumbbells},
+       {name: Pike push-ups, dose: "3 × 8", needs: none}]
+    - [{name: Face pulls, dose: "3 × 15", needs: machine}, {name: Band pull-aparts, dose: "3 × 15", needs: band},
+       {name: Y-T-W raises, dose: "2 × 8", needs: none}]
+    - [{name: Plank, dose: "3 × 40 s", needs: none}]
+  full_body:
+    - [{name: Goblet squat, dose: "3 × 10", needs: dumbbells}, {name: Bodyweight squat, dose: "3 × 15", needs: none}]
+    - [{name: DB Romanian deadlift, dose: "3 × 10", needs: dumbbells}, {name: Glute bridges, dose: "3 × 12", needs: none}]
+    - [{name: Push-ups, dose: "3 × 12", needs: none}]
+    - [{name: One-arm DB row, dose: "3 × 10/side", needs: dumbbells}, {name: Inverted row, dose: "3 × 8", needs: none}]
+    - [{name: Reverse lunges, dose: "3 × 10/side", needs: none}]
+    - [{name: Plank, dose: "3 × 40 s", needs: none}]
