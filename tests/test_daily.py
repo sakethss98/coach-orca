@@ -126,17 +126,20 @@ def test_the_activity_check_after_the_session_and_its_buttons(coach):
 
 # --- the limits ---------------------------------------------------------------------------------------------------------
 
-def test_limits_quiet_hours_three_a_day_ninety_minutes_apart_once_each_and_not_after_they_wrote(temp_db):
+def test_limits_quiet_hours_four_a_day_ninety_minutes_apart_once_each_and_not_after_they_wrote(temp_db):
     p = person("none", "908")
     box = Outbox()
     say = lambda kind, text, h, m=0: nudges.send(p, kind, Reply(text), at(h, m), box)       # noqa: E731
     assert not say("a", "too early", 6, 0)                                       # before their 6:30 wake time
     assert say("b", "first", 7) and not say("c", "second", 8)                    # 90 minutes apart
     assert not say("d", "first", 9)                                              # never the same message twice
-    assert say("c", "second", 9) and say("e", "third", 11) and not say("f", "fourth", 13)    # at most 3 a day
+    assert say("c", "second", 9) and say("e", "third", 11)
+    assert not say("f", "fourth", 13)                                            # the morning plan is still to come
+    db.log_nudge(p.id, at(9).date(), "day_plan", "Today: ...", "reply", "after their answer", at(13, 10))
+    assert say("f", "fourth", 14, 45) and not say("g", "fifth", 16, 30)        # at most 4 a day
     held = {n["kind"]: n["reason"] for n in db.nudges_on(p.id, at(9).date(), "held")}
     assert held == {"a": "quiet hours", "c": "the last one was under 90 min ago", "d": "the same message went out today",
-                    "f": "already 3 today"}
+                    "f": "keeping room for 1 more important today", "g": "already 4 today"}
     assert db.nudges_on(p.id, at(9).date())[1]["reason"] == "after being held (the last one was under 90 min ago)"
     q = person("none", "909")
     from core import chat_sessions

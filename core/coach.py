@@ -107,6 +107,13 @@ class Coach:
             if daily.is_code_answer(user, text, now_, self.use_fixtures):
                 self._exchange(user, msg_time, text, by_code, "voice" if source == "voice" else None)
                 return code_reply["reply"]
+            from core import reminders             # [Ready] [Move it] [Skip today], "move my run to 6pm" (code)
+            if reminders.is_answer(user, text, now_):
+                def remind(session, now):
+                    code_reply["reply"] = reminders.answer(user, text, now, self.use_fixtures)
+                    return code_reply["reply"].text
+                self._exchange(user, msg_time, text, remind, "voice" if source == "voice" else None)
+                return code_reply["reply"]
             from core import body_signals          # what their body says: one question, then the 3 days (code)
 
             def body(session, now):

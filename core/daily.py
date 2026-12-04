@@ -208,6 +208,25 @@ def plan_deadline(user, day: date, asked_at: datetime) -> datetime:
     return max(due, asked_at + timedelta(minutes=s["min_answer_min"]))
 
 
+def reserve(user, day: date, now: datetime, kind: str) -> int:
+    """How many more important coach-first messages are still due today (config `limits.priority`): the morning
+    message until it's out, the reminder while today's session is ahead, the activity check while it isn't done."""
+    rank = settings()["limits"]["priority"]
+    mine = rank.get(kind, 9)
+    plan = (db.daily_checkin(user.id, day) or {}).get("plan_json") or {}
+    still = []
+    if not _sent(user, day, "day_plan"):
+        still.append("day_plan")
+    if plan.get("start") and not plan.get("status"):
+        start = datetime.fromisoformat(plan["start"])
+        from core import reminders
+        if start > now and not reminders.sent_for(user, day, start):
+            still.append("reminder")
+        if not _sent(user, day, "activity_check"):
+            still.append("activity_check")
+    return sum(1 for k in still if rank.get(k, 9) < mine)
+
+
 def tick(user, now: datetime, deliver, use_fixtures: bool = False) -> list[str]:
     """Send what's due (each through the limits; held ones go at a later tick). Returns the kinds sent. Only after
     onboarding is done."""
@@ -250,9 +269,18 @@ def tick(user, now: datetime, deliver, use_fixtures: bool = False) -> list[str]:
             elif nudges.send(user, "day_plan", day_plan.build(user, now, use_fixtures), now, deliver,
                              **({"exempt": ("gap",), "note": "no answer to the question"} if asked_today else {})):
                 out.append("day_plan")
+    from core import food_checkins, reminders
+    remind = reminders.due(user, now, use_fixtures)
+    if remind:
+        start = datetime.fromisoformat(db.daily_checkin(user.id, day)["plan_json"]["start"])
+        if nudges.send(user, "reminder", remind, now, deliver, exempt=("gap",), note=reminders.note_for(start)):
+            out.append("reminder")
     check = activity_check(user, day, now, use_fixtures)
     if check and nudges.send(user, "activity_check", check, now, deliver):
         out.append("activity_check")
+    food = food_checkins.due(user, now, use_fixtures)
+    if food and nudges.send(user, food[0], food[1], now, deliver):
+        out.append(food[0])
     return out
 
 

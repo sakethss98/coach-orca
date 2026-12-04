@@ -135,6 +135,39 @@ def best_start(user, day: date, now: datetime, minutes: int, kind: str, use_fixt
     return scan(first, last) or scan(earliest, limit)
 
 
+def cutoff(user, day: date, kind: str) -> datetime:
+    """When a session of this kind must end before their bed (no bedtime yet: the end of the day)."""
+    bed = (user.goals().get("schedule") or {}).get("bedtime")
+    return window.limits(day, time.fromisoformat(bed), user.tz)[window.intensity_class(kind)] if bed \
+        else window.day_end(day, None, user.tz)
+
+
+def fits_at(user, day: date, start: datetime, minutes: int, kind: str, use_fixtures: bool) -> str | None:
+    """Why a session can't start then ("past your cutoff", "you're busy then"), or None when it fits."""
+    end = start + timedelta(minutes=minutes)
+    if end > cutoff(user, day, kind):
+        return "past_cutoff"
+    if any(not (end <= s or start >= e) for s, e in _busy(user, day, start, use_fixtures, user.goals())):
+        return "busy"
+    return None
+
+
+def free_starts(user, day: date, now: datetime, minutes: int, kind: str, use_fixtures: bool, count: int = 2,
+                after: datetime | None = None) -> list[datetime]:
+    """The next `count` quarter hours after now (or `after`) where the session fits their day and ends by its cutoff
+    before bed."""
+    start = max(after or now, now) + STEP
+    start = start.replace(minute=(start.minute // 15) * 15, second=0, microsecond=0) + STEP
+    limit, out = cutoff(user, day, kind), []
+    while start + timedelta(minutes=minutes) <= limit and len(out) < count:
+        if fits_at(user, day, start, minutes, kind, use_fixtures) is None:
+            out.append(start)
+            start += timedelta(minutes=60)          # options an hour apart at least
+        else:
+            start += STEP
+    return out
+
+
 def facts(user, now: datetime, use_fixtures: bool = False, no_answer: bool = False) -> dict:
     day = day_of(user, now)
     band, why = _band(user, day, now, use_fixtures)
