@@ -14,21 +14,23 @@
 just_the_plan: "just give me the plan|give me the plan|skip the rest|skip these|use the defaults|whatever you think"
 
 steps:
-  - key: goal
-    ask: "What are you training for?"
+  - key: persona                    # config/personas.yaml: each one's questions (below, `when: {persona}`) + plan builder
+    ask: "What are you here for?"
     kind: choice_or_text
-    buttons: {"Half marathon": half_marathon, "Get stronger": strength, "Both: hybrid": hybrid, "Something else": other}
-    default: half_marathon
+    buttons: {"Race on a date": race, "Run to stay fit": fit, "Get stronger": strength, "Both: run + lift": both,
+              "New to exercise": new, "Something else": other}
+    default: fit
     required: true
 
+  # --- Race on a date: the date (required: no undated race plans), level, days, minutes, long-run day
   - key: event_date
-    when: {goal: [half_marathon, hybrid, marathon]}
+    when: {persona: [race]}
     ask: "When's the race? Pick the date, or type it (like Mar 1)."
     kind: date
-    buttons: {"No date yet": none}
-    default: none
+    required: true
 
   - key: level
+    when: {persona: [race]}
     ask: "How often do you train now?"
     kind: choice
     buttons: {"Not yet": new, "1–2 days": some, "3–4": regular, "5+": regular_5}
@@ -48,25 +50,82 @@ steps:
     buttons: {"Last weekend": weekend_1, "2 weekends ago": weekend_2, "3 weekends ago": weekend_3}
 
   - key: days_per_week
+    when: {persona: [race, new, other]}
     ask: "How many days a week can you train?"
     kind: number
     range: [1, 7]
     buttons: {"3": 3, "4": 4, "5": 5, "6": 6}
-    default: 5
+    default: 4
 
   - key: minutes_per_session
+    when: {persona: [race, new, other]}
     ask: "How long can a usual session be?"
     kind: minutes
     range: [15, 240]
     buttons: {"30 min": 30, "45 min": 45, "60 min": 60, "90 min": 90}
-    default: 60
+    default: 45
 
   - key: long_session_day           # its length comes from the goal (change it after: "long run 2 hours")
-    when: {goal: [half_marathon, hybrid, marathon]}
+    when: {persona: [race]}
     ask: "Which day suits your long run?"
     kind: weekday
     buttons: {"Saturday": saturday, "Sunday": sunday}
     default: saturday
+
+  # --- Run to stay fit, and Both: run days, miles a week (suggested from their data), what to work on
+  - key: run_days
+    when: {persona: [fit, both]}
+    ask: "How many days a week do you want to run?"
+    kind: number
+    range: [1, 6]
+    buttons: {"2": 2, "3": 3, "4": 4, "5": 5}
+    default: 3
+
+  - key: weekly_miles               # the buttons come from their last 4 weeks when there are any (onboarding.ask)
+    when: {persona: [fit, both]}
+    ask: "About how many miles a week?"
+    kind: distance
+    range: [2, 100]
+    buttons: {"5 mi": 5, "10 mi": 10, "15 mi": 15, "20 mi": 20}
+    default: 10
+
+  - key: focus
+    when: {persona: [fit]}
+    ask: "What do you want to work on?"
+    kind: choice
+    buttons: {"Stay consistent": consistent, "Get faster": faster, "Run longer": longer, "Feel stronger": stronger}
+    default: consistent
+
+  - key: long_cap
+    when: {focus: [longer]}
+    ask: "How long should your long run get?"
+    kind: distance
+    range: [3, 26]
+    buttons: {"6 mi": 6, "8 mi": 8, "10 mi": 10, "13 mi": 13}
+    default: 8
+
+  # --- Get stronger: lift days, the focus, easy runs only if they want them
+  - key: lift_days
+    when: {persona: [strength]}
+    ask: "How many days a week do you want to lift?"
+    kind: number
+    range: [1, 5]
+    buttons: {"2": 2, "3": 3, "4": 4}
+    default: 3
+
+  - key: strength_focus
+    when: {persona: [strength]}
+    ask: "What's the focus?"
+    kind: choice
+    buttons: {"Overall strength": overall, "Upper body": upper, "Lower body": lower, "Build muscle": muscle}
+    default: overall
+
+  - key: easy_runs
+    when: {persona: [strength]}
+    ask: "Want a couple of easy runs a week too?"
+    kind: choice
+    buttons: {"Yes, easy runs": "yes", "No runs": "no"}
+    default: "no"
 
   - key: places                     # sets equipment (gym / home / none) and run_surface (outdoors / treadmill / both)
     ask: "Where do you train?\nTap all that apply, then Done."

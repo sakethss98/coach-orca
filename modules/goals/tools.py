@@ -73,7 +73,7 @@ def _future_day(text: str | None, today: date) -> date | None:
 def _next_step(t, goal: dict) -> tuple[str, dict]:
     """The next questions, or (all answered) the plan they'd get."""
     answers = service.answers(goal)
-    keys = profiles.open_keys(library.load(goal["template"]), answers)
+    keys = profiles.open_keys(service.template_of(goal), answers)
     if keys:
         return _sent({"goal_id": goal["id"], "asked": keys[:profiles.ASKED_AT_A_TIME]},
                      messages.ask("A few questions so the plan fits you:", keys))

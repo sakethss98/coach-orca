@@ -1,0 +1,24 @@
+# Personas (2026-12-04): what they're here for. Each one = its questions (config/onboarding.yaml steps with
+# `when: {persona: [...]}`) + its plan builder + its closing line. A new persona (Hyrox, say) = one more entry here,
+# its questions there, and a template (programs/library/) or a steady-style builder.
+#
+# builder: race (a dated program from the template library), steady (modules/goals/steady.py: rolling weeks, no end
+# date), targets (no plan template yet: weekly targets from their level, and a note that a full program is coming).
+
+personas:
+  race:     {label: "Race on a date", builder: race, goal: half_marathon}
+  fit:      {label: "Run to stay fit", builder: steady,
+             close: "We'll keep you consistent{and_focus}."}
+  both:     {label: "Both: run + lift", builder: steady, close: "We'll keep your runs and lifts steady week by week."}
+  strength: {label: "Get stronger", builder: steady, close: "We'll build your strength week by week."}
+  new:      {label: "New to exercise", builder: steady,
+             close: "We'll start gently and build up, then keep you steady."}
+  other:    {label: "Something else", builder: targets}
+
+# Their typed goal -> a persona (first match wins); a race word alone ("marathon") is a race.
+words:
+  both: "hybrid|both|run and lift|run \\+ lift|runs? and (lift|weights)|plus strength"
+  race: "\\brace\\b|\\bhalf\\b|marathon|\\b(5|10) ?k\\b|21(\\.1)? ?k|13\\.1|26\\.2|\\bevent\\b"
+  strength: "strong|lift|muscle|weights|gym"
+  new: "\\bnew\\b|beginner|just start|getting started|never (run|exercise)|out of shape"
+  fit: "\\bfit\\b|fitness|stay in shape|\\brun(ning)?\\b|jog|health|consistent"

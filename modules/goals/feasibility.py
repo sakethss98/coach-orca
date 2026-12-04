@@ -68,6 +68,8 @@ def entry_week(t: Template, variant: str, history: dict, weeks_left: int | None 
     """Where the plan starts: the first valid week at their level (never below what they did lately); when time is
     short, the earliest valid week after it that still fits. None = no valid week yet."""
     valid = valid_entries(t, variant, history)
+    if variant == "steady":                     # a steady plan's weeks are built from their level: from the first
+        return 1 if valid else None
     if not valid:
         return None
     level = _at_level(t, variant, history, valid)

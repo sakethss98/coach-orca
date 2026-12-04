@@ -10,7 +10,7 @@ from core import db, memory
 from programs import library
 from programs.schema import Template
 from modules.goals import adjust as adjusting
-from modules.goals import direction, feasibility, messages, profile as profiles
+from modules.goals import direction, feasibility, messages, profile as profiles, steady
 from modules.goals.generator import apply_limits as apply_limits_to, generate
 from programs.validate import validate_plan
 
@@ -54,12 +54,13 @@ def profile_for(user, goal: dict, t: Template, start: date, now: datetime, use_f
 def replan_future(user, goal: dict, day: date, now: datetime, use_fixtures: bool, reason: str) -> str | None:
     """The coming days built again from today (their level now, their saved days off), the days already past kept;
     saved only if the whole plan passes every check. None when saved, else why not (nothing changed)."""
-    t = library.load(goal["template"])
+    t = template_of(goal)
     start = _start(day)
     event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
     p, _ = profile_for(user, goal, t, start, now, use_fixtures)
+    t = _with_history(goal, t, p)
     rules = db.confirmed_direction_rules(user.id)
-    best = best_plan(t, p, start, event, direction.strength_by_phase(rules), direction.days_by_discipline(rules),
+    best = best_plan(t, p, start, event, strength_for(user, goal), direction.days_by_discipline(rules),
                      recovery_for(goal, start))
     if best["plan"] is None:
         return "the plan wouldn't fit before your race that way" if not best["a"]["feasible"] else \
@@ -84,11 +85,67 @@ def recovery_for(goal: dict, start: date) -> list[float]:
     return feasibility.recovery(a.get("recent_race_km"), date.fromisoformat(race_day) if race_day else None, start)
 
 
+def template_of(goal: dict) -> Template:
+    """The goal's template: a library one by name, or a steady plan's, built again from its answers
+    (modules/goals/steady.py)."""
+    if goal["template"] == steady.NAME:
+        return steady.template(answers(goal))
+    return library.load(goal["template"])
+
+
+def _with_history(goal: dict, t: Template, p) -> Template:
+    """A steady plan's weeks start from their recent runs: its template built again with their history."""
+    return steady.template(answers(goal), p.history) if goal["template"] == steady.NAME else t
+
+
+def strength_for(user, goal: dict) -> dict:
+    """Lifts a week per phase: a steady plan's own (run + lift, feel stronger), else their confirmed rules."""
+    if goal["template"] == steady.NAME:
+        return steady.lifts_wanted(answers(goal))
+    return direction.strength_by_phase(db.confirmed_direction_rules(user.id))
+
+
+ROLL_WHEN_DAYS = 21
+
+
+def roll_forward(user, day: date, now: datetime, use_fixtures: bool) -> bool:
+    """A steady plan never ends: when fewer than 3 weeks are left, the next weeks are added from where the plan is
+    (its last 3 weeks as history), through every check. True when weeks were added."""
+    found = active(user)
+    if not found or found[0]["template"] != steady.NAME:
+        return False
+    goal, _, days = found
+    if not days or (days[-1]["date"] - day).days >= ROLL_WHEN_DAYS:
+        return False
+    a = answers(goal)
+    weeks = sorted({d["week"] for d in days})[-3:]
+    loads = [sum(x.get("amount") or 0 for d in days if d["week"] == w for x in d["sessions"]
+                 if x["discipline"] == "run" and x.get("status", "planned") not in ("removed", "rescheduled"))
+             for w in weeks]
+    longest = max((x.get("amount") or 0 for d in days[-30:] for x in d["sessions"] if x["discipline"] == "run"),
+                  default=0)
+    history = {"run": {"weekly": loads, "longest_30d": longest}}
+    t = steady.template(a, history)
+    start = days[-1]["date"] + timedelta(days=1)
+    p, _ = profile_for(user, goal, t, start, now, use_fixtures)
+    t = _with_history(goal, t, p)
+    p.history = {**p.history, **history}
+    plan = generate(t, steady.NAME, p, start, None, 1, 0, steady.lifts_wanted(a))
+    offset = max(d["week"] for d in days)
+    merged = days + [{**d, "week": d["week"] + offset} for d in plan["days"] if d["date"] > days[-1]["date"]]
+    if plan["errors"] or validate_plan(merged, p, t, steady.NAME):
+        log.warning("a steady plan couldn't roll forward (%s)", (plan["errors"] or ["checks"])[0][:60])
+        return False
+    _save(goal, merged)
+    db.add_program_adjustments(goal["id"], [{"day": day, "kind": "rolled", "reason": "the next weeks added"}])
+    return True
+
+
 def _save(goal: dict, days: list[dict]) -> None:
     """Every save of a plan's days: each session gets its content first (a run's type, minutes and effort; a lift's
     split and exercises for their equipment), once: content already stored stays (modules/goals/content.py)."""
     from modules.goals import content
-    t = library.load(goal["template"])
+    t = template_of(goal)
     their = answers(goal)
     p = profiles.build(t, their, {}, days[0]["date"] if days else date.today(), [])
     db.save_program_days(goal["id"], content.fill(t, days, p, their.get("equipment")))
@@ -120,12 +177,13 @@ def best_plan(t: Template, p, start: date, event: date | None, strength: dict, m
 
 def proposal(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> tuple[str, dict]:
     """(text, preview) once every question is answered: the plan they'd get, or why it doesn't fit yet."""
-    t = library.load(goal["template"])
+    t = template_of(goal)
     start = _start(day)
     event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
     p, sig = profile_for(user, goal, t, start, now, use_fixtures)
+    t = _with_history(goal, t, p)
     rules = db.confirmed_direction_rules(user.id)
-    best = best_plan(t, p, start, event, direction.strength_by_phase(rules), direction.days_by_discipline(rules),
+    best = best_plan(t, p, start, event, strength_for(user, goal), direction.days_by_discipline(rules),
                      recovery_for(goal, start))
     variant, a, plan = best["variant"], best["a"], best["plan"]
     if plan is None and not a["feasible"]:
@@ -189,13 +247,14 @@ def profiles_facts(t: Template, p) -> dict:
 def planned_days(user, goal: dict, day: date, now: datetime, use_fixtures: bool):
     """(the days the proposed plan would have, the plan profile, the weeks short of lifts), not saved: what
     onboarding's plan message shows before their yes (activate generates the same plan)."""
-    t = library.load(goal["template"])
+    t = template_of(goal)
     start = _start(day)
     event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
     p, _ = profile_for(user, goal, t, start, now, use_fixtures)
+    t = _with_history(goal, t, p)
     a = goal["preview_json"]
     plan = generate(t, goal["variant"], p, start, event, a["entry_week"], a["extra_weeks"],
-                    direction.strength_by_phase(db.confirmed_direction_rules(user.id)),
+                    strength_for(user, goal),
                     max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)),
                     build_up=a.get("build_up") or (), recovery=a.get("recovery") or ())
     return plan["days"], p, plan["strength_short"]
@@ -205,26 +264,28 @@ def with_minutes(user, goal: dict, day: date, now: datetime, use_fixtures: bool,
     """The plan they'd get with `minutes` per session (nothing saved): {"ok": it passes every check, "short": the
     weeks short of lifts}. Onboarding offers the first length that works, never a guess."""
     import dataclasses
-    t = library.load(goal["template"])
+    t = template_of(goal)
     start = _start(day)
     event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
     p, _ = profile_for(user, goal, t, start, now, use_fixtures)
+    t = _with_history(goal, t, p)
     p = dataclasses.replace(p, minutes_per_session=minutes)
     rules = db.confirmed_direction_rules(user.id)
-    best = best_plan(t, p, start, event, direction.strength_by_phase(rules), direction.days_by_discipline(rules),
+    best = best_plan(t, p, start, event, strength_for(user, goal), direction.days_by_discipline(rules),
                      recovery_for(goal, start))
     return {"ok": best["plan"] is not None, "short": best["plan"]["strength_short"] if best["plan"] else []}
 
 
 def activate(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> str:
     """Generate the plan they said yes to and save its days."""
-    t = library.load(goal["template"])
+    t = template_of(goal)
     start = _start(day)
     event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
     p, _ = profile_for(user, goal, t, start, now, use_fixtures)
+    t = _with_history(goal, t, p)
     a = goal["preview_json"]
     plan = generate(t, goal["variant"], p, start, event, a["entry_week"], a["extra_weeks"],
-                    direction.strength_by_phase(db.confirmed_direction_rules(user.id)),
+                    strength_for(user, goal),
                     max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)),
                     build_up=a.get("build_up") or (), recovery=a.get("recovery") or ())
     if plan["errors"]:
@@ -240,7 +301,7 @@ def active(user) -> tuple[dict, Template, list[dict]] | None:
     goal = db.current_goal(user.id)
     if not goal or goal["status"] != "active":
         return None
-    return goal, library.load(goal["template"]), db.program_days(goal["id"])
+    return goal, template_of(goal), db.program_days(goal["id"])
 
 
 def paused_ranges(user, day: date) -> list[tuple[date, date, str]]:
@@ -282,6 +343,8 @@ def adjust_quietly(user, now: datetime, day: date, use_fixtures: bool) -> None:
         found = active(user)
         if not found:
             return
+        if roll_forward(user, day, now, use_fixtures):
+            found = active(user)
         goal, t, days = found
         if not days:
             return
@@ -345,19 +408,20 @@ def copy_days(days: list[dict]) -> list[dict]:
 def rebuild(user, goal: dict, option: dict, day: date, now: datetime, use_fixtures: bool) -> str:
     """Their pick after a break: the rest of the plan again from the last week they completed, with a later date
     or without the lighter weeks. Days already past stay as they were. Validated before anything is saved."""
-    t = library.load(goal["template"])
+    t = template_of(goal)
     old = db.program_days(goal["id"])
     start = _start(day)
     event = option["event"] if option["kind"] == "later_date" else date.fromisoformat(goal["event_date"])
     if isinstance(event, str):
         event = date.fromisoformat(event)
     p, _ = profile_for(user, goal, t, start, now, use_fixtures)
+    t = _with_history(goal, t, p)
     skip = tuple(option.get("skip_weeks") or ())
     kept_weeks = len([n for n in range(option["resume_week"], len(t.variants[goal["variant"]].weeks) + 1)
                       if n not in skip])
     extra = max(0, feasibility.weeks_until(start, event, p.anchor_weekday) - kept_weeks)
     plan = generate(t, goal["variant"], p, start, event, option["resume_week"], extra,
-                    direction.strength_by_phase(db.confirmed_direction_rules(user.id)), skip,
+                    strength_for(user, goal), skip,
                     direction.days_by_discipline(db.confirmed_direction_rules(user.id)))
     past = [d for d in old if d["date"] <= day]
     offset = max((d["week"] for d in past), default=0)

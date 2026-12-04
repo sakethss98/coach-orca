@@ -1,5 +1,6 @@
-"""Onboarding v2 (Fix pass 1, 3.4; reworked 2026-12-03; core/onboarding.py, config/onboarding.yaml): one question at a
-time with a counter and buttons, typed replies read against every question still to come, a calendar for the race
+"""Onboarding v2 (Fix pass 1, 3.4; reworked 2026-12-03; personas 2026-12-04; core/onboarding.py, config/onboarding.yaml,
+config/personas.yaml): "What are you here for?" first, each persona's own questions, the shared ones, one question at
+a time with a counter and buttons, typed replies read against every question still to come, a calendar for the race
 date, ticks in place, and the coach's plan at the end (never without a goal)."""
 import re
 from datetime import UTC, date, datetime, timedelta
@@ -32,19 +33,32 @@ def runs(patch_oura):
 
 
 # Every step answered by pressing buttons (a list = presses in a row on one message).
-PRESSES = {"goal": "Both: hybrid", "event_date": "No date yet", "level": "3–4", "days_per_week": "4",
-           "minutes_per_session": "60 min", "long_session_day": "Saturday", "places": ["Gym", "Outdoors", "Done"],
-           "zip": "60614", "work": "Mon–Fri 9–5", "wake_time": "6:30am", "bedtime": "10:30pm",
-           "preferred_time": "Morning", "notes": "Nothing", "devices": ["Oura", "Done"], "consent": "I agree"}
+SHARED = {"places": ["Gym", "Outdoors", "Done"], "zip": "60614", "work": "Mon–Fri 9–5", "wake_time": "6:30am",
+          "bedtime": "10:30pm", "preferred_time": "Morning", "notes": "Nothing", "devices": ["Oura", "Done"],
+          "consent": "I agree"}
+RACE_DAY = (at(9).date() + timedelta(days=120)).isoformat()
+RACE = {"persona": "Race on a date", "event_date": RACE_DAY, "level": "3–4", "days_per_week": "4",
+        "minutes_per_session": "60 min", "long_session_day": "Saturday", **SHARED}
+FIT = {"persona": "Run to stay fit", "run_days": "3", "weekly_miles": "15 mi", "focus": "Stay consistent",
+       "long_cap": "10 mi", **SHARED}
+BOTH = {"persona": "Both: run + lift", "run_days": "3", "weekly_miles": "15 mi", **SHARED}
+STRENGTH = {"persona": "Get stronger", "lift_days": "3", "strength_focus": "Overall strength", "easy_runs": "No runs",
+            **SHARED}
+NEW = {"persona": "New to exercise", "days_per_week": "3", "minutes_per_session": "30 min", **SHARED}
+PRESSES = RACE
+# Presses on the way to the ZIP question, per persona.
+TO_ZIP = ("Get stronger", "3", "Overall strength", "No runs", "Gym", "Done")
 
 
 def newcomer(coach, minute=0) -> tuple:
-    person = users.get(db.add_user("777", "New"))
+    person = users.get(db.add_user(f"777{minute or ''}", "New"))
     reply = coach.handle_command(person, "start", at(9, minute), args="INVITE1")
     return person, reply
 
 
 def key_of(reply: Reply) -> str:
+    if reply.text.endswith("Keep that?") and "You've averaged" in reply.text:
+        return "weekly_miles"                                         # the miles question, from their data
     return next(s["key"] for s in onboarding.steps() if reply.text.endswith(s["ask"].strip()))
 
 
@@ -68,73 +82,169 @@ def through(coach, person, reply, presses, hour=9):
     return reply, asked
 
 
-def test_a_new_person_gets_one_question_with_a_counter_and_buttons(coach):
+def test_a_new_person_gets_what_are_you_here_for_with_a_counter_and_buttons(coach):
     _, reply = newcomer(coach)
-    assert reply.text.startswith(START) and reply.text.endswith("1 of 15\nWhat are you training for?")
-    assert labels(reply) == ["Half marathon", "Get stronger", "Both: hybrid", "Something else"]
+    assert reply.text.startswith(START) and reply.text.endswith("What are you here for?")
+    assert re.search(r"\n1 of \d+\n", reply.text)
+    assert labels(reply) == ["Race on a date", "Run to stay fit", "Get stronger", "Both: run + lift",
+                             "New to exercise", "Something else"]
 
 
-def test_buttons_all_the_way_through_then_the_plan_and_settings(coach, runs):
+@pytest.mark.parametrize("typed, persona", [("I want to run a half in the spring", "race"),
+                                            ("just stay fit and healthy", "fit"), ("get stronger", "strength"),
+                                            ("run and lift", "both"), ("I'm a total beginner", "new"),
+                                            ("learn to surf", "other")])
+def test_typed_goals_map_to_a_persona(coach, typed, persona):
+    person, _ = newcomer(coach)
+    coach.handle_text(person, typed, at(9, 1))
+    assert db.profile_answers(person.id)["persona"] == persona
+
+
+def test_race_buttons_all_the_way_through_then_the_plan_and_settings(coach, runs):
     from modules.goals import service
     person, reply = newcomer(coach)
-    plan, asked = through(coach, person, reply, PRESSES)
-    assert len(asked) == len(set(asked)) == len(PRESSES)                      # every step once, none twice
-    assert "caffeine_tips" not in asked and "ask_before_changes" not in asked    # not asked: defaults, said in a line
+    plan, asked = through(coach, person, reply, RACE)
+    assert len(asked) == len(set(asked)) == len(RACE)                         # every step once, none twice
+    assert asked[:6] == ["persona", "event_date", "level", "days_per_week", "minutes_per_session",
+                         "long_session_day"]
     assert labels(plan)[:2] == [onboarding.LOOKS_RIGHT, onboarding.CHANGE]
-    assert plan.text.splitlines()[0] == "Mornings before work, long run Saturdays, plus strength."
-    assert onboarding.DEFAULTS_LINE in plan.text
+    assert plan.text.splitlines()[0] == "Mornings before work, long run Saturdays."
+    assert onboarding.DEFAULTS_LINE in plan.text and "Race day is " in plan.text
     done = coach.handle_text(person, onboarding.LOOKS_RIGHT, at(10))
     assert done.text.startswith("Your plan is set up.") and service.active(person)       # the program is live
     person = users.get(person.id)
     rules = person.goals()
     assert rules["schedule"]["bedtime"] == "22:30" and rules["schedule"]["workdays"] == ["mon", "tue", "wed", "thu", "fri"]
     assert rules["schedule"]["work_hours"] == "09:00-17:00"
-    assert rules["caffeine_tips"] is True and person.wearable == "oura" and person.ask_before_changes
+    assert rules["caffeine_tips"] is True and person.wearable == "oura"
     a = db.profile_answers(person.id)
     assert (a["zip"], a["equipment"], a["run_surface"], a["limits"], a["diet"]) == ("60614", "gym", "outdoors",
                                                                                      "none", "none")
 
 
-# --- the closing message: the plan in numbers, from the program -----------------------------------------------------
+def test_only_the_race_persona_asks_for_a_date(coach):
+    for presses in (FIT, BOTH, STRENGTH, NEW):
+        person, reply = newcomer(coach)
+        _, asked = through(coach, person, reply, presses)
+        assert "event_date" not in asked, presses["persona"]
+        with db.connect() as conn:
+            conn.execute("DELETE FROM users WHERE id = ?", (person.id,))
 
-def test_hybrid_on_5_days_of_45_min_lifts_get_their_own_days(coach, runs):
-    """Their profile (2026-12-03): hybrid, 5 days, 45 min, long run Saturday -> each week 3 runs (the long one
-    included) and 2 lifts on days of their own; a run and a lift share a day only when both fit 45 min; no
-    lower-body lift the day before the long run or a hard run; no "longer sessions" offer."""
+
+def test_no_race_date_means_running_to_stay_fit(coach):
+    person, _ = newcomer(coach)
+    coach.handle_text(person, "Race on a date", at(9, 1))
+    switched = coach.handle_text(person, "no date yet", at(9, 2))
+    assert switched.text.startswith(onboarding.NO_DATE_LINE) and key_of(switched) == "run_days"
+    assert db.profile_answers(person.id)["persona"] == "fit"
+
+
+# --- each persona's plan and closing message ---------------------------------------------------------------------
+
+def _steady_week(person):
+    from modules.goals import service
+    goal = db.current_goal(person.id)
+    days, _, _ = service.planned_days(person, goal, at(9).date(), at(9), True)
+    w = min(d["week"] for d in days if d["phase"] == "base")
+    return goal, days, [x for d in days if d["week"] == w for x in d["sessions"]]
+
+
+def test_run_to_stay_fit_suggests_their_miles_and_gets_a_steady_week(coach, runs):
+    person, reply = newcomer(coach)
+    reply = coach.handle_text(person, "Run to stay fit", at(9, 1))
+    miles = coach.handle_text(person, "3", at(9, 2))
+    m = re.search(r"You've averaged (\d+) mi a week\. Keep that\?", miles.text)
+    assert m and labels(miles)[0] == f"Keep {m.group(1)} mi"                     # from their last 4 weeks
+    plan, _ = through(coach, person, miles, {**FIT, "weekly_miles": labels(miles)[0], "focus": "Get faster"})
+    goal, days, week = _steady_week(person)
+    runs_ = [x for x in week if x["discipline"] == "run"]
+    assert goal["template"] == "steady" and goal["event_date"] is None and len(runs_) == 3
+    assert sum(1 for x in runs_ if x["type"] == "pace") == 1                    # get faster: one quicker run
+    assert re.search(r"Your week: 3 runs, about [\d.]+ mi\.", plan.text)
+    assert "We'll keep you consistent and work on getting faster." in plan.text
+    assert "Race day" not in plan.text and "```" in plan.text                     # no countdown; the 3 days
+    lighter = sorted({d["week"] for d in days if d["phase"] == "base"})
+    assert any(any(d["week"] == w for d in days) for w in lighter)
+
+
+def test_run_longer_grows_the_long_run_to_their_cap(coach, runs):
     from modules.goals import service
     person, reply = newcomer(coach)
-    plan, _ = through(coach, person, reply, {**PRESSES, "days_per_week": "5", "minutes_per_session": "45 min",
-                                             "long_session_day": "Saturday"})
-    assert labels(plan) == [onboarding.LOOKS_RIGHT, onboarding.CHANGE], plan.text       # no session-length offer
-    assert "Strength:" not in plan.text and " strength sessions." in plan.text
-    goal = db.current_goal(person.id)
-    days, p, short = service.planned_days(person, goal, at(9).date(), at(9), True)
-    t = service.library.load(goal["template"])
-    full = [w for w in sorted({d["week"] for d in days}) if days[0]["phase"] in ("base", "build")][:4]
-    for w in full:
-        week = [d for d in days if d["week"] == w]
-        runs_ = [d for d in week if any(x["discipline"] == "run" for x in d["sessions"])]
-        lifts = [d for d in week if any(x["discipline"] == "strength" for x in d["sessions"])]
-        assert len(runs_) == 3 and any(d["anchor"] for d in runs_), (w, week)
-        assert len(lifts) == 2 and sum(1 for d in week if d["sessions"]) == 5, (w, week)
-        for d in lifts:                         # a stacked lift fits their 45 min with the run
-            mins = sum(service.messages.minutes_of(x, t, p) or 0 for x in d["sessions"])
-            assert len(d["sessions"]) == 1 or mins <= 45 * 1.05
-        anchor = next(d["date"] for d in week if d["anchor"])
-        before_long = [d for d in week if d["date"] == anchor - timedelta(days=1)]
-        assert not any(x["type"] == "lower" for d in before_long for x in d["sessions"])
-    assert not short
+    plan, _ = through(coach, person, reply, {**FIT, "focus": "Run longer", "long_cap": "10 mi"})
+    goal, days, _ = _steady_week(person)
+    t = service.template_of(goal)
+    longs = [x["amount"] for d in days for x in d["sessions"] if t.session_type(x["discipline"], x["type"]).long]
+    assert max(longs) <= 10 * 1.609344 + 0.1 and longs[-2] > longs[0]
+    assert "build your long run up to 10 mi" in plan.text
 
+
+def test_both_is_steady_runs_plus_2_lifts(coach, runs):
+    person, reply = newcomer(coach)
+    plan, _ = through(coach, person, reply, BOTH)
+    _, _, week = _steady_week(person)
+    assert sum(1 for x in week if x["discipline"] == "run") == 3
+    assert sum(1 for x in week if x["discipline"] == "strength") == 2
+    assert re.search(r"Your week: 3 runs, about [\d.]+ mi, 2 lifts\.", plan.text)
+    assert "We'll keep your runs and lifts steady week by week." in plan.text
+
+
+def test_get_stronger_is_strength_led_with_runs_only_if_wanted(coach):
+    person, reply = newcomer(coach)
+    plan, asked = through(coach, person, reply, STRENGTH)
+    assert asked[:4] == ["persona", "lift_days", "strength_focus", "easy_runs"]
+    _, _, week = _steady_week(person)
+    assert sum(1 for x in week if x["discipline"] == "strength") == 3
+    assert not [x for x in week if x["discipline"] == "run"]                    # no runs: they said so
+    assert "Your week: 3 lifts." in plan.text and "We'll build your strength week by week." in plan.text
+    other, reply = newcomer(coach, 5)
+    through(coach, other, reply, {**STRENGTH, "easy_runs": "Yes, easy runs"})
+    _, _, week = _steady_week(other)
+    assert all(x["type"] == "easy" for x in week if x["discipline"] == "run") and \
+        sum(1 for x in week if x["discipline"] == "run") == 2
+
+
+def test_new_to_exercise_builds_up_then_steady(coach):
+    person, reply = newcomer(coach)
+    plan, _ = through(coach, person, reply, NEW)
+    goal, days, _ = _steady_week(person)
+    phases = [d["phase"] for d in days if d["sessions"]]
+    assert phases[0] == "build_up" and "base" in phases
+    assert re.search(r"It starts with \d+ easy build-up weeks? to get you there\.", plan.text)
+    assert "We'll start gently and build up, then keep you steady." in plan.text
+
+
+def test_something_else_gets_weekly_targets_and_a_goal(coach):
+    person, reply = newcomer(coach)
+    plan, _ = through(coach, person, reply, {**SHARED, "persona": "learn to surf", "days_per_week": "3",
+                                             "minutes_per_session": "45 min"})
+    assert "A full program for learn to surf is coming" in plan.text
+    assert db.current_direction(person.id)["text"] == "learn to surf"
+
+
+def test_a_steady_plan_rolls_forward_with_no_end(coach, runs):
+    from modules.goals import service
+    person, reply = newcomer(coach)
+    through(coach, person, reply, FIT)
+    coach.handle_text(person, onboarding.LOOKS_RIGHT, at(10))
+    days = db.program_days(db.current_goal(person.id)["id"])
+    near_end = days[-1]["date"] - timedelta(days=10)
+    from datetime import datetime, time
+    assert service.roll_forward(users.get(person.id), near_end, datetime.combine(near_end, time(9), person.tz), True)
+    more = db.program_days(db.current_goal(person.id)["id"])
+    assert more[-1]["date"] > days[-1]["date"] + timedelta(days=21)
+    assert not service.roll_forward(users.get(person.id), at(9).date(), at(9), True)   # weeks left: nothing added
+
+
+# --- the race persona's program ----------------------------------------------------------------------------------
 
 def test_a_dated_race_shows_the_plan_in_numbers_from_the_program(coach, runs):
     from modules.goals import service
     person, reply = newcomer(coach)
-    race = at(9).date() + timedelta(days=120)
-    plan, _ = through(coach, person, reply, {**PRESSES, "event_date": race.isoformat(), "goal": "Both: hybrid",
-                                             "notes": "vegetarian"})
+    race = date.fromisoformat(RACE_DAY)
+    plan, _ = through(coach, person, reply, {**RACE, "notes": "vegetarian"})
     goal = db.current_goal(person.id)
     days, _, _ = service.planned_days(person, goal, at(9).date(), at(9), True)
-    t = service.library.load(goal["template"])
+    t = service.template_of(goal)
     sessions = [x for d in days for x in d["sessions"] if not t.session_type(x["discipline"], x["type"]).event]
     counts = (sum(1 for d in days if any(not t.session_type(x["discipline"], x["type"]).event for x in d["sessions"])),
               sum(1 for x in sessions if x["discipline"] == "run"),
@@ -156,39 +266,10 @@ def test_a_dated_race_shows_the_plan_in_numbers_from_the_program(coach, runs):
     assert service.active(person)[0]["event_date"] == race.isoformat()            # FP1-17: the goal is saved
 
 
-def test_no_race_date_still_makes_a_program_and_shows_four_weeks(coach, runs):
-    from modules.goals import service
-    person, reply = newcomer(coach)
-    plan, _ = through(coach, person, reply, {**PRESSES, "goal": "Half marathon"})
-    assert "No race date yet, so here are your first 4 weeks:" in plan.text
-    assert [line.split(":")[0] for line in plan.text.splitlines() if line.startswith("Week ") and ":" in line
-            and line != "Week 1:"] == ["Week 1", "Week 2", "Week 3", "Week 4"]
-    assert onboarding.CLOSE_NO_DATE in plan.text
-    coach.handle_text(person, onboarding.LOOKS_RIGHT, at(10))
-    assert service.active(person)                                                  # never finished without a goal
-
-
-def test_the_counter_doesnt_jump_and_drops_the_race_questions_for_strength(coach):
-    person, reply = newcomer(coach)
-    assert "1 of 15\n" in reply.text
-    assert "2 of 15\n" in coach.handle_text(person, "Half marathon", at(9, 1)).text
-    db.clear_profile(person.id)
-    db.set_onboarding(person.id, onboarding.ASKING, at(9, 2))
-    strength = coach.handle_text(person, "Get stronger", at(9, 3))
-    assert key_of(strength) == "level" and "2 of 13\n" in strength.text       # no race date or long-run day
-
-
-def test_getting_stronger_gets_weekly_targets_and_a_goal(coach):
-    person, reply = newcomer(coach)
-    plan, _ = through(coach, person, reply, {**PRESSES, "goal": "Get stronger"})
-    assert "the target is 4 strength sessions a week, about 60 min each" in plan.text
-    assert db.confirmed_direction_rules(person.id)["strength_sessions_per_week"] == 4
-
-
 def test_a_race_too_soon_says_whats_missing_and_a_change_rebuilds_it(coach, runs):
     person, reply = newcomer(coach)
     soon = at(9).date() + timedelta(days=10)
-    plan, _ = through(coach, person, reply, {**PRESSES, "event_date": soon.isoformat()})
+    plan, _ = through(coach, person, reply, {**RACE, "event_date": soon.isoformat()})
     assert labels(plan)[-1] == onboarding.CHANGE and plan.text.endswith(onboarding.CHANGE_ASK)   # no Looks right
     assert "Looks right" not in plan.text
     m = re.search(r"The earliest date that fits is \w+ (\w+ \d+)\.", plan.text)
@@ -202,16 +283,16 @@ def test_a_race_too_soon_says_whats_missing_and_a_change_rebuilds_it(coach, runs
 
 
 def test_midweek_runs_longer_than_their_time_are_capped_and_said(coach, runs):
-    """45-min sessions (their live answer): the novice plan's 5-mile midweek runs take about 52 min at their pace, so
-    they're capped at 45 min (lower load only); the long run isn't; the plan says so in one line."""
+    """45-min sessions: the novice plan's 5-mile midweek runs take about 52 min at their pace, so they're capped at
+    45 min (lower load only); the long run isn't; the plan says so in one line."""
     from modules.goals import service
     person, reply = newcomer(coach)
-    plan, _ = through(coach, person, reply, {**PRESSES, "minutes_per_session": "45 min"})
+    plan, _ = through(coach, person, reply, {**RACE, "minutes_per_session": "45 min"})
     assert labels(plan) == [onboarding.LOOKS_RIGHT, onboarding.CHANGE]
     assert "Midweek runs are capped at your 45 min; the long run builds as planned." in plan.text
     goal = db.current_goal(person.id)
     days, p, _ = service.planned_days(person, goal, at(9).date(), at(9), True)
-    t = service.library.load(goal["template"])
+    t = service.template_of(goal)
     capped = [x for d in days for x in d["sessions"] if x.get("capped_from")]
     assert capped and all(not d["anchor"] for d in days for x in d["sessions"] if x.get("capped_from"))
     assert all(service.messages.minutes_of(x, t, p) <= 45 for x in capped)
@@ -219,7 +300,7 @@ def test_midweek_runs_longer_than_their_time_are_capped_and_said(coach, runs):
 
 def test_change_something_takes_typed_edits_and_rebuilds_the_plan(coach, runs):
     person, reply = newcomer(coach)
-    plan, _ = through(coach, person, reply, PRESSES)
+    plan, _ = through(coach, person, reply, RACE)
     assert coach.handle_text(person, onboarding.CHANGE, at(10)).text == onboarding.CHANGE_ASK
     changed = coach.handle_text(person, "long run Sunday", at(10, 1))
     assert changed.text.startswith("Changed: long run on Sundays.") and "long run Sundays" in changed.text
@@ -233,14 +314,13 @@ def test_change_something_takes_typed_edits_and_rebuilds_the_plan(coach, runs):
 
 def test_the_race_date_is_a_calendar_with_months_in_place_and_no_past_days(coach):
     person, reply = newcomer(coach)
-    asked = coach.handle_text(person, "Half marathon", at(9, 1))
+    asked = coach.handle_text(person, "Race on a date", at(9, 1))
     assert key_of(asked) == "event_date"
     today = at(9).date()
     nav = [b for b in asked.buttons if b.row == "nav"]
     assert [b.label for b in nav] == ["·", f"{today:%B %Y}", "›"]                  # no going back before this month
     past = [b for b in asked.buttons if b.row.startswith("w") and b.label == str(today.day)]
-    assert not past                                                               # today and earlier can't be picked
-    assert labels(asked)[-1] == "No date yet"
+    assert not past and "No date yet" not in labels(asked)                     # a race has a date
     nxt = coach.handle_text(person, nav[2].data, at(9, 2))
     month = date(today.year + today.month // 12, today.month % 12 + 1, 1)
     assert nxt.edit and [b.label for b in nxt.buttons if b.row == "nav"][1] == f"{month:%B %Y}"
@@ -252,7 +332,7 @@ def test_the_race_date_is_a_calendar_with_months_in_place_and_no_past_days(coach
 
 def test_a_typed_race_date_works_too(coach):
     person, _ = newcomer(coach)
-    coach.handle_text(person, "Half marathon", at(9, 1))
+    coach.handle_text(person, "Race on a date", at(9, 1))
     coach.handle_text(person, "Mar 1", at(9, 2))
     assert db.profile_answers(person.id)["event_date"].endswith("-03-01")
 
@@ -261,7 +341,7 @@ def test_a_typed_race_date_works_too(coach):
 
 def test_5_days_a_week_to_how_often_do_you_train_now_works(coach):
     person, _ = newcomer(coach)
-    for text in ("Half marathon", "No date yet"):
+    for text in ("Race on a date", RACE_DAY):
         reply = coach.handle_text(person, text, at(9, 1))
     assert key_of(reply) == "level"
     got = coach.handle_text(person, "5 days a week", at(9, 2))
@@ -272,7 +352,7 @@ def test_5_days_a_week_to_how_often_do_you_train_now_works(coach):
 
 def test_one_typed_reply_fills_every_question_it_answers(coach):
     person, _ = newcomer(coach)
-    for text in ("Half marathon", "No date yet", "3–4"):
+    for text in ("Race on a date", RACE_DAY, "3–4"):
         reply = coach.handle_text(person, text, at(9, 1))
     assert key_of(reply) == "days_per_week"
     got = coach.handle_text(person, "4 days, long run on Sundays, I'm up at 6 and in bed by 10:30, vegetarian",
@@ -289,7 +369,7 @@ def test_one_typed_reply_fills_every_question_it_answers(coach):
 
 def test_typed_answers_are_read_by_code(coach):
     person, reply = newcomer(coach)
-    typed = {"goal": "run a half in the spring", "event_date": "Mar 1", "level": "twice a week",
+    typed = {"persona": "run a half in the spring", "event_date": "Mar 1", "level": "twice a week",
              "days_per_week": "5", "minutes_per_session": "an hour", "long_session_day": "sat",
              "places": "gym and outdoors", "zip": "10001", "work": "Sun–Thu 8–4", "wake_time": "6",
              "bedtime": "around 11", "preferred_time": "evening", "notes": "bad left knee, and I'm vegan"}
@@ -297,28 +377,37 @@ def test_typed_answers_are_read_by_code(coach):
         assert key_of(reply) == key, (key, reply.text)
         reply = coach.handle_text(person, text, at(9, 1 + n))
     a = db.profile_answers(person.id)
-    assert (a["goal"], a["level"], a["days_per_week"], a["minutes_per_session"]) == ("half_marathon", "some", 5, 60)
+    assert (a["persona"], a["goal"], a["level"], a["days_per_week"], a["minutes_per_session"]) == \
+        ("race", "half_marathon", "some", 5, 60)
     assert (a["work_hours"], a["workdays"], a["wake_time"], a["bedtime"]) == \
         ("08:00-16:00", ["sun", "mon", "tue", "wed", "thu"], "06:00", "23:00")
     assert (a["equipment"], a["run_surface"], a["limits"], a["diet"]) == ("gym", "outdoors", "bad left knee", "vegan")
     assert a["event_date"].endswith("-03-01")
 
 
+def test_typed_miles_and_run_days_for_staying_fit(coach):
+    person, _ = newcomer(coach)
+    coach.handle_text(person, "Run to stay fit", at(9, 1))
+    got = coach.handle_text(person, "I run 4 days, about 20 miles a week", at(9, 2))
+    a = db.profile_answers(person.id)
+    assert (a["run_days"], a["weekly_miles"], a["weekly_km"]) == (4, 20.0, 32.2) and key_of(got) == "focus"
+
+
 def test_an_unclear_answer_is_asked_once_more_then_skipped_with_a_default(coach):
     person, reply = newcomer(coach)
-    for text in ("Half marathon", "No date yet", "3–4"):
+    for text in ("Race on a date", RACE_DAY, "3–4"):
         reply = coach.handle_text(person, text, at(9, 1))
     assert key_of(reply) == "days_per_week"
     again = coach.handle_text(person, "lots", at(9, 2))
     assert again.text.startswith(onboarding.AGAIN) and key_of(again) == "days_per_week"
     moved = coach.handle_text(person, "dunno", at(9, 3))
     assert moved.text.startswith("No problem") and key_of(moved) == "minutes_per_session"
-    assert db.profile_answers(person.id)["days_per_week"] == 5                   # the default
+    assert db.profile_answers(person.id)["days_per_week"] == 4                   # the default
 
 
 def test_a_zip_that_isnt_one_is_asked_again(coach):
     person, reply = newcomer(coach)
-    for text in ("Get stronger", "3–4", "3", "30 min", "Gym", "Done"):
+    for text in TO_ZIP:
         reply = coach.handle_text(person, text, at(9, 1))
     assert key_of(reply) == "zip"
     again = coach.handle_text(person, "1234", at(9, 2))
@@ -328,10 +417,10 @@ def test_a_zip_that_isnt_one_is_asked_again(coach):
 
 def test_just_give_me_the_plan_fills_the_rest_in_one_line(coach, runs):
     person, reply = newcomer(coach)
-    for text in ("Half marathon", "No date yet"):
+    for text in ("Race on a date", RACE_DAY):
         reply = coach.handle_text(person, text, at(9, 1))
     skipped = coach.handle_text(person, "just give me the plan", at(9, 2))
-    assert skipped.text.startswith("I'll assume 5 days a week, 60 min.") and key_of(skipped) == "zip"
+    assert skipped.text.startswith("I'll assume 4 days a week, 45 min.") and key_of(skipped) == "zip"
     after_zip = coach.handle_text(person, "60614", at(9, 3))
     assert key_of(after_zip) == "consent"                                        # the one step that must be asked
     plan = coach.handle_text(person, "I agree", at(9, 4))
@@ -343,11 +432,11 @@ def test_it_resumes_where_it_stopped_and_never_asks_twice(coach):
     from langgraph.checkpoint.memory import InMemorySaver
     from core.coach import Coach
     person, reply = newcomer(coach)
-    for text in ("Get stronger", "3–4"):
+    for text in ("Get stronger", "3"):
         reply = coach.handle_text(person, text, at(9, 1))
     later = Coach(InMemorySaver(), use_fixtures=True)                           # a restart in between
     resumed = later.handle_command(person, "start", at(18))
-    assert key_of(resumed) == "days_per_week" == key_of(reply)
+    assert key_of(resumed) == "strength_focus" == key_of(reply)
 
 
 def test_a_message_that_isnt_an_answer_goes_to_the_agent_and_the_question_follows(coach, chat_model):
@@ -357,7 +446,7 @@ def test_a_message_that_isnt_an_answer_goes_to_the_agent_and_the_question_follow
     chat_model.script = [say("About 10 g of protein.")]
     answered = coach.handle_text(person, "what's left to eat today", at(9, 2))
     assert answered.text.startswith("About 10 g of protein.") and answered.text.endswith(reply.text)
-    assert labels(answered) == labels(reply) and "level" not in db.profile_answers(person.id)
+    assert labels(answered) == labels(reply) and "lift_days" not in db.profile_answers(person.id)
 
 
 @pytest.mark.parametrize("args", ["", "SOMECODE"])
@@ -375,7 +464,7 @@ def test_the_zip_sets_their_time_zone(coach, monkeypatch):
     points["properties"]["timeZone"] = "America/Denver"
     monkeypatch.setattr(weather, "_get", lambda url: points)
     person, reply = newcomer(coach)
-    for text in ("Get stronger", "3–4", "3", "30 min", "Gym", "Done"):
+    for text in TO_ZIP:
         reply = coach.handle_text(person, text, at(9, 1))
     coach.handle_text(person, "80202", at(9, 2))
     assert users.get(person.id).tz.key == "America/Denver"
@@ -386,7 +475,7 @@ def test_when_the_time_zone_lookup_fails_twice_it_asks_with_buttons(coach, monke
     calls = []
     monkeypatch.setattr(places, "timezone_for", lambda z: calls.append(z))          # the lookup fails every time
     person, reply = newcomer(coach)
-    for text in ("Get stronger", "3–4", "3", "30 min", "Gym", "Done"):
+    for text in TO_ZIP:
         reply = coach.handle_text(person, text, at(9, 1))
     asked = coach.handle_text(person, "60614", at(9, 2))
     assert len(calls) == 2 and key_of(asked) == "time_zone"                          # one retry, then ask
@@ -403,14 +492,14 @@ def test_the_admin_can_run_onboarding_again_for_one_person(coach, user):
         conn.execute("UPDATE users SET telegram_chat_id = '111' WHERE id = 1")
     me = users.default()
     first = coach.handle_command(me, "onboard", at(9))
-    assert first.text.endswith("What are you training for?")                         # the admin, right away
+    assert first.text.endswith("What are you here for?")                         # the admin, right away
     person, _ = newcomer(coach)
     coach.handle_text(person, "Get stronger", at(9, 1))
     said = coach.handle_command(me, "onboard", at(9, 2), args=str(person.id))
     assert said.text == f"Onboarding restarts for user {person.id} at their next message."
     assert db.profile_answers(person.id) == {}
     asked = coach.handle_text(person, "hi", at(9, 3))                                # not read as an answer
-    assert asked.text.endswith("What are you training for?") and db.profile_answers(person.id) == {}
+    assert asked.text.endswith("What are you here for?") and db.profile_answers(person.id) == {}
     refused = coach.handle_command(person, "onboard", at(9, 4))
     assert refused.text.startswith("I don't have /onboard.")                         # not for anyone else
 
@@ -527,7 +616,7 @@ def test_before_week_one_start_today_is_a_primer_never_hiit(coach, runs, monkeyp
     from modules.goals import service
     monkeypatch.setattr(day_plan, "_worded", lambda text, user: text)
     person, reply = newcomer(coach)
-    through(coach, person, reply, {**PRESSES, "goal": "Half marathon"}, hour=11)
+    through(coach, person, reply, RACE, hour=11)
     offered = coach.handle_text(person, onboarding.LOOKS_RIGHT, at(11, 30))
     assert offered.text.endswith(onboarding.START_ASK) and service.before_week_one(person, at(11).date())
     started = coach.handle_text(person, onboarding.START_TODAY, at(11, 31))
@@ -543,8 +632,8 @@ def test_a_new_runner_gets_build_up_weeks_counted_in_the_plan(coach):
     week 1's long run, counted in the plan; week 1 lines are the first build-up week's (short) runs."""
     from modules.goals import service
     person, reply = newcomer(coach)
-    plan, _ = through(coach, person, reply, {**PRESSES, "goal": "Half marathon", "level": "Not yet",
-                                             "devices": ["None"]})
+    later = (at(9).date() + timedelta(days=200)).isoformat()                    # room for the build-up weeks
+    plan, _ = through(coach, person, reply, {**RACE, "event_date": later, "level": "Not yet", "devices": ["None"]})
     m = re.search(r"It starts with (\d+) easy build-up weeks that grow your long run from ([\d.]+ mi) to 4 mi", plan.text)
     assert m and int(m.group(1)) >= 3, plan.text
     goal = db.current_goal(person.id)
@@ -560,8 +649,8 @@ def test_5_plus_days_asks_about_a_recent_race_and_starts_with_recovery_weeks(coa
     """A half marathon 2 weekends ago: about a week of easy running per 10 km, counted from the race date."""
     from modules.goals import service
     person, reply = newcomer(coach)
-    presses = {**PRESSES, "goal": "Half marathon", "level": "5+", "recent_race": "Half marathon",
-               "recent_race_date": "2 weekends ago", "days_per_week": "5"}
+    presses = {**RACE, "level": "5+", "recent_race": "Half marathon", "recent_race_date": "2 weekends ago",
+               "days_per_week": "5"}
     plan, asked = through(coach, person, reply, presses)
     assert asked[asked.index("level") + 1:asked.index("level") + 3] == ["recent_race", "recent_race_date"]
     m = re.search(r"It starts with (\d) easy recovery weeks? after your race", plan.text)
@@ -570,7 +659,7 @@ def test_5_plus_days_asks_about_a_recent_race_and_starts_with_recovery_weeks(coa
     days, _, _ = service.planned_days(person, goal, at(9).date(), at(9), True)
     first = [d for d in days if d["sessions"]]
     assert first[0]["phase"] == "recovery"
-    t = service.library.load(goal["template"])
+    t = service.template_of(goal)
     assert all(not (t.session_type(x["discipline"], x["type"]).long or t.session_type(x["discipline"], x["type"]).hard)
                for d in days if d["phase"] == "recovery" for x in d["sessions"])       # easy running, not zero
     assert any(x["discipline"] == "run" for d in days if d["phase"] == "recovery" for x in d["sessions"])
@@ -578,7 +667,7 @@ def test_5_plus_days_asks_about_a_recent_race_and_starts_with_recovery_weeks(coa
 
 def test_a_race_they_mention_is_read_at_any_level(coach):
     person, _ = newcomer(coach)
-    for text in ("Half marathon", "No date yet"):
+    for text in ("Race on a date", RACE_DAY):
         coach.handle_text(person, text, at(9, 1))
     got = coach.handle_text(person, "3–4 days, and I ran a marathon 2 weeks ago", at(9, 2))
     a = db.profile_answers(person.id)
@@ -598,7 +687,7 @@ def test_recovery_is_a_week_per_10_km_from_the_race_date():
 
 def test_a_marathon_has_no_template_yet_weekly_targets_from_their_level_and_a_note(coach):
     person, reply = newcomer(coach)
-    plan, asked = through(coach, person, reply, {**PRESSES, "goal": "I want to run a marathon", "level": "3–4",
+    plan, asked = through(coach, person, reply, {**RACE, "persona": "I want to run a marathon", "level": "3–4",
                                                  "long_session_day": "Sunday"})
     assert "event_date" in asked and "long_session_day" in asked                    # still a race: its date asked
     assert "A full program for a marathon is coming; I'll tell you when it's ready." in plan.text
@@ -613,7 +702,7 @@ def test_a_time_goal_is_kept(coach, runs):
     person, reply = newcomer(coach)
     reply = coach.handle_text(person, "half marathon under 1:50", at(9, 1))
     assert db.profile_answers(person.id)["target_time"] == 110 and key_of(reply) == "event_date"
-    plan, _ = through(coach, person, reply, {**PRESSES, "goal": "Half marathon"})
+    plan, _ = through(coach, person, reply, RACE)
     assert service_answers(person)["target_time"] == 110
 
 
@@ -625,29 +714,24 @@ def service_answers(person):
 # --- weekends are training days; their own days off ------------------------------------------------------------
 
 def test_weekends_are_training_days_in_their_plan(coach, runs):
-    """Their profile (hybrid, 5 days, 45 min, long run Saturday): Saturday and Sunday are training days every week
-    (Sunday an upper-body lift: no leg load the day after the long run), rest days on weekdays."""
+    """Run + lift (their profile now): Saturday and Sunday are training days every steady week, rest on weekdays."""
     from modules.goals import service
     person, reply = newcomer(coach)
-    through(coach, person, reply, {**PRESSES, "days_per_week": "5", "minutes_per_session": "45 min"})
+    through(coach, person, reply, BOTH)
     goal = db.current_goal(person.id)
     days, _, _ = service.planned_days(person, goal, at(9).date(), at(9), True)
-    weeks = [w for w in sorted({d["week"] for d in days}) if any(d["phase"] in ("base", "build") and d["week"] == w
-                                                                   for d in days)]
-    for w in weeks[1:5]:                                   # full weeks (the first may start mid-week)
+    weeks = sorted({d["week"] for d in days if d["phase"] == "base"})
+    for w in weeks[1:4]:                                   # full weeks (the first may start mid-week)
         week = {d["date"].weekday(): d for d in days if d["week"] == w}
         assert week[5]["sessions"] and week[6]["sessions"], (w, week)
-        assert all(x["type"] == "upper" or x["discipline"] == "cross" for x in week[6]["sessions"])
-        assert all(not week[d]["sessions"] for d in range(7) if d not in (5, 6) and not week[d]["sessions"])
 
 
 def test_sundays_off_typed_in_onboarding_is_saved_and_kept(coach, runs):
     from modules.goals import service
     person, _ = newcomer(coach)
-    coach.handle_text(person, "Both: hybrid", at(9, 1))
-    got = coach.handle_text(person, "no date yet, and I keep Sundays off", at(9, 2))
+    coach.handle_text(person, "Both: run + lift", at(9, 1))
+    got = coach.handle_text(person, "3 days, and I keep Sundays off", at(9, 2))
     assert users.get(person.id).goals()["rest_days"] == ["sunday"] and "Sundays off" in got.text
-    reply = coach.handle_text(person, "No date yet", at(9, 3)) if key_of(got) == "event_date" else got
-    through(coach, person, reply, PRESSES)
+    through(coach, person, got, BOTH)
     days, _, _ = service.planned_days(person, db.current_goal(person.id), at(9).date(), at(9), True)
     assert not [d for d in days if d["date"].weekday() == 6 and d["sessions"] and not d["anchor"]]
