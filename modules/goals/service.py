@@ -67,7 +67,8 @@ def proposal(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> 
         return messages.not_feasible(t, a, event), a
     plan = generate(t, variant, p, start, event, a["entry_week"], a["extra_weeks"],
                     direction.strength_by_phase(db.confirmed_direction_rules(user.id)),
-                    max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)))
+                    max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)),
+                    build_up=a.get("build_up") or ())
     if plan["errors"]:
         db.update_goal(goal["id"], status="not_feasible", variant=variant, preview_json={**a, "errors": plan["errors"]})
         return ("I couldn't make a plan that keeps every safety check with these answers: "
@@ -133,7 +134,8 @@ def planned_days(user, goal: dict, day: date, now: datetime, use_fixtures: bool)
     a = goal["preview_json"]
     plan = generate(t, goal["variant"], p, start, event, a["entry_week"], a["extra_weeks"],
                     direction.strength_by_phase(db.confirmed_direction_rules(user.id)),
-                    max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)))
+                    max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)),
+                    build_up=a.get("build_up") or ())
     return plan["days"], p, plan["strength_short"]
 
 
@@ -152,7 +154,7 @@ def with_minutes(user, goal: dict, day: date, now: datetime, use_fixtures: bool,
         return {"ok": False, "short": []}
     rules = db.confirmed_direction_rules(user.id)
     plan = generate(t, variant, p, start, event, a["entry_week"], a["extra_weeks"], direction.strength_by_phase(rules),
-                    max_days=direction.days_by_discipline(rules))
+                    max_days=direction.days_by_discipline(rules), build_up=a.get("build_up") or ())
     return {"ok": not plan["errors"], "short": plan["strength_short"]}
 
 
@@ -165,7 +167,8 @@ def activate(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> 
     a = goal["preview_json"]
     plan = generate(t, goal["variant"], p, start, event, a["entry_week"], a["extra_weeks"],
                     direction.strength_by_phase(db.confirmed_direction_rules(user.id)),
-                    max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)))
+                    max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)),
+                    build_up=a.get("build_up") or ())
     if plan["errors"]:
         return "Something changed since I showed you the plan, so nothing was set up. Ask me again to rebuild it."
     db.save_program_days(goal["id"], plan["days"])

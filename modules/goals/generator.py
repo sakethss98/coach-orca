@@ -227,6 +227,22 @@ def _fit_time(t: Template, profile: Profile, week: _Week) -> list[str]:
     return dropped
 
 
+BUILD_UP = "build_up"
+
+
+def _scaled(t: Template, week, fraction: float):
+    """A build-up week: the template week with every distance session at `fraction` of its size (to 0.1 km, at
+    least 1 km), easy recovery sessions as they are."""
+    sessions = []
+    for s in week.sessions:
+        measure = t.disciplines[s.discipline].measure
+        st = t.session_type(s.discipline, s.type)
+        if s.amount and measure == "km" and not st.recovery:
+            s = s.model_copy(update={"amount": max(1.0, int(s.amount * fraction * 10) / 10)})
+        sessions.append(s)
+    return week.model_copy(update={"phase": BUILD_UP, "lighter": False, "sessions": sessions})
+
+
 def _steady_lifts(t: Template, weeks: list) -> list[str]:
     """Lifts a week never jump past the weekly growth limit over the 3 weeks before (a lift fits some weeks and not
     others when it has to share a day with a run): the extra one goes, a stacked one first."""
@@ -289,7 +305,8 @@ def _cap_to_time(t: Template, profile: Profile, week: _Week) -> list[str]:
 
 def generate(t: Template, variant: str, profile: Profile, start: date, event: date | None = None,
              entry_week: int = 1, extra_weeks: int = 0, strength_per_week: dict[str, int] | None = None,
-             skip_weeks: tuple[int, ...] = (), max_days: dict[str, int] | None = None) -> dict:
+             skip_weeks: tuple[int, ...] = (), max_days: dict[str, int] | None = None,
+             build_up: list[float] | tuple = ()) -> dict:
     """{"days": [{"date", "week" (the plan's week), "tweek" (the template's week), "phase", "anchor", "sessions"}],
     "changes": [what code changed and why], "strength_short": [{week, phase, wanted, placed, time}] for weeks
     with fewer strength sessions than asked (time = {needed_min, limit_min} when a lift didn't fit their time),
@@ -298,6 +315,10 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
     template_weeks = t.variants[variant].weeks
     tweeks = [entry_week] * extra_weeks + [n for n in range(entry_week, len(template_weeks) + 1) if n not in skip_weeks]
     weeks = [template_weeks[n - 1] for n in tweeks]
+    if build_up:            # easy build-up weeks first: week 1 at a fraction of its size (feasibility.build_up)
+        first = template_weeks[0]
+        weeks = [_scaled(t, first, f) for f in build_up] + weeks
+        tweeks = [0] * len(build_up) + tweeks
     rules = t.rules(variant)
     days_of = anchors(start, event, profile.anchor_weekday, len(weeks))
     discipline_days = max_days
@@ -314,7 +335,7 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
         for s in w.sessions:
             week.days.setdefault(anchor + timedelta(days=s.at), []).append(
                 _session(t, s.discipline, s.type, s.amount, s.minutes))
-        wanted = per_phase.get(w.phase, 0)
+        wanted = per_phase.get("base" if w.phase == BUILD_UP else w.phase, 0)
         # Hybrid (lifts asked for): days set aside for them, keeping at least MIN_RUN_DAYS for the template.
         reserve = min(wanted, max(0, max_days - MIN_RUN_DAYS)) if hybrid else 0
         changes += _drop_to_days(t, week, max_days - reserve)

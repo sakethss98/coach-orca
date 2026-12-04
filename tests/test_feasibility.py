@@ -1,11 +1,12 @@
 """modules/goals/feasibility.py and paces.py: which variant, from which week, whether it fits before the event,
 and a finish time from their own runs (Riegel), never a fixed pace."""
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
 from programs import library
 from modules.goals import paces
+from tests.test_generator import profile
 from modules.goals.feasibility import assess, choose_variant, predict_finish, valid_entries, weeks_until
 
 HALF = library.load("half_marathon")
@@ -47,10 +48,36 @@ def test_too_little_time_is_not_feasible_and_says_the_earliest_date():
     assert a["earliest_event"] == date(2027, 3, 22) and a["earliest_event"].weekday() == RACE.weekday()
 
 
-def test_not_ready_for_week_one_says_what_week_one_needs():
-    a = assess(HALF, "novice", {"run": {"weekly": [5, 6, 6], "longest_30d": 3}}, START, RACE, SUNDAY)
-    assert not a["feasible"] and a["entry_week"] is None
-    assert a["build_to"] == {"run": pytest.approx(4 * 1.609344 / 1.25)}      # week 1's 4 mi long run / 1.25
+def test_short_of_week_one_starts_with_build_up_weeks_counted_in_the_plan():
+    """Their longest run lately is 3 km, week 1's long run 4 mi (6.4 km): easy build-up weeks first, the first
+    within 1.2x of what they did, each next up to 1.2x more, until week 1 follows within the limits."""
+    a = assess(HALF, "novice", {"run": {"weekly": [5, 6, 6], "longest_30d": 3}}, START, None, SUNDAY)
+    assert a["feasible"] and a["entry_week"] == 1 and a["build_up"]
+    lead = a["build_up"]
+    assert lead[0] * 4 * 1.609344 <= 3 * 1.2 + 1e-6                               # the first long run: within reach
+    assert lead[0] * 12 * 1.609344 <= 6 * 1.2 + 1e-6                              # the first week: within reach
+    assert all(b <= a_ * 1.2 + 1e-6 for a_, b in zip(lead, lead[1:])) and lead[-1] < 1 <= lead[-1] * 1.2 + 1e-6
+    assert a["weeks_needed"] == len(HALF.variants["novice"].weeks) + len(lead)
+
+
+def test_build_up_weeks_pass_every_safety_check_and_too_soon_offers_the_earliest_date():
+    from modules.goals.generator import generate
+    history = {"run": {"weekly": [5, 6, 6], "longest_30d": 3}}
+    race = START + timedelta(days=7 * 20)
+    a = assess(HALF, "novice", history, START, race, SUNDAY)
+    p = profile(history=history)
+    plan = generate(HALF, "novice", p, START, race, a["entry_week"], a["extra_weeks"], build_up=a["build_up"])
+    assert plan["errors"] == []
+    phases = [d["phase"] for d in plan["days"] if d["sessions"]]
+    assert phases[0] == "build_up" and "build_up" not in phases[phases.index("base"):]
+    soon = assess(HALF, "novice", history, START, START + timedelta(days=7 * 13), SUNDAY)
+    assert not soon["feasible"] and soon["earliest_event"] > START + timedelta(days=7 * 13)
+
+
+def test_a_new_runner_with_nothing_recorded_starts_with_a_build_up():
+    from modules.goals.profile import NEW_RUNNER
+    a = assess(HALF, "novice", {"run": dict(NEW_RUNNER)}, START, None, SUNDAY)
+    assert a["feasible"] and len(a["build_up"]) >= 3
 
 
 def test_weeks_until_counts_the_event_week():

@@ -390,8 +390,9 @@ def test_goal_texts_have_no_snake_case_null_or_window(user):
     finish = {"predicted_minutes": 147, "target_minutes": 150, "within": True, "from": {"distance_km": 5.0}}
     texts = [messages.preview(t, "novice", a, RACE, days, p, finish), messages.set_up(t, days, RACE),
              messages.not_feasible(t, feasibility.assess(t, "novice", p.history, date(2027, 1, 4), RACE, 6), RACE),
-             messages.not_feasible(t, feasibility.assess(t, "novice", {"run": {"weekly": [5, 6, 6], "longest_30d": 3}},
-                                                         start, RACE, 6), RACE),
+             messages.preview(t, "novice", feasibility.assess(t, "novice", {"run": {"weekly": [5, 6, 6],
+                                                                                  "longest_30d": 3}}, start, RACE, 6),
+                              RACE, days, p, None),
              messages.status_text(t, days, date(2026, 11, 20), RACE, [{"kind": "held", "reason": "the long run "
                                                                        "session missed on Sun Nov 15"}]),
              messages.limit_saved("knee", ["running_impact", "deep_knee_bend"], 3, None),

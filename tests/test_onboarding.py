@@ -531,3 +531,19 @@ def test_before_week_one_start_today_is_an_easy_day_never_hiit(coach, runs, monk
     assert offered.text.endswith(onboarding.START_ASK) and service.before_week_one(person, at(11).date())
     started = coach.handle_text(person, onboarding.START_TODAY, at(11, 31))
     assert "HIIT" not in started.text and "easy run" in started.text, started.text
+
+
+def test_a_new_runner_gets_build_up_weeks_counted_in_the_plan(coach):
+    """Testers may be new runners: "Not yet" and nothing recorded -> easy build-up weeks from about a mile up to
+    week 1's long run, counted in the plan; week 1 lines are the first build-up week's (short) runs."""
+    from modules.goals import service
+    person, reply = newcomer(coach)
+    plan, _ = through(coach, person, reply, {**PRESSES, "goal": "Half marathon", "level": "Not yet",
+                                             "devices": ["None"]})
+    m = re.search(r"It starts with (\d+) easy build-up weeks that grow your long run from ([\d.]+ mi) to 4 mi", plan.text)
+    assert m and int(m.group(1)) >= 3, plan.text
+    goal = db.current_goal(person.id)
+    days, _, _ = service.planned_days(person, goal, at(9).date(), at(9), True)
+    assert [d["phase"] for d in days if d["sessions"]][0] == "build_up"
+    coach.handle_text(person, onboarding.LOOKS_RIGHT, at(10))
+    assert service.active(person)

@@ -65,6 +65,35 @@ def build_to(t: Template, variant: str) -> dict[str, float]:
     return {name: _long(t, first, name) / grow for name in t.disciplines if _long(t, first, name)}
 
 
+BUILD_UP_GROWTH = 0.2      # ours: each build-up week grows by at most this much (under the 25% safety limit)
+MAX_BUILD_UP_WEEKS = 12
+
+
+def build_up(t: Template, variant: str, history: dict) -> list[float]:
+    """Easy build-up weeks before week 1 when their recent training is short of it (2026-12-03): each is week 1 at a
+    fraction of its size (the long session and the week's load), the first within the growth limits of what they
+    did lately, each next one up to BUILD_UP_GROWTH more, until week 1 itself follows within the limits. [] when
+    week 1 is already within reach (or nothing to grow from)."""
+    first = template_weeks(t, variant)[0]
+    grow = 1 + BUILD_UP_GROWTH
+    fraction = 1.0
+    for name in t.disciplines:
+        long1 = _long(t, first, name)
+        load1 = sum(x.get("amount") or 0 for xs in first["days"].values() for x in xs if x["discipline"] == name
+                    and not (t.session_type(x["discipline"], x["type"]).recovery))
+        mine = history.get(name, {})
+        longest, weekly = mine.get("longest_30d") or 0, max(mine.get("weekly", [])[-3:], default=0)
+        if long1 and longest:
+            fraction = min(fraction, grow * longest / long1)
+        if load1 and weekly:
+            fraction = min(fraction, grow * weekly / load1)
+    out = []
+    while fraction < 1 and len(out) < MAX_BUILD_UP_WEEKS:
+        out.append(int(fraction * 1000) / 1000)       # rounded down: never past the limit
+        fraction = out[-1] * grow                     # each week from the one before as written
+    return out
+
+
 def anchors(start: date, event: date | None, anchor_weekday: int, weeks: int) -> list[date]:
     """The anchor day of each program week. With a dated event the last anchor is the event day, and the
     training weeks before it end on their own long-session weekday; without one, they run from the first
@@ -89,15 +118,20 @@ def weeks_until(start: date, event: date, anchor_weekday: int) -> int:
 def assess(t: Template, variant: str, history: dict, start: date, event: date | None,
            anchor_weekday: int) -> dict:
     """{"variant", "entry_week", "weeks_needed", "weeks_left", "feasible", "extra_weeks", "earliest_event",
-    "build_to"}. Not feasible: no entry week yet (build_to says what week 1 needs), or too few weeks."""
+    "build_to", "build_up"}. Their recent training short of week 1: easy build-up weeks first (build_up, each a
+    fraction of week 1), counted in the weeks needed. Not feasible: too few weeks (earliest_event says when it fits),
+    or nothing to build from (build_to says what week 1 needs)."""
     weeks = len(t.variants[variant].weeks)
     left = weeks_until(start, event, anchor_weekday) if event else None
     entry = entry_week(t, variant, history, left)
+    lead = [] if entry else build_up(t, variant, history)
+    if lead:
+        entry = 1
     out = {"variant": variant, "entry_week": entry, "weeks_left": None, "extra_weeks": 0, "earliest_event": None,
-           "build_to": None if entry else build_to(t, variant)}
+           "build_to": None if entry else build_to(t, variant), "build_up": lead}
     if entry is None:
         return {**out, "weeks_needed": None, "feasible": False}
-    needed = weeks - entry + 1
+    needed = weeks - entry + 1 + len(lead)
     out["weeks_needed"] = needed
     if event is None:
         return {**out, "feasible": True}

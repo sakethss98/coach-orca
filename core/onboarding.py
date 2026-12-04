@@ -828,7 +828,21 @@ def _program_facts(user, a: dict, built, day: date, now: datetime, use_fixtures:
             "weekly": weekly, "week1": _week_one(user, t, days, p, now, use_fixtures),
             "capped_at": p.minutes_per_session if any(x.get("capped_from") for d in days for x in d["sessions"])
             else None,
+            "build_up": _build_up_facts(t, goal, days),
             "lifts_short": _lifts_short(a, short)}
+
+
+def _build_up_facts(t, goal: dict, days: list[dict]) -> dict | None:
+    """{"weeks", "from", "to"} when the plan starts with build-up weeks: how many, and the long run they grow from
+    and to (week 1's), in their units. None otherwise."""
+    from modules.goals import messages as goal_messages
+    weeks = len((goal.get("preview_json") or {}).get("build_up") or [])
+    if not weeks:
+        return None
+    longs = [x for d in days if d["anchor"] for x in d["sessions"] if t.session_type(x["discipline"], x["type"]).long]
+    if len(longs) <= weeks:
+        return {"weeks": weeks, "from": None, "to": None}
+    return {"weeks": weeks, "from": goal_messages.amount(t, longs[0]), "to": goal_messages.amount(t, longs[weeks])}
 
 
 def _lifts_short(a: dict, short: list[dict]) -> dict | None:
@@ -910,6 +924,11 @@ def plan_text(f: dict) -> str:
                          (f" and {f['strength']} strength sessions." if f["strength"] else "."))
             lines += [f"Week {w['week']}: {w['runs']} runs" + (f" (long {w['long']})" if w["long"] else "") +
                       (f", {w['strength']} strength" if w["strength"] else "") for w in f["weekly"]]
+        b = f.get("build_up")
+        if b:
+            lines.append(f"It starts with {b['weeks']} easy build-up week{'s' if b['weeks'] > 1 else ''}"
+                         + (f" that grow your long run from {b['from']} to {b['to']}, where week 1 begins."
+                            if b["from"] else ", so week 1 starts within reach."))
         if f.get("capped_at"):
             lines.append(f"Midweek runs are capped at your {f['capped_at']} min; the long run builds as planned.")
         short = f.get("lifts_short")

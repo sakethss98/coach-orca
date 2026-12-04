@@ -27,6 +27,9 @@ QUESTIONS = {
     "easy_pace": "What's your usual easy pace per mile (like 10:30)?",
 }
 ASKED_AT_A_TIME = 2
+# ours (2026-12-03): what a new runner with nothing recorded is assumed to manage, so the plan builds up to week 1
+# from there (about 1 mile at a time, 3 a week) instead of starting at a 4-mile long run.
+NEW_RUNNER = {"longest_30d": 1.6, "weekly": [4.8]}
 PACE_WEEKS = 6
 NO_TARGET = "none"
 
@@ -84,6 +87,10 @@ def limits_of(rows: list[dict]) -> list[Limit]:
 def build(t: Template, answers: dict, signals_by_day: dict, start: date, limit_rows: list[dict]) -> Profile:
     """The Profile from their answers ({key: value}) and data."""
     history = signals.history(signals_by_day, start, t)
+    if answers.get("level") == "new":       # new to it and nothing recorded: start from a short run, not week 1
+        for name, d in t.disciplines.items():
+            if d.measure == "km" and not (history.get(name) or {}).get("longest_30d"):
+                history[name] = {**(history.get(name) or {}), **NEW_RUNNER}
     pace_kinds = sorted({k for d in t.disciplines.values() if d.measure == "km" for k in d.kinds})
     runs = signals.runs(signals_by_day, pace_kinds, start - timedelta(weeks=PACE_WEEKS), start - timedelta(days=1))
     target = answers.get("target_time")

@@ -55,7 +55,9 @@ def preview(t: Template, variant: str, a: dict, event: date | None, days: list[d
     strength = sum(1 for d in days if d["phase"] == "build" for x in d["sessions"] if x["discipline"] == "strength")
     build_weeks = len({d["week"] for d in days if d["phase"] == "build"})
     lines = [f"{t.title}" + (f", {day_label(event)} · {a['weeks_left']} weeks from now." if event else ".")]
-    start = f"starting at week {a['entry_week']}" if a["entry_week"] > 1 else "from week 1"
+    lead = len(a.get("build_up") or [])
+    start = (f"starting with {lead} easy build-up week{'s' if lead > 1 else ''}" if lead else
+             f"starting at week {a['entry_week']}" if a["entry_week"] > 1 else "from week 1")
     hold = f"; the first {a['extra_weeks']} weeks hold steady before it builds" if a["extra_weeks"] else ""
     lines.append(f"Plan: {variant} ({t.variants[variant].source.split(',')[0]}), {start}{hold}.")
     if longs:
@@ -159,7 +161,7 @@ def _clock_time(minutes: float | None) -> str | None:
     return f"{h}:{rest // 60:02d}:{rest % 60:02d}" if h else f"{rest // 60}:{rest % 60:02d}"
 
 
-PHASES = {"base": "base", "build": "build", "peak": "peak", "taper": "taper"}
+PHASES = {"build_up": "build-up", "base": "base", "build": "build", "peak": "peak", "taper": "taper"}
 
 
 def on_track(done: int, planned: int, first_day: date | None, today: date) -> str:
