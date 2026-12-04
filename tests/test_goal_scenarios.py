@@ -204,8 +204,11 @@ OFFER = "Sorry about the knee. Want me to plan around your knee, with no running
 
 def test_e_14_a_knee_limit_is_saved_on_yes_and_the_next_plan_has_no_run(coach, user, chat_model, fake_llm):
     chat = Chat(coach, user, chat_model)
-    first = chat.send("my knee hurts when I run", 9, 0, [say(OFFER)])
-    assert first == f"{OFFER}\n\n{MEDICAL}" and not db.active_limits(user.id)
+    asked = chat.send("my knee hurts when I run", 9, 0)                   # item 7: code asks one question first
+    assert asked == "Sorry about your knee. How is it?" and chat.buttons[1] == "Hurts when I move"
+    first = chat.send("Hurts when I move", 9, 1)                          # the 3 days, then the offer
+    assert "Want me to plan around your knee until it's better?" in first and first.endswith(MEDICAL)
+    assert not db.active_limits(user.id)
     saved = chat.send("yes", 9, 2, [call("save_limit", body_area="knee", kind="pain", avoid=["running_impact"],
                                          intensity_cap=None, start_text=None, end_text=None), say("")])
     assert saved == ("Saved: no running impact for your knee until you tell me it's better.\n\n"
@@ -228,7 +231,8 @@ def test_a_pain_or_illness_answer_ends_with_the_codes_line_never_the_models_own(
 
 def test_e_14_a_yes_to_the_offer_always_saves_the_limit(coach, user, chat_model):
     chat = Chat(coach, user, chat_model)
-    chat.send("my knee hurts when I run", 9, 0, [say(OFFER)])
+    chat.send("my knee hurts when I run", 9, 0)
+    chat.send("Hurts when I move", 9, 1)
     chat.send("yes", 9, 2, [call("save_limit", body_area="knee", kind="pain", avoid=["running_impact"],
                                  intensity_cap=None, start_text=None, end_text=None), say("")])
     assert chat_model.tool_choices[-2:] == ["save_limit", None]          # code made the save happen first
@@ -237,7 +241,7 @@ def test_e_14_a_yes_to_the_offer_always_saves_the_limit(coach, user, chat_model)
 
 def test_e_14_saved_without_the_tool_is_never_said(coach, user, chat_model):
     false = "Saved: no running impact for your knee until you tell me it's better."
-    reply = Chat(coach, user, chat_model).send("my knee hurts when I run", 9, 0, [say(false), say(false)])
+    reply = Chat(coach, user, chat_model).send("my knee hurts when I run, what now?", 9, 0, [say(false), say(false)])
     assert "Saved" not in reply and not db.active_limits(user.id)
 
 

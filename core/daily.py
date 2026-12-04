@@ -237,7 +237,18 @@ def tick(user, now: datetime, deliver, use_fixtures: bool = False) -> list[str]:
                         exempt=("gap",), note="no answer to the question"):
                     out.append("day_plan")
         elif not nudges.blocked(user, "day_plan", now):
-            if nudges.send(user, "day_plan", day_plan.build(user, now, use_fixtures), now, deliver):
+            from core import body_signals         # their data says take it easy: one question first (item 7)
+            asked = (user.goals().get("signal_pending") or {})
+            asked_today = asked.get("kind") == "data" and asked.get("day") == day.isoformat()
+            cause = None if asked_today else body_signals.data_trigger(user, now, use_fixtures)
+            if cause:
+                if nudges.send(user, "signal_question", body_signals.data_question(cause), now, deliver):
+                    body_signals.mark_asked(user, now, cause, day)       # only once it went out
+                    out.append("signal_question")
+            elif asked_today and now < plan_deadline(user, day, datetime.fromisoformat(asked["asked_at"])):
+                pass                              # waiting for their answer (it brings the plan)
+            elif nudges.send(user, "day_plan", day_plan.build(user, now, use_fixtures), now, deliver,
+                             **({"exempt": ("gap",), "note": "no answer to the question"} if asked_today else {})):
                 out.append("day_plan")
     check = activity_check(user, day, now, use_fixtures)
     if check and nudges.send(user, "activity_check", check, now, deliver):

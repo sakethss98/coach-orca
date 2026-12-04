@@ -312,6 +312,16 @@ CREATE TABLE IF NOT EXISTS scheduled_sessions (
     created_at    TEXT NOT NULL,
     PRIMARY KEY (user_id, day)
 );
+-- A day changed by what their body said (core/body_signals.py): the session that day (rest, easier, or raised), read
+-- first by the day plan and the 3-day view. One per person and day.
+CREATE TABLE IF NOT EXISTS day_adjust (
+    user_id       INTEGER NOT NULL,
+    day           TEXT NOT NULL,
+    kind          TEXT NOT NULL,              -- pain | sore | headache | ill | data | great
+    session_json  TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    PRIMARY KEY (user_id, day)
+);
 -- The plan's days as they were before their last schedule edit, for [Undo] (one per person, replaced each edit).
 CREATE TABLE IF NOT EXISTS plan_undo (
     user_id     INTEGER PRIMARY KEY,
@@ -1664,6 +1674,31 @@ def post_workout_windows(user_id: int, since: datetime) -> list[dict]:
         rows = conn.execute("SELECT * FROM post_workout_sent WHERE user_id = ? AND end >= ?",
                             (user_id, _iso(since))).fetchall()
     return [dict(r) for r in rows]
+
+
+def set_day_adjust(user_id: int, day: date, kind: str, session: dict, now: datetime) -> None:
+    with connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO day_adjust (user_id, day, kind, session_json, created_at) "
+                     "VALUES (?, ?, ?, ?, ?)", (user_id, day.isoformat(), kind, json.dumps(session), _iso(now)))
+
+
+def clear_day_adjust(user_id: int, day: date) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM day_adjust WHERE user_id = ? AND day = ?", (user_id, day.isoformat()))
+
+
+def day_adjust(user_id: int, day: date) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM day_adjust WHERE user_id = ? AND day = ?",
+                           (user_id, day.isoformat())).fetchone()
+    return {**dict(row), "session": json.loads(row["session_json"])} if row else None
+
+
+def day_adjusts_between(user_id: int, start: date, end: date) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM day_adjust WHERE user_id = ? AND day BETWEEN ? AND ? ORDER BY day",
+                            (user_id, start.isoformat(), end.isoformat())).fetchall()
+    return [{**dict(r), "session": json.loads(r["session_json"])} for r in rows]
 
 
 def set_plan_undo(user_id: int, goal_id: int, days: list[dict], now: datetime) -> None:

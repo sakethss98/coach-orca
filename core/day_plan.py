@@ -46,9 +46,13 @@ WEEKDAY_KEYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturda
 REST_DAY = {"type": "rest", "minutes": 0, "label": "a rest day", "rest": True}
 
 
-def _session(user, day: date, band: str) -> dict:
+def _session(user, day: date, band: str, adjusted: bool = True) -> dict:
     """{"type", "minutes", "label"}: a session they added for this day ("Add it to tomorrow's plan?" [Add]; with
     "start"), else today's program session (a hard one becomes a walk on a recover day), else the band's steer."""
+    if adjusted:                                         # what their body said changed this day (core/body_signals)
+        changed = db.day_adjust(user.id, day)
+        if changed:
+            return changed["session"]
     added = db.scheduled_session(user.id, day)
     blocks = None
     if day.weekday() in [WEEKDAY_KEYS.index(d) for d in (user.goals().get("rest_days") or []) if d in WEEKDAY_KEYS] \
@@ -203,6 +207,11 @@ def _worded(code_text: str, user) -> str:
 
 def build(user, now: datetime, use_fixtures: bool = False, no_answer: bool = False, word: bool = True) -> Reply:
     """The day plan Reply, saved as today's plan (the activity check and "your plan" read it)."""
+    hype = ""
+    if not db.day_adjust(user.id, day_of(user, now)) and _band(user, day_of(user, now), now, use_fixtures)[0] == "push":
+        from core import body_signals              # the device says push: raise today's run when it's safe
+        line = body_signals.hype_line(user, now, use_fixtures)
+        hype = f"{line}\n" if line else ""
     f = facts(user, now, use_fixtures, no_answer)
     code_text = text(f)
     primer = ""
@@ -214,4 +223,4 @@ def build(user, now: datetime, use_fixtures: bool = False, no_answer: bool = Fal
         db.set_daily_checkin(user.id, date.fromisoformat(f["day"]),
                              plan_json={"type": f["session"]["type"], "session": f["session"]["label"],
                                         "start": f["start"].isoformat(), "minutes": f["session"]["minutes"]})
-    return Reply((_worded(code_text, user) if word else code_text) + primer, BUTTONS)
+    return Reply(hype + (_worded(code_text, user) if word else code_text) + primer, BUTTONS)

@@ -21,10 +21,15 @@ SHORT = {"easy run": "Easy run", "short easy run": "Short run", "long run": "Lon
 
 
 def _short(label: str) -> str:
-    label = label.strip()
+    """A label short enough for the 30-character view: "a 30-min walk" -> "Walk", "Upper body strength" -> "Upper
+    body"."""
+    import re
+    label = re.sub(r"^(an?|the)\s+", "", label.strip(), flags=re.I)
+    label = re.sub(r"^\d+[- ]?min(utes)?\s+(of\s+)?", "", label, flags=re.I)
+    label = re.sub(r"\s+plus\s+.*$", "+", label)                       # a raised run: "Easy run+"
     for key, short in SHORT.items():
-        if label.lower().startswith(key.lower()):
-            return short
+        if label.lower().rstrip("+").startswith(key.lower()):
+            return short + ("+" if label.endswith("+") else "")
     words = label.split()
     return " ".join(words[:2])[:11].capitalize()
 
@@ -97,6 +102,12 @@ def _today_lines(user, now: datetime, use_fixtures: bool) -> list[str]:
 
 
 def _day_lines(user, found, day: date, use_fixtures: bool, past: bool = False) -> list[str]:
+    changed = None if past else db.day_adjust(user.id, day)      # what their body said changed this day
+    if changed:
+        s = changed["session"]
+        if s.get("rest"):
+            return [_line("", "Rest day", None)]
+        return [_line(_time(user, day, s["minutes"], s["type"], use_fixtures), _short(s["label"]), s["minutes"])]
     sessions = _sessions_on(user, found, day)
     rest_days = user.goals().get("rest_days") or []
     if not sessions:

@@ -107,6 +107,23 @@ class Coach:
             if daily.is_code_answer(user, text, now_, self.use_fixtures):
                 self._exchange(user, msg_time, text, by_code, "voice" if source == "voice" else None)
                 return code_reply["reply"]
+            from core import body_signals          # what their body says: one question, then the 3 days (code)
+
+            def body(session, now):
+                code_reply["reply"] = body_signals.answer(user, text, now, self.use_fixtures) or \
+                    body_signals.handle(user, text, now, self.use_fixtures)
+                config = {"configurable": {"thread_id": session["thread_id"], "user_id": user.id,
+                                           "now": now.isoformat(), "session_id": session["id"],
+                                           "use_fixtures": self.use_fixtures}}
+                self.agent.update_state(config, {"messages": [HumanMessage(text),        # in the thread, so a later
+                                                              AIMessage(code_reply["reply"].text)]},  # "yes" is read
+                                        as_node="respond")                                         # with it in view
+                return code_reply["reply"].text
+            if (body_signals.pending(user, now_) and body_signals.answer(user, text, now_, self.use_fixtures,
+                                                                         dry_run=True)) or \
+                    (body_signals.detect(text) and not body_signals.busy(user, text, now_)):
+                self._exchange(user, msg_time, text, body, "voice" if source == "voice" else None)
+                return code_reply["reply"]
         if onboarding.active(user) or onboarding.state(user) == onboarding.PENDING:
             built = {}
 
