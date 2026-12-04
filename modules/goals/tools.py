@@ -673,6 +673,83 @@ def direction_check(config: RunnableConfig) -> str:
                     "not_measured": "lift weights, muscle, body composition (no lift log or measurements)"})
 
 
+def _day_sessions(t, day_text: str | None, session: str | None):
+    """(goal, template, days, the day, its planned sessions matching `session`) or a reason."""
+    found = service.active(t.user)
+    if not found:
+        return "no goal plan is set up"
+    goal, template, days = found
+    on = _plan_day(day_text, t) if day_text else t.day
+    wanted = sessions.session_filter(template, session) if session else (None, None)
+    if on is None or wanted is None:
+        return "could not read the day or the session"
+    day = next((d for d in days if d["date"] == on), None)
+    picked = [x for x in (day or {}).get("sessions", []) if x.get("status", "planned") not in ("removed", "skipped",
+                                                                                                  "rescheduled")
+              and sessions.matches(x, wanted)]
+    return goal, template, days, on, picked
+
+
+def _content_of(goal, template, days, x, on):
+    """A session's stored content (computed the same way if an older plan has none yet)."""
+    from modules.goals import content
+    if x.get("content"):
+        return x["content"]
+    p = profiles.build(template, service.answers(goal), {}, days[0]["date"], [])
+    lifts = [y for d in days if d["week"] == next(d["week"] for d in days if d["date"] == on)
+             for y in d["sessions"] if y["discipline"] == "strength"]
+    return content.session_content(template, x, on, p, service.answers(goal).get("equipment"), len(lifts),
+                                   next((i for i, y in enumerate(lifts) if y is x), 0))
+
+
+@access(READ)
+@tool(response_format="content_and_artifact")
+def session_details(day_text: str | None, session: str | None, config: RunnableConfig) -> tuple[str, dict]:
+    """What's in a planned session of their goal plan ("what's in Monday's strength?", "what's my run today?"): the
+    stored content, the same answer every time. day_text: the day as they said it (null = today); session: its type
+    or kind ("strength", "long run"), or null for every session that day."""
+    from modules.goals import content
+    t = turn(config)
+    found = _day_sessions(t, day_text, session)
+    if isinstance(found, str):
+        return as_json({"found": False, "reason": found}), {}
+    goal, template, days, on, picked = found
+    if not picked:
+        return _sent({"found": False}, f"Nothing like that is planned for {messages.day_label(on)}.")
+    text = "\n".join(content.text(_content_of(goal, template, days, x, on)) for x in picked)
+    return _sent({"found": True}, f"{messages.day_label(on)}:\n{text}")
+
+
+@access(WRITE)
+@tool(response_format="content_and_artifact")
+def swap_exercise(day_text: str | None, swap_out: str, swap_in: str, config: RunnableConfig) -> tuple[str, dict]:
+    """Swap one exercise in a planned strength session for another ("swap squats for lunges on Monday"). day_text:
+    the day as they said it (null = the next strength session); swap_out / swap_in: the exercises as they named them.
+    Saved at once; the session is shown as it is now."""
+    from modules.goals import content
+    t = turn(config)
+    found = _day_sessions(t, day_text, "strength")
+    if isinstance(found, str):
+        return as_json({"swapped": False, "reason": found}), {}
+    goal, template, days, on, picked = found
+    if not picked and not day_text:                       # no day said: the next strength session from today
+        nxt = next((d for d in days if d["date"] >= t.day and any(x["discipline"] == "strength"
+                                                                  and x.get("status", "planned") == "planned"
+                                                                  for x in d["sessions"])), None)
+        if nxt:
+            on, picked = nxt["date"], [x for x in nxt["sessions"] if x["discipline"] == "strength"]
+    if not picked:
+        return _sent({"swapped": False}, f"There's no strength session planned for {messages.day_label(on)}.")
+    x = picked[0]
+    result = content.swap(_content_of(goal, template, days, x, on), swap_out, swap_in,
+                          service.answers(goal).get("equipment"))
+    if isinstance(result, str):
+        return _sent({"swapped": False}, f"Nothing changed: {result}.")
+    x["content"], said = result
+    db.save_program_days(goal["id"], days)
+    return _sent({"swapped": True}, f"Swapped: {said}.\n{messages.day_label(on)}:\n{content.text(x['content'])}")
+
+
 @access(WRITE)
 @tool(response_format="content_and_artifact")
 def set_rest_days(days: list[Weekday], config: RunnableConfig) -> tuple[str, dict]:
@@ -697,7 +774,7 @@ def set_rest_days(days: list[Weekday], config: RunnableConfig) -> tuple[str, dic
 
 TOOLS = [create_goal, answer_goal, confirm_goal, goal_today, goal_status, save_limit, end_limit, choose_plan_option,
          set_direction_goal, confirm_direction_rules, direction_check, add_session, edit_session, remove_session,
-         edit_goal, end_goal, set_rest_days]
+         edit_goal, end_goal, set_rest_days, session_details, swap_exercise]
 
 
 # --- the bedtime offer on a program day: through the program's own sessions (moved, never missed) -----------------

@@ -6,7 +6,7 @@ examples:
   - "something easy today, what do you suggest?"
   - "Plan me a run and then a gym session after it."
   - "After three straight run days, should I lift legs tomorrow?"
-tools: [start_checkin, submit_checkin, plan_workout, confirm_override, explain_plan, get_today, refresh_health, workouts,
+tools: [session_details, swap_exercise, start_checkin, submit_checkin, plan_workout, confirm_override, explain_plan, get_today, refresh_health, workouts,
         mark_done, add_manual_workout, goal_today, training_load, save_bedtime]
 sources: [their device, calendar, plans, check-in]
 rubric:

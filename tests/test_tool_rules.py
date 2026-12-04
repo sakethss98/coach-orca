@@ -502,3 +502,42 @@ def test_keep_sundays_off_is_saved_and_the_coming_days_rebuilt(coach, user, chat
     from core import day_plan
     sunday = next(d["date"] for d in after if d["date"] > at(9).date() and d["date"].weekday() == 6)
     assert day_plan._session(users.get(user.id), sunday, "push")["type"] == "rest"   # the day plan rests too
+
+
+# --- item 5: a fully built plan: content stored, asked about, swapped ------------------------------------------
+
+@needs_fixtures
+def test_every_session_is_stored_with_its_content_when_the_plan_is_made(user, plan):
+    for d in db.program_days(plan["id"]):
+        for x in d["sessions"]:
+            c = x["content"]
+            if x["discipline"] == "strength":
+                assert c["split"] in ("lower", "upper", "full_body", "legs", "push", "pull") and \
+                    5 <= len(c["exercises"]) <= 6
+            elif x["discipline"] == "run":
+                assert c["kind"] == "run" and c["effort"]
+
+
+@needs_fixtures
+def test_a_strength_question_gets_the_same_stored_answer_and_a_swap_edits_it(coach, user, chat_model, plan):
+    lift = next(d for d in db.program_days(plan["id"]) if d["date"] > at(9).date()
+                and any(x["discipline"] == "strength" and "squat" in x["content"]["exercises"][0]["name"].lower()
+                        for x in d["sessions"]))
+    day = f"{lift['date']:%b} {lift['date'].day}"
+    chat = Chat(coach, user, chat_model)
+    first = chat.send("what's in Monday's strength?", 9, 0, [call("session_details", day_text=day,
+                                                                      session="strength"), say("")])
+    again = chat.send("what's in Monday's strength?", 9, 1, [call("session_details", day_text=day,
+                                                                      session="strength"), say("")])
+    assert first == again and "```" in first and "strength, about " in first
+    stored = next(x for x in lift["sessions"] if x["discipline"] == "strength")["content"]
+    old = stored["exercises"][0]["name"]
+    swapped = chat.send("swap squats for lunges", 9, 2, [call("swap_exercise", day_text=day, swap_out="squats",
+                                                              swap_in="lunges"), say("")])
+    assert swapped.startswith(f"Swapped: {old} → ") and "lunges" in swapped.lower()
+    after = next(x for d in db.program_days(plan["id"]) if d["date"] == lift["date"] for x in d["sessions"]
+                 if x["discipline"] == "strength")["content"]
+    assert after["exercises"][0]["name"] != old and after["exercises"][1:] == stored["exercises"][1:]
+    shown = chat.send("what's in Monday's strength?", 9, 3, [call("session_details", day_text=day,
+                                                                      session="strength"), say("")])
+    assert after["exercises"][0]["name"] in shown                                        # the swap is what's stored

@@ -72,7 +72,7 @@ def replan_future(user, goal: dict, day: date, now: datetime, use_fixtures: bool
     merged = past + [{**d, "week": d["week"] + offset} for d in plan["days"] if d["date"] > day]
     if plan["errors"] or validate_plan(merged, p, t, goal["variant"]):
         return "it wouldn't pass the plan's safety checks"
-    db.save_program_days(goal["id"], merged)
+    _save(goal, merged)
     db.add_program_adjustments(goal["id"], [{"day": day, "kind": "replanned", "reason": reason}])
     return None
 
@@ -82,6 +82,16 @@ def recovery_for(goal: dict, start: date) -> list[float]:
     a = answers(goal)
     race_day = a.get("recent_race_date")
     return feasibility.recovery(a.get("recent_race_km"), date.fromisoformat(race_day) if race_day else None, start)
+
+
+def _save(goal: dict, days: list[dict]) -> None:
+    """Every save of a plan's days: each session gets its content first (a run's type, minutes and effort; a lift's
+    split and exercises for their equipment), once: content already stored stays (modules/goals/content.py)."""
+    from modules.goals import content
+    t = library.load(goal["template"])
+    their = answers(goal)
+    p = profiles.build(t, their, {}, days[0]["date"] if days else date.today(), [])
+    db.save_program_days(goal["id"], content.fill(t, days, p, their.get("equipment")))
 
 
 def _start(day: date) -> date:
@@ -219,7 +229,7 @@ def activate(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> 
                     build_up=a.get("build_up") or (), recovery=a.get("recovery") or ())
     if plan["errors"]:
         return "Something changed since I showed you the plan, so nothing was set up. Ask me again to rebuild it."
-    db.save_program_days(goal["id"], plan["days"])
+    _save(goal, plan["days"])
     db.update_goal(goal["id"], status="active", asked_at=None)
     if plan["changes"]:
         db.add_program_adjustments(goal["id"], [{"day": start, "kind": "built", "reason": c} for c in plan["changes"]])
@@ -254,7 +264,7 @@ def apply_limits(user, goal: dict, t: Template, days: list[dict], day: date, now
     errors = validate_plan(future, p, t, goal["variant"])
     if errors:
         return []
-    db.save_program_days(goal["id"], future)
+    _save(goal, future)
     if changes:
         db.add_program_adjustments(goal["id"], [{"day": day, "kind": "limit", "reason": c} for c in changes])
     return changes
@@ -284,10 +294,10 @@ def adjust_quietly(user, now: datetime, day: date, use_fixtures: bool) -> None:
                 db.update_goal(goal["id"], options_json=result["options"])
             return
         if result["changes"]:
-            db.save_program_days(goal["id"], result["days"])
+            _save(goal, result["days"])
             db.add_program_adjustments(goal["id"], result["changes"])
         elif result["days"] != days:
-            db.save_program_days(goal["id"], result["days"])
+            _save(goal, result["days"])
     except Exception as e:
         log.warning("goal adjustments skipped (%s)", type(e).__name__)
 
@@ -355,7 +365,7 @@ def rebuild(user, goal: dict, option: dict, day: date, now: datetime, use_fixtur
     merged = past + future
     if plan["errors"] or validate_plan(merged, p, t, goal["variant"]):
         return "I couldn't fit the rest of the plan safely that way, so nothing changed. Want the other option?"
-    db.save_program_days(goal["id"], merged)
+    _save(goal, merged)
     db.update_goal(goal["id"], event_date=event, options_json=None)
     db.add_program_adjustments(goal["id"], [{"day": day, "kind": option["kind"],
                                              "reason": f"back after a break: from week {option['resume_week']}"}])
@@ -396,7 +406,7 @@ def save_changed_days(user, goal: dict, t: Template, new_days: list[dict], day: 
     errors = validate_plan(new_days, p, t, goal["variant"])
     if errors:
         return _plain_error(errors[0])
-    db.save_program_days(goal["id"], new_days)
+    _save(goal, new_days)
     db.add_program_adjustments(goal["id"], [{"day": day, "kind": kind, "reason": reason}])
     return None
 
