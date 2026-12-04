@@ -45,16 +45,36 @@ def valid_entries(t: Template, variant: str, history: dict) -> list[int]:
     return found
 
 
+def _at_level(t: Template, variant: str, history: dict, valid: list[int]) -> int:
+    """The first valid week at their level: its long session and its week's load are each at least what they did
+    lately (never below it, 2026-12-03); the latest valid week when none reaches them (an experienced runner holds
+    there, the extra weeks repeating it)."""
+    weeks = template_weeks(t, variant)
+    for n in valid:
+        w = weeks[n - 1]
+        if all(_long(t, w, name) >= (history.get(name, {}).get("longest_30d") or 0) - 1e-9 and
+               _week_load(t, w, name) >= max(history.get(name, {}).get("weekly", [])[-3:], default=0) - 1e-9
+               for name in t.disciplines if t.disciplines[name].measure == "km"):
+            return n
+    return valid[-1]
+
+
+def _week_load(t: Template, week: dict, name: str) -> float:
+    return sum(x.get("amount") or 0 for xs in week["days"].values() for x in xs if x["discipline"] == name
+               and not t.session_type(x["discipline"], x["type"]).recovery)
+
+
 def entry_week(t: Template, variant: str, history: dict, weeks_left: int | None = None) -> int | None:
-    """Where the plan starts: the earliest valid week that still fits before the event (so they get the whole
-    build), or the latest valid week when time is short. None = no valid week yet."""
+    """Where the plan starts: the first valid week at their level (never below what they did lately); when time is
+    short, the earliest valid week after it that still fits. None = no valid week yet."""
     valid = valid_entries(t, variant, history)
     if not valid:
         return None
+    level = _at_level(t, variant, history, valid)
     if weeks_left is None:
-        return valid[0]
+        return level
     total = len(t.variants[variant].weeks)
-    fitting = [n for n in valid if total - n + 1 <= weeks_left]
+    fitting = [n for n in valid if n >= level and total - n + 1 <= weeks_left]
     return fitting[0] if fitting else valid[-1]
 
 
@@ -94,6 +114,25 @@ def build_up(t: Template, variant: str, history: dict) -> list[float]:
     return out
 
 
+RECOVERY_KM_PER_WEEK = 10      # about a week of easy runs per 10 km raced (decided 2026-12-03)
+RECOVERY_FROM, RECOVERY_TO = 0.5, 0.82     # ours: easy weeks at half the entry week's size, growing to 82%
+
+
+def recovery(race_km: float | None, race_day: date | None, start: date) -> list[float]:
+    """Easy recovery weeks after a recent race, counted from the race date: round(km / 10) weeks (at least 1),
+    those still ahead of `start`; each week's size as a fraction of the program's first week (easy runs, never
+    zero), growing by at most 1.2x a week. [] when there's no race or the recovery is already over."""
+    if not race_km or not race_day:
+        return []
+    ends = race_day + timedelta(days=7 * max(1, round(race_km / RECOVERY_KM_PER_WEEK)))
+    left = -(-(ends - start).days // 7)
+    out, f = [], RECOVERY_FROM
+    for _ in range(max(0, left)):
+        out.append(round(min(f, RECOVERY_TO), 3))
+        f *= 1 + BUILD_UP_GROWTH
+    return out
+
+
 def anchors(start: date, event: date | None, anchor_weekday: int, weeks: int) -> list[date]:
     """The anchor day of each program week. With a dated event the last anchor is the event day, and the
     training weeks before it end on their own long-session weekday; without one, they run from the first
@@ -116,7 +155,7 @@ def weeks_until(start: date, event: date, anchor_weekday: int) -> int:
 
 
 def assess(t: Template, variant: str, history: dict, start: date, event: date | None,
-           anchor_weekday: int) -> dict:
+           anchor_weekday: int, recovery_weeks: list[float] | tuple = ()) -> dict:
     """{"variant", "entry_week", "weeks_needed", "weeks_left", "feasible", "extra_weeks", "earliest_event",
     "build_to", "build_up"}. Their recent training short of week 1: easy build-up weeks first (build_up, each a
     fraction of week 1), counted in the weeks needed. Not feasible: too few weeks (earliest_event says when it fits),
@@ -128,10 +167,11 @@ def assess(t: Template, variant: str, history: dict, start: date, event: date | 
     if lead:
         entry = 1
     out = {"variant": variant, "entry_week": entry, "weeks_left": None, "extra_weeks": 0, "earliest_event": None,
-           "build_to": None if entry else build_to(t, variant), "build_up": lead}
+           "build_to": None if entry else build_to(t, variant), "build_up": lead,
+           "recovery": list(recovery_weeks)}
     if entry is None:
         return {**out, "weeks_needed": None, "feasible": False}
-    needed = weeks - entry + 1 + len(lead)
+    needed = weeks - entry + 1 + len(lead) + len(recovery_weeks)
     out["weeks_needed"] = needed
     if event is None:
         return {**out, "feasible": True}

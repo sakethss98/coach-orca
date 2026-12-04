@@ -55,7 +55,7 @@ shared:
 
 placement:
   - {kind: rest_before_long, days: 1, variants: [novice]}
-  - {kind: light_after_long, days: 1}                          # only cross-training or rest the day after
+  - {kind: light_after_long, days: 1, allow: [strength.upper]}   # only cross-training, an upper-body lift (ours, 2026-12-03: no leg load) or rest the day after
   - {kind: keep_away_from_event, session: strength.lower, days: 7}
   - {kind: keep_away_from_long, session: strength.lower, before: 2, after: 1}
   - {kind: keep_away_from_hard, session: strength.lower, before: 1}   # ours (2026-12-03): no heavy legs the day before a hard run

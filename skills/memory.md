@@ -9,7 +9,7 @@ examples:
   - "go ahead and change my plan without checking with me"
   - "check with me before you change anything"
   - "take my sleep from the watch instead of the ring"
-tools: [remember, forget, list_memory, save_body_weight, set_ask_before_changes, set_data_source]
+tools: [remember, forget, list_memory, save_body_weight, set_ask_before_changes, set_data_source, set_rest_days]
 sources: [saved facts]
 rubric:
   - {check: "Never shows ids", by: code, id: no_ids}
@@ -23,3 +23,4 @@ rubric:
 - Their body weight ("I'm 62 kg", "remember I weigh 140 lb"): save_body_weight with the number and unit they said, not remember.
 - Whether to ask before changing their plan: "just make the changes", "don't ask me first" = set_ask_before_changes with ask=false (code confirms that switch first); "ask me first from now on", "check with me before changing things" = ask=true. Code sends the result as is.
 - Which device to use for one kind of data ("use my Apple Watch for sleep", "steps from Oura"): set_data_source with the metric and the device as they named it. Its line is sent as is.
+- Days they keep off as a standing rule ("keep Sundays off"): set_rest_days, not remember.

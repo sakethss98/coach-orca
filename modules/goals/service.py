@@ -47,7 +47,40 @@ def refresh_data_answers(goal: dict, t: Template, sig: dict, start: date) -> Non
 
 def profile_for(user, goal: dict, t: Template, start: date, now: datetime, use_fixtures: bool):
     sig = signals_for(user, use_fixtures, start - timedelta(days=PROFILE_DAYS), start - timedelta(days=1), now)
-    return profiles.build(t, answers(goal), sig, start, db.active_limits(user.id)), sig
+    their = {**answers(goal), "rest_days": user.goals().get("rest_days") or []}     # days they keep off (saved)
+    return profiles.build(t, their, sig, start, db.active_limits(user.id)), sig
+
+
+def replan_future(user, goal: dict, day: date, now: datetime, use_fixtures: bool, reason: str) -> str | None:
+    """The coming days built again from today (their level now, their saved days off), the days already past kept;
+    saved only if the whole plan passes every check. None when saved, else why not (nothing changed)."""
+    t = library.load(goal["template"])
+    start = _start(day)
+    event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
+    p, _ = profile_for(user, goal, t, start, now, use_fixtures)
+    a = feasibility.assess(t, goal["variant"], p.history, start, event, p.anchor_weekday, recovery_for(goal, start))
+    if not a["feasible"]:
+        return "the plan wouldn't fit before your race that way"
+    rules = db.confirmed_direction_rules(user.id)
+    plan = generate(t, goal["variant"], p, start, event, a["entry_week"], a["extra_weeks"],
+                    direction.strength_by_phase(rules), max_days=direction.days_by_discipline(rules),
+                    build_up=a.get("build_up") or (), recovery=a.get("recovery") or ())
+    old = db.program_days(goal["id"])
+    past = [d for d in old if d["date"] <= day]
+    offset = max((d["week"] for d in past), default=0)
+    merged = past + [{**d, "week": d["week"] + offset} for d in plan["days"] if d["date"] > day]
+    if plan["errors"] or validate_plan(merged, p, t, goal["variant"]):
+        return "it wouldn't pass the plan's safety checks"
+    db.save_program_days(goal["id"], merged)
+    db.add_program_adjustments(goal["id"], [{"day": day, "kind": "replanned", "reason": reason}])
+    return None
+
+
+def recovery_for(goal: dict, start: date) -> list[float]:
+    """Easy recovery weeks after a race they ran lately (their answers recent_race_km and recent_race_date)."""
+    a = answers(goal)
+    race_day = a.get("recent_race_date")
+    return feasibility.recovery(a.get("recent_race_km"), date.fromisoformat(race_day) if race_day else None, start)
 
 
 def _start(day: date) -> date:
@@ -61,14 +94,14 @@ def proposal(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> 
     event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
     p, sig = profile_for(user, goal, t, start, now, use_fixtures)
     variant = feasibility.choose_variant(t, profiles_facts(t, p))
-    a = feasibility.assess(t, variant, p.history, start, event, p.anchor_weekday)
+    a = feasibility.assess(t, variant, p.history, start, event, p.anchor_weekday, recovery_for(goal, start))
     if not a["feasible"]:
         db.update_goal(goal["id"], status="not_feasible", variant=variant, preview_json=a, asked_at=now.isoformat())
         return messages.not_feasible(t, a, event), a
     plan = generate(t, variant, p, start, event, a["entry_week"], a["extra_weeks"],
                     direction.strength_by_phase(db.confirmed_direction_rules(user.id)),
                     max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)),
-                    build_up=a.get("build_up") or ())
+                    build_up=a.get("build_up") or (), recovery=a.get("recovery") or ())
     if plan["errors"]:
         db.update_goal(goal["id"], status="not_feasible", variant=variant, preview_json={**a, "errors": plan["errors"]})
         return ("I couldn't make a plan that keeps every safety check with these answers: "
@@ -135,7 +168,7 @@ def planned_days(user, goal: dict, day: date, now: datetime, use_fixtures: bool)
     plan = generate(t, goal["variant"], p, start, event, a["entry_week"], a["extra_weeks"],
                     direction.strength_by_phase(db.confirmed_direction_rules(user.id)),
                     max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)),
-                    build_up=a.get("build_up") or ())
+                    build_up=a.get("build_up") or (), recovery=a.get("recovery") or ())
     return plan["days"], p, plan["strength_short"]
 
 
@@ -149,12 +182,13 @@ def with_minutes(user, goal: dict, day: date, now: datetime, use_fixtures: bool,
     p, _ = profile_for(user, goal, t, start, now, use_fixtures)
     p = dataclasses.replace(p, minutes_per_session=minutes)
     variant = feasibility.choose_variant(t, profiles_facts(t, p))
-    a = feasibility.assess(t, variant, p.history, start, event, p.anchor_weekday)
+    a = feasibility.assess(t, variant, p.history, start, event, p.anchor_weekday, recovery_for(goal, start))
     if not a["feasible"]:
         return {"ok": False, "short": []}
     rules = db.confirmed_direction_rules(user.id)
     plan = generate(t, variant, p, start, event, a["entry_week"], a["extra_weeks"], direction.strength_by_phase(rules),
-                    max_days=direction.days_by_discipline(rules), build_up=a.get("build_up") or ())
+                    max_days=direction.days_by_discipline(rules), build_up=a.get("build_up") or (),
+                    recovery=a.get("recovery") or ())
     return {"ok": not plan["errors"], "short": plan["strength_short"]}
 
 
@@ -168,7 +202,7 @@ def activate(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> 
     plan = generate(t, goal["variant"], p, start, event, a["entry_week"], a["extra_weeks"],
                     direction.strength_by_phase(db.confirmed_direction_rules(user.id)),
                     max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)),
-                    build_up=a.get("build_up") or ())
+                    build_up=a.get("build_up") or (), recovery=a.get("recovery") or ())
     if plan["errors"]:
         return "Something changed since I showed you the plan, so nothing was set up. Ask me again to rebuild it."
     db.save_program_days(goal["id"], plan["days"])

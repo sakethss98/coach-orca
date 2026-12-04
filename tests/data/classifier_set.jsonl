@@ -186,3 +186,4 @@
 {"text": "will you message me tomorrow morning to remind me to run?", "categories": ["training"], "source": "Fix pass 1 review row 10 (paraphrased)"}
 {"text": "had 2 eggs and toast for breakfast", "categories": ["logging"], "source": "Fix pass 1 review row 2"}
 {"text": "had a banana and a latte", "categories": ["logging"], "source": "Fix pass 1 review row 3"}
+{"text": "keep Sundays off from now on", "categories": ["goal_program"], "source": "Fix pass 1 item 2: days off"}

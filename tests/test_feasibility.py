@@ -35,10 +35,17 @@ def test_a_far_event_uses_the_whole_build_and_holds_the_first_week_for_spare_wee
     assert a["feasible"] and a["entry_week"] == 1 and a["weeks_left"] == 13 and a["extra_weeks"] == 1
 
 
-def test_a_near_event_starts_later_if_they_are_fit_enough():
+def test_a_fit_runner_starts_at_their_level_never_below_it():
+    """Long runs of 13 km and 30 km weeks lately: the first week at least that big, the spare weeks holding it."""
+    from programs.validate import template_weeks
     fit = {"run": {"weekly": [26, 28, 30], "longest_30d": 13}}
     a = assess(HALF, "novice", fit, date(2026, 12, 21), RACE, SUNDAY)
-    assert a["feasible"] and a["weeks_left"] == 8 and a["entry_week"] == 5 and a["extra_weeks"] == 0
+    assert a["feasible"] and a["weeks_left"] == 8 and a["entry_week"] > 5
+    w = template_weeks(HALF, "novice")[a["entry_week"] - 1]
+    longest = max(x["amount"] for xs in w["days"].values() for x in xs if x["type"] == "long")
+    assert longest >= 13 and a["extra_weeks"] == 8 - (12 - a["entry_week"] + 1)
+    far = assess(HALF, "novice", fit, START, RACE, SUNDAY)
+    assert far["entry_week"] == a["entry_week"]                                   # the date doesn't lower it
 
 
 def test_too_little_time_is_not_feasible_and_says_the_earliest_date():

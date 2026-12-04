@@ -76,6 +76,7 @@ class Placement(BaseModel):
     with_: list[str] = Field(default=[], alias="with")   # pair_only_after: it may follow only these on a day
     offsets: list[int] = []              # prefer_days_before_long: days before the long one, in order of preference
     discipline: str | None = None        # not_paired_with_longest: the longest non-long session of this discipline
+    allow: list[str] = []                # light_after_long: sessions allowed besides easy recovery ones
 
 
 class Shared(BaseModel):

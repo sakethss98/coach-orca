@@ -22,7 +22,7 @@ steps:
     required: true
 
   - key: event_date
-    when: {goal: [half_marathon, hybrid]}
+    when: {goal: [half_marathon, hybrid, marathon]}
     ask: "When's the race? Pick the date, or type it (like Mar 1)."
     kind: date
     buttons: {"No date yet": none}
@@ -33,6 +33,19 @@ steps:
     kind: choice
     buttons: {"Not yet": new, "1–2 days": some, "3–4": regular, "5+": regular_5}
     default: some
+
+  - key: recent_race                # experienced runners: easy recovery weeks first (about a week per 10 km raced)
+    when: {level: [regular_5]}
+    ask: "Did you race in the last 3 weeks?"
+    kind: choice
+    buttons: {"No": none, "10K or shorter": 10, "Half marathon": 21.1, "Marathon or longer": 42.2}
+    default: none
+
+  - key: recent_race_date
+    when: {recent_race: {not: [none]}}
+    ask: "When was it? Tap, or type the date."
+    kind: past_date
+    buttons: {"Last weekend": weekend_1, "2 weekends ago": weekend_2, "3 weekends ago": weekend_3}
 
   - key: days_per_week
     ask: "How many days a week can you train?"
@@ -49,7 +62,7 @@ steps:
     default: 60
 
   - key: long_session_day           # its length comes from the goal (change it after: "long run 2 hours")
-    when: {goal: [half_marathon, hybrid]}
+    when: {goal: [half_marathon, hybrid, marathon]}
     ask: "Which day suits your long run?"
     kind: weekday
     buttons: {"Saturday": saturday, "Sunday": sunday}

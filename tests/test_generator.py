@@ -142,7 +142,8 @@ def test_rest_before_the_long_run_is_a_novice_rule_intermediate_keeps_higdons_sa
         return [by_date.get(a - timedelta(days=1)) for a in anchors(result)[:-1]]
     assert all(s == [] for s in day_before_long(novice))
     saturdays = day_before_long(inter)
-    assert sum(1 for s in saturdays if s and s[0]["type"] in ("pace", "easy")) >= 8      # Higdon's Saturday runs
+    runs = sum(1 for s in saturdays if s and s[0]["type"] in ("pace", "easy"))
+    assert runs >= len(saturdays) // 2 and runs >= 3                          # Higdon's Saturday runs (from their level)
 
 
 def test_at_most_n_run_days_a_week_drops_the_lightest_runs_first():

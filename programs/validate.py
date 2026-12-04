@@ -200,7 +200,8 @@ def _placement(t: Template, weeks: list[dict], dated: bool, where: str, variant:
                                       f"(rest_before_long)")
             elif rule.kind == "light_after_long":
                 for d in range(a + 1, a + 1 + rule.days):
-                    if any(not is_recovery(_type(t, x)) for x in day_sessions.get(d, [])):
+                    if any(not is_recovery(_type(t, x)) and not any(_matches(t, x, n) for n in rule.allow)
+                           for x in day_sessions.get(d, [])):
                         errors.append(f"{where} {_label(d, dated)}: more than a light session the day after the "
                                       f"long one (light_after_long)")
             elif rule.kind == "keep_away_from_long":

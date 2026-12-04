@@ -55,7 +55,7 @@ ELSEWHERE = re.compile(r"^\s*(what|whats|what's|how|when|why|where|who|can|could
                        r"i had|had|just had|ate|i ate|log|remember|plan|want)\b", re.I)
 # A goal in their own words that a template covers.
 GOAL_WORDS = {"hybrid": r"hybrid|both|plus strength|and strength|and lift", "half_marathon": r"\bhalf\b|21(\.1)? ?k|13\.1",
-              "strength": r"strong|lift|muscle|gym"}
+              "marathon": r"\bmarathon\b|42(\.2)? ?k|26\.2", "strength": r"strong|lift|muscle|gym"}
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 AGAIN = "Sorry, I didn't catch that. "
@@ -97,7 +97,7 @@ def applies(step: dict, answers: dict) -> bool:
     for key, rule in (step.get("when") or {}).items():
         value = answers.get(key)
         if isinstance(rule, dict):
-            if value in rule.get("not", []):
+            if value is None or value in rule.get("not", []):      # asked only once that answer is in, and not one of these
                 return False
         elif value not in rule:
             return False
@@ -116,7 +116,11 @@ def _counted(step: dict, answers: dict) -> bool:
         return True
     keys = list((step.get("when") or {}).keys())
     known = {s["key"]: s for s in steps()}
-    return bool(keys) and all(k in known and k not in answers and _counted(known[k], answers) for k in keys)
+    if not keys or not all(k in known and k not in answers and "default" in known[k] and _counted(known[k], answers)
+                           for k in keys):
+        return False
+    assumed = {**answers, **{k: known[k]["default"] for k in keys}}     # their likely answer: the question's default
+    return applies(step, assumed)
 
 
 def counter(step: dict, answers: dict) -> str:
@@ -307,7 +311,7 @@ def parse(step: dict, text: str, today: date):
     """The value for this step from their words, UNCLEAR, or NOT_ANSWER."""
     pressed = _button(step, text)
     if pressed is not None:
-        return pressed
+        return _past(pressed, today) if step["kind"] == "past_date" else pressed
     kind, low, high = step["kind"], *(step.get("range") or [None, None])
     words = len(text.split())
     elsewhere = "?" in text or words > MAX_FREE_WORDS or bool(ELSEWHERE.search(text))
@@ -335,6 +339,8 @@ def parse(step: dict, text: str, today: date):
         value = _work(text)
     elif kind == "notes":
         value = None if elsewhere else _notes(text)
+    elif kind == "past_date":
+        value = _past(text, today)
     elif kind == "time":
         found = _clock(text)
         value = f"{found:%H:%M}" if found else None
@@ -351,6 +357,27 @@ def parse(step: dict, text: str, today: date):
     if isinstance(value, int) and low is not None and not low <= value <= high:
         return UNCLEAR
     return value
+
+
+def _past(text: str, today: date) -> str | None:
+    """A race day lately: a button ("weekend_2" = the Sunday two weekends back) or their words ("Nov 29", "2 weeks
+    ago", "last Sunday"); within the last 5 weeks."""
+    m = re.fullmatch(r"\s*weekend_(\d)\s*", text)
+    if m:
+        sunday = today - timedelta(days=(today.weekday() + 1) % 7)
+        return (sunday - timedelta(days=7 * (int(m.group(1)) - 1))).isoformat()
+    m = re.search(r"\b(\d|one|two|three|four|five)\s+weeks?\s+ago\b", text, re.I)
+    if m:
+        n = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}.get(m.group(1).lower()) or int(m.group(1))
+        return (today - timedelta(days=7 * n)).isoformat()
+    if re.search(r"\blast week(end)?\b", text, re.I):
+        return (today - timedelta(days=7)).isoformat()
+    from core.timeparse import resolve_past_day
+    found = resolve_past_day(text, today)
+    return found.isoformat() if found and today - timedelta(days=35) <= found <= today else None
+
+
+RACE_KM = {"marathon": 42.2, "ultra": 50.0, "half": 21.1, "10k": 10.0, "10 k": 10.0, "5k": 5.0, "5 k": 5.0}
 
 
 def _level(text: str) -> str | None:
@@ -421,12 +448,31 @@ def extract_all(text: str, answers: dict, today: date, current: str | None = Non
     notes = _notes(text) if (FOOD.search(text) or BODY.search(text)) else None
     if notes:
         found["notes"] = notes
+    if m := _first(r"\b(ran|raced|did|finished|completed)\b[^.?!]*?\b(ultra|half(?: marathon)?|marathon|"
+                   r"10\s?k|5\s?k)\b", text):
+        word = m.group(2).lower()
+        found["recent_race"] = RACE_KM["half" if word.startswith("half") else word.replace(" ", "")]
+        when = _past(text, today)
+        if when:
+            found["recent_race_date"] = when
+    if m := _first(r"\b(?:under|sub|in|break|target(?: time)?(?: of)?|goal(?: time)?(?: of)?)\s*(\d):(\d{2})\b", text):
+        found["target_time"] = int(m.group(1)) * 60 + int(m.group(2))
+    off = re.findall(r"\b(mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?s?\s+off\b|"
+                     r"\bno (?:training|workouts?|runs?) on (mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?s?\b",
+                     text, re.I)
+    if off:
+        found["rest_days"] = [next(d for d in WEEKDAYS if d.startswith((a or b).lower()[:3])) for a, b in off]
     named = [v for label, v in step_of("devices")["buttons"].items() if v not in ("none",)
              and re.search(rf"\b{re.escape(label.split('/')[0])}\b", text, re.I)]
     if named and (current == "devices" or _first(r"\b(wear|use|have|track|got)\b", text)):
         found["devices"] = named
     return {k: v for k, v in found.items() if v is not None and (changing or k not in answers)
-            and applies(step_of(k), {**answers, **found})}
+            and (k in ALWAYS_READ or applies(step_of(k), {**answers, **found}))}
+
+
+# Read from their words whatever was asked: a race they mention at any level, a target time (not a question of its
+# own: "half marathon under 1:50").
+ALWAYS_READ = {"recent_race", "recent_race_date", "target_time", "rest_days"}
 
 
 SAID = {"days_per_week": lambda v: f"{v} days a week", "minutes_per_session": lambda v: f"{v}-min sessions",
@@ -439,7 +485,16 @@ SAID = {"days_per_week": lambda v: f"{v} days a week", "minutes_per_session": la
         "work": lambda v: _work_words(v), "notes": lambda v: _notes_words(v), "places": lambda v: " and ".join(v),
         "devices": lambda v: ", ".join(_device_label(d) for d in v) or "no device",
         "goal": lambda v: {"half_marathon": "a half marathon", "hybrid": "a half marathon plus strength",
-                           "strength": "getting stronger"}.get(v, v)}
+                           "marathon": "a marathon", "strength": "getting stronger"}.get(v, v),
+        "recent_race": lambda v: "no race lately" if v == "none" else f"a {_race_words(v)} lately",
+        "recent_race_date": lambda v: f"raced on {_day_label(v)}",
+        "target_time": lambda v: f"aiming for {int(v) // 60}:{int(v) % 60:02d}",
+        "rest_days": lambda v: " and ".join(f"{d.title()}s" for d in v) + " off"}
+
+
+def _race_words(km) -> str:
+    km = float(km)
+    return "marathon" if km >= 42 else "half marathon" if km >= 21 else f"{km:g}K race"
 
 
 def _day_label(iso: str) -> str:
@@ -486,6 +541,8 @@ def apply(user, key: str, value) -> None:
         db.set_setting(user.id, "ask_before_changes", int(bool(value)))
     elif key == "caffeine_tips":
         users.update_rules(user, {"caffeine_tips": bool(value)})
+    elif key == "rest_days":
+        users.update_rules(user, {"rest_days": list(value)})
     elif key in ("wake_time", "preferred_time"):
         users.update_rules(user, {"schedule": {key: value}})
     elif key == "work":
@@ -678,7 +735,7 @@ DEFAULTS_LINE = "I'll check with you before changing your plan, and add caffeine
 CLOSE = "We'll build it week by week, and I'll adjust as we go. Let's get you to that start line."
 CLOSE_NO_DATE = "Tell me your race date when you have one and I'll fit the plan to it."
 GOALS = {"half_marathon": "a half marathon", "strength": "getting stronger", "hybrid": "a half marathon plus strength",
-         "other": "your goal"}
+         "marathon": "a marathon", "other": "your goal"}
 RACE_GOALS = ("half_marathon", "hybrid")
 FIRST_WEEKS = 4
 
@@ -788,7 +845,10 @@ def _build_program(user, a: dict, day: date, now: datetime, use_fixtures: bool):
             db.set_goal_answer(goal["id"], key, a[key], "user")
     db.set_goal_answer(goal["id"], "level", LEVEL_GOAL.get(a.get("level"), "some"), "user")
     db.set_goal_answer(goal["id"], "limits", "none" if a.get("limits") in (None, "none") else "saved", "user")
-    db.set_goal_answer(goal["id"], "target_time", "none", "user")
+    db.set_goal_answer(goal["id"], "target_time", a.get("target_time") or "none", "user")
+    if a.get("recent_race") not in (None, "none") and a.get("recent_race_date"):
+        db.set_goal_answer(goal["id"], "recent_race_km", float(a["recent_race"]), "user")
+        db.set_goal_answer(goal["id"], "recent_race_date", a["recent_race_date"], "user")
     sig = service.signals_for(user, use_fixtures, day - timedelta(days=service.PROFILE_DAYS), day, now)
     service.refresh_data_answers(goal, template, sig, day + timedelta(days=1))
     if service.answers(db.get_goal(goal["id"])).get("easy_pace") is None:     # no runs yet: a starting pace
@@ -829,6 +889,7 @@ def _program_facts(user, a: dict, built, day: date, now: datetime, use_fixtures:
             "capped_at": p.minutes_per_session if any(x.get("capped_from") for d in days for x in d["sessions"])
             else None,
             "build_up": _build_up_facts(t, goal, days),
+            "recovery": len((goal.get("preview_json") or {}).get("recovery") or []),
             "lifts_short": _lifts_short(a, short)}
 
 
@@ -895,18 +956,45 @@ def _shaped(a: dict) -> str:
     return text[:1].upper() + text[1:] if text else ""
 
 
+LEVEL_RUNS = {"new": 3, "some": 3, "regular": 4, "regular_5": 5}               # ours: runs a week by level
+LEVEL_KM = {"new": (8, 2.5), "some": (15, 5), "regular": (25, 10), "regular_5": (40, 16)}   # (week, long) when unknown
+
+
+def _recent_running(user, day: date, now: datetime, use_fixtures: bool) -> tuple[float, float]:
+    """(their highest week of the last 3, their longest run in 30 days) in km, from their data; (0, 0) without."""
+    try:
+        from modules.goals import service, signals
+        t = service.template_for("half marathon")
+        sig = service.signals_for(user, use_fixtures, day - timedelta(days=service.PROFILE_DAYS), day, now)
+        run = signals.history(sig, day + timedelta(days=1), t).get("run") or {}
+        return max(run.get("weekly", [])[-3:], default=0), run.get("longest_30d") or 0
+    except Exception:
+        return 0, 0
+
+
 def _targets_facts(user, a: dict, day: date, now: datetime, use_fixtures: bool) -> dict:
-    """No program template for this goal: a direction goal and weekly targets for the first 4 weeks."""
+    """No program template for this goal: a direction goal and weekly targets for the first 4 weeks from their level
+    and recent training (never below it), with a note that a full program is coming."""
     days_ = int(a.get("days_per_week") or 3)
     minutes = int(a.get("minutes_per_session") or 45)
+    level = a.get("level") or "some"
     if a.get("goal") == "strength":
         rules = {"strength_sessions_per_week": min(days_, 4)}
         d = db.add_direction(user.id, "getting stronger", rules)
         db.confirm_direction(d["id"], d["rules"])
-    else:
-        db.add_direction(user.id, str(a.get("goal") or "your goal"), {})
+        return {"kind": "targets", "shaped": _shaped(a), "goal": GOALS["strength"], "per_week": min(days_, 4),
+                "minutes": minutes, "strength": True}
+    db.add_direction(user.id, GOALS.get(a.get("goal"), str(a.get("goal") or "your goal")), {})
+    weekly, longest = _recent_running(user, day, now, use_fixtures)
+    default_week, default_long = LEVEL_KM.get(level, LEVEL_KM["some"])
+    race = a.get("recent_race") not in (None, "none") and a.get("recent_race_date")
+    from modules.goals import feasibility
+    rest = feasibility.recovery(float(a["recent_race"]), date.fromisoformat(a["recent_race_date"]),
+                                day + timedelta(days=1)) if race else []
     return {"kind": "targets", "shaped": _shaped(a), "goal": GOALS.get(a.get("goal"), a.get("goal") or "your goal"),
-            "per_week": days_, "minutes": minutes, "strength": a.get("goal") == "strength"}
+            "per_week": min(days_, LEVEL_RUNS.get(level, 3)), "minutes": minutes, "strength": False,
+            "week_km": max(weekly, default_week), "long_km": max(longest, default_long),
+            "long_day": a.get("long_session_day"), "recovery_weeks": len(rest)}
 
 
 def plan_text(f: dict) -> str:
@@ -924,6 +1012,10 @@ def plan_text(f: dict) -> str:
                          (f" and {f['strength']} strength sessions." if f["strength"] else "."))
             lines += [f"Week {w['week']}: {w['runs']} runs" + (f" (long {w['long']})" if w["long"] else "") +
                       (f", {w['strength']} strength" if w["strength"] else "") for w in f["weekly"]]
+        r = f.get("recovery")
+        if r:
+            lines.append(f"It starts with {r} easy recovery week{'s' if r > 1 else ''} after your race (easy runs "
+                         f"only), then picks up at your level.")
         b = f.get("build_up")
         if b:
             lines.append(f"It starts with {b['weeks']} easy build-up week{'s' if b['weeks'] > 1 else ''}"
@@ -942,10 +1034,20 @@ def plan_text(f: dict) -> str:
         lines.append("Week 1:")
         lines += f["week1"]
         lines.append(CLOSE if f["event"] else CLOSE_NO_DATE)
-    else:
-        what = "strength sessions" if f["strength"] else "sessions"
+    elif f["strength"]:
         lines.append(f"There's no full program for {f['goal']} yet, so for your first {FIRST_WEEKS} weeks the target is "
-                     f"{f['per_week']} {what} a week, about {f['minutes']} min each. I'll plan each one on the day.")
+                     f"{f['per_week']} strength sessions a week, about {f['minutes']} min each. I'll plan each one on "
+                     f"the day.")
+        lines.append("We'll build it week by week, and I'll adjust as we go.")
+    else:
+        from core import units
+        if f.get("recovery_weeks"):
+            lines.append(f"First, {f['recovery_weeks']} easy recovery week{'s' if f['recovery_weeks'] > 1 else ''} "
+                         f"after your race: easy runs only.")
+        on = f" on {f['long_day'].title()}s" if f.get("long_day") else ""
+        lines.append(f"A full program for {f['goal']} is coming; I'll tell you when it's ready. Until then, your "
+                     f"weekly targets: {f['per_week']} runs, about {units.distance(f['week_km'])} in all, with a long "
+                     f"run around {units.distance(f['long_km'])}{on}. I'll plan each one on the day.")
         lines.append("We'll build it week by week, and I'll adjust as we go.")
     lines.append(DEFAULTS_LINE)
     return "\n".join(lines)

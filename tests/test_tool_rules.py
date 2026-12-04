@@ -529,3 +529,17 @@ def test_on_a_program_not_now_changes_nothing(coach, user, plan):
             "duration_min": 40, "intensity": 3}
     assert program_tomorrow_offer(t, slot, "6:00am")
     assert changes.decide(t, "no")["text"] == NOT_MOVED and db.program_days(plan["id"]) == days
+
+
+@needs_fixtures
+def test_keep_sundays_off_is_saved_and_the_coming_days_rebuilt(coach, user, chat_model, plan):
+    chat = Chat(coach, user, chat_model)
+    done = chat.send("keep Sundays off from now on", 9, 0, [call("set_rest_days", days=["sunday"]), say("")])
+    assert done == "Saved: Sundays off from now on. Your coming days are rebuilt around them."
+    assert users.get(user.id).goals()["rest_days"] == ["sunday"]
+    after = db.program_days(plan["id"])
+    assert not [d for d in after if d["date"] > at(9).date() and d["date"].weekday() == 6 and d["sessions"]
+                and not d["anchor"]]
+    from core import day_plan
+    sunday = next(d["date"] for d in after if d["date"] > at(9).date() and d["date"].weekday() == 6)
+    assert day_plan._session(users.get(user.id), sunday, "push")["type"] == "rest"   # the day plan rests too

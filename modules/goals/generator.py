@@ -51,6 +51,7 @@ class _Week:
         self.rules, self.event = rules, event
         self.days: dict[date, list[dict]] = {}
         self.time_short: list[dict] = []     # lifts dropped for time: what the day needed, what they have
+        self.rest_days: list[int] = []       # weekdays they keep off
 
     def window(self) -> list[date]:
         return [self.anchor - timedelta(days=6 - i) for i in range(7)]
@@ -75,8 +76,11 @@ def _strength_ok(t: Template, week: _Week, day: date, x: dict, max_days: int, pr
         if week.anchor - timedelta(days=r.days) <= day < week.anchor:
             return False
     for r in _rule(week, "light_after_long"):
-        if week.previous and week.previous < day <= week.previous + timedelta(days=r.days):
+        if week.previous and week.previous < day <= week.previous + timedelta(days=r.days) and \
+                not any(_matches(x, n) for n in r.allow):
             return False
+    if day.weekday() in week.rest_days:                 # a day they keep off
+        return False
     for r in _rule(week, "keep_away_from_event", x):
         if week.event and week.event - timedelta(days=r.days) <= day < week.event:
             return False
@@ -122,6 +126,7 @@ def _place_strength(t: Template, week: _Week, count: int, max_days: int, profile
                       for o in r.offsets]
             paired = [d for d in week.window() if week.days.get(d) and d not in prefer]
             free = [d for d in week.window() if not week.days.get(d) and d not in prefer]
+            free = sorted(free, key=lambda d: d.weekday() < 5)           # weekends are training days: those first
             if standalone_first:
                 order = [d for d in prefer if not week.days.get(d)] + free + \
                     [d for d in prefer if week.days.get(d)] + paired
@@ -140,11 +145,34 @@ def _place_strength(t: Template, week: _Week, count: int, max_days: int, profile
     return missed
 
 
+def _off_days(t: Template, week: _Week) -> list[str]:
+    """Sessions on a day they keep off move to a free day that week (not their days off, not next to the long day by
+    the template's rules: the checks decide), else they go. The long day itself is theirs to choose, so it stays."""
+    moved = []
+    for day in sorted(week.days):
+        if day.weekday() not in week.rest_days or day == week.anchor or not week.days.get(day):
+            continue
+        for x in list(week.days[day]):
+            spot = next((d for d in sorted(week.window(), key=lambda d: (d.weekday() >= 5, d))
+                         if not week.days.get(d) and d.weekday() not in week.rest_days and d != week.anchor
+                         and not (week.anchor - timedelta(days=1) == d and _rule(week, "rest_before_long"))
+                         and not (week.previous and week.previous + timedelta(days=1) == d
+                                  and not t.session_type(x["discipline"], x["type"]).recovery)), None)
+            week.days[day].remove(x)
+            if spot:
+                week.days[spot] = [x]
+                moved.append(f"{day:%a %b %-d}: {x['discipline']}.{x['type']} moved to {spot:%a} (a day off)")
+            else:
+                moved.append(f"{day:%a %b %-d}: {x['discipline']}.{x['type']} dropped (a day off)")
+    return moved
+
+
 def _drop_to_days(t: Template, week: _Week, max_days: int) -> list[str]:
     dropped = []
     order = t.shared.drop_order + [f"{_ref(n)[0]}" for n in t.shared.strength_types]
     for name in order:
-        for day in sorted(week.days, reverse=True):
+        # weekdays go before weekend days (weekends are training days), the latest first, as before
+        for day in sorted(week.days, key=lambda d: (d.weekday() < 5, d), reverse=True):
             if week.training_days() <= max_days:
                 return dropped
             if len(week.days[day]) == 1 and _matches(week.days[day][0], name):
@@ -243,6 +271,24 @@ def _scaled(t: Template, week, fraction: float):
     return week.model_copy(update={"phase": BUILD_UP, "lighter": False, "sessions": sessions})
 
 
+RECOVERY = "recovery"
+
+
+def _easy(t: Template, week, fraction: float):
+    """A recovery week after a race: the week's distance sessions all as easy runs (no long, pace or test runs) at
+    `fraction` of their size (to 0.1 km, at least 1 km); easy recovery sessions as they are."""
+    sessions = []
+    for s in week.sessions:
+        d = t.disciplines[s.discipline]
+        st = t.session_type(s.discipline, s.type)
+        if s.amount and d.measure == "km" and not st.recovery:
+            easy = next((k for k, x in d.session_types.items() if not (x.hard or x.long or x.event or x.pace == "race")
+                         and x.intensity <= 3), s.type)
+            s = s.model_copy(update={"type": easy, "amount": max(1.0, int(s.amount * fraction * 10) / 10)})
+        sessions.append(s)
+    return week.model_copy(update={"phase": RECOVERY, "lighter": False, "sessions": sessions})
+
+
 def _steady_lifts(t: Template, weeks: list) -> list[str]:
     """Lifts a week never jump past the weekly growth limit over the 3 weeks before (a lift fits some weeks and not
     others when it has to share a day with a run): the extra one goes, a stacked one first."""
@@ -306,7 +352,7 @@ def _cap_to_time(t: Template, profile: Profile, week: _Week) -> list[str]:
 def generate(t: Template, variant: str, profile: Profile, start: date, event: date | None = None,
              entry_week: int = 1, extra_weeks: int = 0, strength_per_week: dict[str, int] | None = None,
              skip_weeks: tuple[int, ...] = (), max_days: dict[str, int] | None = None,
-             build_up: list[float] | tuple = ()) -> dict:
+             build_up: list[float] | tuple = (), recovery: list[float] | tuple = ()) -> dict:
     """{"days": [{"date", "week" (the plan's week), "tweek" (the template's week), "phase", "anchor", "sessions"}],
     "changes": [what code changed and why], "strength_short": [{week, phase, wanted, placed, time}] for weeks
     with fewer strength sessions than asked (time = {needed_min, limit_min} when a lift didn't fit their time),
@@ -319,6 +365,10 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
         first = template_weeks[0]
         weeks = [_scaled(t, first, f) for f in build_up] + weeks
         tweeks = [0] * len(build_up) + tweeks
+    if recovery:            # after a recent race: easy weeks first, the first program week at a fraction, all easy
+        entry = template_weeks[tweeks[len(build_up)] - 1] if len(tweeks) > len(build_up) else template_weeks[0]
+        weeks = [_easy(t, entry, f) for f in recovery] + weeks
+        tweeks = [0] * len(recovery) + tweeks
     rules = t.rules(variant)
     days_of = anchors(start, event, profile.anchor_weekday, len(weeks))
     discipline_days = max_days
@@ -332,10 +382,12 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
                               if t.session_type(s.discipline, s.type).event), None) if weeks else event
     for i, (w, anchor) in enumerate(zip(weeks, days_of)):
         week = _Week(i + 1, tweeks[i], w.phase, anchor, days_of[i - 1] if i else None, rules, race_day)
+        week.rest_days = list(profile.rest_days or [])
         for s in w.sessions:
             week.days.setdefault(anchor + timedelta(days=s.at), []).append(
                 _session(t, s.discipline, s.type, s.amount, s.minutes))
-        wanted = per_phase.get("base" if w.phase == BUILD_UP else w.phase, 0)
+        changes += _off_days(t, week)
+        wanted = 0 if w.phase == RECOVERY else per_phase.get("base" if w.phase == BUILD_UP else w.phase, 0)
         # Hybrid (lifts asked for): days set aside for them, keeping at least MIN_RUN_DAYS for the template.
         reserve = min(wanted, max(0, max_days - MIN_RUN_DAYS)) if hybrid else 0
         changes += _drop_to_days(t, week, max_days - reserve)

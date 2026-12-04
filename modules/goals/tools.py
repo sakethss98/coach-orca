@@ -673,9 +673,31 @@ def direction_check(config: RunnableConfig) -> str:
                     "not_measured": "lift weights, muscle, body composition (no lift log or measurements)"})
 
 
+@access(WRITE)
+@tool(response_format="content_and_artifact")
+def set_rest_days(days: list[Weekday], config: RunnableConfig) -> tuple[str, dict]:
+    """The weekdays they keep off ("keep Sundays off", "no training on Fridays"), saved and used from now on; an empty
+    list = no days off of their own (weekends are training days by default). Their plan's coming days are rebuilt
+    around them, through the plan's safety checks."""
+    from core import users
+    t = turn(config)
+    users.update_rules(t.user, {"rest_days": list(dict.fromkeys(days))})
+    names = " and ".join(f"{d.title()}s" for d in dict.fromkeys(days)) or "no fixed days"
+    found = service.active(t.user)
+    if not found:
+        return _sent({"saved": True}, f"Saved: {names} off from now on.")
+    problem = service.replan_future(users.get(t.user.id), found[0], t.day, t.now, t.use_fixtures,
+                                    f"days off: {names}")
+    if problem:
+        return _sent({"saved": True, "replanned": False},
+                     f"Saved: {names} off. Your plan stays as it was for now: {problem}.")
+    return _sent({"saved": True, "replanned": True}, f"Saved: {names} off from now on. Your coming days are rebuilt "
+                                                     f"around them.")
+
+
 TOOLS = [create_goal, answer_goal, confirm_goal, goal_today, goal_status, save_limit, end_limit, choose_plan_option,
          set_direction_goal, confirm_direction_rules, direction_check, add_session, edit_session, remove_session,
-         edit_goal, end_goal]
+         edit_goal, end_goal, set_rest_days]
 
 
 # --- the bedtime offer on a program day: through the program's own sessions (moved, never missed) -----------------

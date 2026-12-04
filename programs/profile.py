@@ -33,3 +33,4 @@ class Profile:
     # Per discipline, what they did before the plan starts: {"weekly": [3 weekly loads, oldest first],
     # "longest_30d": the longest session in the 30 days before}. Filled from signals; {} = nothing known.
     history: dict[str, dict] = field(default_factory=dict)
+    rest_days: list[int] = field(default_factory=list)   # weekdays they keep off ("keep Sundays off"), 0 = Monday

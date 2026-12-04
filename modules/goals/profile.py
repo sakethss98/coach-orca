@@ -101,4 +101,5 @@ def build(t: Template, answers: dict, signals_by_day: dict, start: date, limit_r
                    minutes_per_session=answers.get("minutes_per_session"),
                    longest_session_min=answers.get("longest_session_min"),
                    easy_pace=answers.get("easy_pace"), race_pace=race_pace or answers.get("easy_pace"),
-                   limits=limits_of(limit_rows), history=history)
+                   limits=limits_of(limit_rows), history=history,
+                   rest_days=[WEEKDAYS.index(d) for d in answers.get("rest_days") or [] if d in WEEKDAYS])

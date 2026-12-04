@@ -42,14 +42,23 @@ def _band(user, day: date, now: datetime, use_fixtures: bool) -> tuple[str, str]
     return "maintain", ""
 
 
+WEEKDAY_KEYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+REST_DAY = {"type": "rest", "minutes": 0, "label": "a rest day", "rest": True}
+
+
 def _session(user, day: date, band: str) -> dict:
     """{"type", "minutes", "label"}: a session they added for this day ("Add it to tomorrow's plan?" [Add]; with
     "start"), else today's program session (a hard one becomes a walk on a recover day), else the band's steer."""
     added = db.scheduled_session(user.id, day)
     blocks = None
+    if day.weekday() in [WEEKDAY_KEYS.index(d) for d in (user.goals().get("rest_days") or []) if d in WEEKDAY_KEYS] \
+            and not added:
+        return REST_DAY                                  # a day they keep off
     if "goals" in user.enabled_modules:
         from modules.goals import service
         blocks = service.today_request(user, day)
+        if not blocks and not added and service.active(user) and not service.before_week_one(user, day):
+            return REST_DAY                              # their program's rest day: not a workout from the steer
     if blocks and not (band == "recover" and any(b["workout_type"] not in EASY for b in blocks)):
         kind = min(blocks, key=lambda b: window.CLASSES.index(window.intensity_class(b["workout_type"])))
         minutes = sum(b.get("duration_min") or DEFAULT_MINUTES.get(b["workout_type"], 30) for b in blocks)
@@ -124,7 +133,8 @@ def facts(user, now: datetime, use_fixtures: bool = False, no_answer: bool = Fal
     day = day_of(user, now)
     band, why = _band(user, day, now, use_fixtures)
     session = _session(user, day, band)
-    start = best_start(user, day, now, session["minutes"], session["type"], use_fixtures)
+    start = None if session.get("rest") else best_start(user, day, now, session["minutes"], session["type"],
+                                                         use_fixtures)
     if session.get("start"):                  # the time they said yes to, while it's still ahead
         chosen = _at(day, session["start"], user.tz)
         start = chosen if chosen > now else start
@@ -156,6 +166,8 @@ def text(f: dict) -> str:
         eat = f"Eat {f['eat']}."
         caffeine = f" No caffeine after {clock(f['caffeine_by'])}." if f["caffeine_by"] else ""
         lines.append(eat + caffeine)
+    elif s.get("rest"):
+        lines.append("Today is a rest day. An easy walk is fine if you feel like moving.")
     else:
         lines.append(f"There's no good time for {s['label']} today, so rest{reason}.")
         if f["caffeine_by"]:
