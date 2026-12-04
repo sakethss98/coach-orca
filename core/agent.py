@@ -387,6 +387,8 @@ def turn_setup(t, categories: list[str]) -> tuple[list, list[tuple[str, str]], s
     are ever offered; "other" gets all of them (but no knowledge search) and every skill's guidance."""
     skills = skill_files.load()
     enabled = CORE_TOOLS + MCP_TOOLS + [tool for m in enabled_modules(t.user) for tool in m.tools()]
+    if not score.shown():                       # the beta: the daily score is never shown (config/score.yaml)
+        enabled = [tool for tool in enabled if tool.name != "get_score"]
     # While a change waits for their yes, its answer tool is offered whatever the route (core/changes.py).
     confirm = [CONFIRM_TOOL] if changes.waiting(t.user, t.now) else []
     picked = skill_files.chosen(skills, categories)
@@ -687,7 +689,8 @@ def respond(state: AgentState, config) -> dict:
     facts = dataclasses.replace(_turn_facts(turn_messages, state["messages"]), today=t.day,
                                 plan_days=planned_days(t.user, t.day),
                                 long_ok=_long_ok(asked_text, state.get("categories") or []),
-                                device_names=_device_names(t, state["messages"]))
+                                device_names=_device_names(t, state["messages"]),
+                                goals_on="goals" in t.user.enabled_modules)
     offered = None if state.get("code_reply") else {
         tool.name for tool in turn_setup(t, state.get("categories") or [skill_files.OTHER])[0]}
 

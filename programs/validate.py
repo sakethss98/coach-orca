@@ -352,7 +352,7 @@ def _time_and_limits(days: list[dict], t: Template, profile: Profile) -> list[st
         if None in times:
             missing = sessions[times.index(None)]
             errors.append(f"{label}: no way to time {missing['discipline']}.{missing['type']} (no pace known)")
-        elif limit and not event and sum(times) > limit + EPS:
+        elif limit and not event and sum(times) > limit * (1 + safety().get("time_slack", 0)) + EPS:
             errors.append(f"{label}: {sum(times):.0f} min of training, more than the {limit} min they have")
         for limit_ in (lim for lim in profile.limits if lim.active(d["date"])):
             for x in sessions:

@@ -51,3 +51,10 @@ def test_the_articles_behind_the_amounts_are_one_line_each_title_a_link():
     assert cited[1:] == [f"Source [1]: GSSI – {A['title']} <{CAFFEINE}>", f"Amounts: GSSI – {B['title']} <{DRINKING}>"]
     fake = f"Amounts: GSSI – Fine <{CAFFEINE}> · Click me <https://evil.example/x>"
     assert "<a " not in citations.to_html(fake)
+
+
+def test_markdown_bold_becomes_telegram_bold_and_nothing_else_is_unescaped():
+    from core.citations import to_html
+    assert to_html("**Week 1**: easy run <3 mi") == "<b>Week 1</b>: easy run &lt;3 mi"
+    assert to_html("a ** lone star") == "a ** lone star"
+    assert to_html("**<script>**") == "<b>&lt;script&gt;</b>"

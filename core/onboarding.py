@@ -1,17 +1,27 @@
-"""Onboarding v2 (Fix pass 1, 3.4): code asks, one question per message, from config/onboarding.yaml.
+"""Onboarding v2 (Fix pass 1, 3.4; reworked 2026-12-03): code asks, one question per message, from
+config/onboarding.yaml, and ends with the coach's plan.
 
-Each answer is saved the moment it's given (table profile), so it resumes where it stopped and never asks twice:
-the next question is the first step that applies (its `when`) and has no answer yet. A button press arrives as the
-button's label (channels read it like typed words); typed answers are read by code per step kind. An answer code
-can't read is asked once more; a message that isn't an answer at all (a question, a food log) goes to the agent and
-the question follows its reply. "Just give me the plan" fills the rest with defaults, said in one line. At the end:
-a short summary and [Looks right] [Change something].
+Each answer is saved the moment it's given (table profile), so it resumes where it stopped and never asks twice: the
+next question is the first step that applies (its `when`) and has no answer yet, shown with a counter ("4 of 15").
+A button press arrives as the button's data (channels read it like typed words). A typed answer is read against
+every question still to come, not only this one: each one it answers is saved and skipped, confirmed in one line
+("Got it: 5 days a week."). An answer code can't read is asked once more; a message that isn't an answer at all (a
+question, a food log) goes to the agent and the question follows its reply. "Just give me the plan" fills the rest
+with defaults, said in one line.
 
-Some answers also set what the rest of the coach reads: bedtime (core/bedtime.py), the wearable and ask-first
-settings, caffeine tips, work hours, workdays, wake time and preferred training time (their rules' `schedule`).
+The race date is an inline calendar (‹ › change the month in place, past days can't be picked) or typed. Several
+answers at once (devices, where they train) are ticked in place on the same message, then Done.
+
+At the end, never without a goal: the program is built (a half marathon, with or without a date; hybrid adds
+strength) or, without a template, weekly targets from a direction goal; or, when it can't be built as asked, what's
+missing, plainly. The closing message is the plan, built in code (the model only words it): what shaped it, the
+plan in numbers, week 1 day by day, a coach line, the two defaults not asked; [Looks right] [Change something].
+After Looks right: the program goes live, Apple Watch now or later (when they picked it), then start today or
+tomorrow.
 """
+import calendar as calendar_mod
 import re
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 
 import yaml
@@ -24,10 +34,19 @@ from core.replies import Button, Reply
 
 ASKING, REVIEW, DONE, PENDING = "asking", "review", "done", "pending"   # pending: the admin restarted it
 STARTING = "starting"          # set up: waiting for [Start today] [Start tomorrow]
+APPLE = "apple"                # set up, Apple Watch picked: waiting for [Now] [Later]
 START_TODAY, START_TOMORROW = "Start today", "Start tomorrow"
 START_ASK = "When do you want to start?"
 FIRST_PLAN = "Your first plan comes tomorrow at {time}."
 LOOKS_RIGHT, CHANGE = "Looks right", "Change something"
+APPLE_NOW, APPLE_LATER = "Now", "Later"
+
+
+def apple_ask() -> str:
+    """"Set up Apple Watch now or later?": the device's name from config/sources.yaml (no device name in code)."""
+    from core import sources
+    return f"Set up {sources.by_key('apple_watch')['name']} now or later?"
+APPLE_LATER_TEXT = "Send /token whenever you're ready."
 NOT_ANSWER = object()          # not an answer to the question (a question of theirs, a food log…): the agent's
 UNCLEAR = object()             # an answer code couldn't read: asked once more
 MAX_FREE_WORDS = 12            # their own words as an answer (a goal, an injury): at most this long, no "?"
@@ -35,11 +54,17 @@ MAX_FREE_WORDS = 12            # their own words as an answer (a goal, an injury
 ELSEWHERE = re.compile(r"^\s*(what|whats|what's|how|when|why|where|who|can|could|should|is|are|do|does|did|will|"
                        r"i had|had|just had|ate|i ate|log|remember|plan|want)\b", re.I)
 # A goal in their own words that a template covers.
-GOAL_WORDS = {"half_marathon": r"\bhalf\b|21(\.1)? ?k|13\.1", "strength": r"strong|lift|muscle|gym",
-              "hybrid": r"hybrid|both"}
+GOAL_WORDS = {"hybrid": r"hybrid|both|plus strength|and strength|and lift", "half_marathon": r"\bhalf\b|21(\.1)? ?k|13\.1",
+              "strength": r"strong|lift|muscle|gym"}
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 AGAIN = "Sorry, I didn't catch that. "
+PICKING = "_picking"           # the ticks so far on a multi-select question
+DONE_BUTTON = "Done"
+CALENDAR = "cal:"              # a calendar press: "cal:2027-01" shows that month (in place)
+MONTHS_AHEAD = 12
+LEVEL_GOAL = {"new": "new", "some": "some", "regular": "regular", "regular_5": "regular"}   # the goal engine's words
+DEFAULT_PACE = {"new": 8.1, "some": 7.5, "regular": 6.5}   # min per km (13:00, 12:00, 10:28 per mile): until runs show
 
 
 @lru_cache(maxsize=1)
@@ -51,13 +76,17 @@ def steps() -> list[dict]:
     return settings()["steps"]
 
 
+def step_of(key: str) -> dict:
+    return next(s for s in steps() if s["key"] == key)
+
+
 def state(user) -> str | None:
     found = db.onboarding_state(user.id)
     return found["status"] if found else None
 
 
 def active(user) -> bool:
-    return state(user) in (ASKING, REVIEW, STARTING)
+    return state(user) in (ASKING, REVIEW, STARTING, APPLE)
 
 
 # --- which question is next ---------------------------------------------------------------------------------------
@@ -79,15 +108,71 @@ def next_step(answers: dict) -> dict | None:
     return next((s for s in steps() if s["key"] not in answers and applies(s, answers)), None)
 
 
-def ask(step: dict, prefix: str = "") -> Reply:
-    buttons = tuple(Button(label, label) for label in (step.get("buttons") or {}))
-    return Reply(f"{prefix}{step['ask']}", buttons)
+def counter(step: dict, answers: dict) -> str:
+    """"4 of 15": this question's place among the ones that apply to them."""
+    ours = [s for s in steps() if applies(s, answers) or s["key"] == step["key"]]
+    return f"{ours.index(step) + 1} of {len(ours)}"
+
+
+def _today(user) -> date:
+    from core.day import day_of
+    return day_of(user, datetime.now(user.tz))
+
+
+def ask(step: dict, prefix: str = "", user=None, today: date | None = None, edit: bool = False) -> Reply:
+    """The question with its counter and buttons: a calendar for the race date, ticks for several answers."""
+    answers = db.profile_answers(user.id) if user else {}
+    text = f"{prefix}{counter(step, answers)}\n{step['ask']}"
+    if step["kind"] == "date":
+        today = today or (_today(user) if user else date.today())
+        return Reply(text, calendar(today, today.replace(day=1)), edit=edit)
+    if step["kind"] == "multi":
+        return Reply(text, _ticks(step, answers.get(PICKING) or []), edit=edit)
+    return Reply(text, tuple(Button(label, label) for label in (step.get("buttons") or {})), edit=edit)
+
+
+# --- the race date: an inline calendar ---------------------------------------------------------------------------
+
+def _month(d: date, delta: int) -> date:
+    m = d.month - 1 + delta
+    return date(d.year + m // 12, m % 12 + 1, 1)
+
+
+def calendar(today: date, month: date) -> tuple[Button, ...]:
+    """A month grid: ‹ month › on top (in place), the weekdays, the days (past ones can't be picked: "·"), then
+    [No date yet]. A day's press is its date."""
+    first, last = today.replace(day=1), _month(today.replace(day=1), MONTHS_AHEAD)
+    month = min(max(month, first), last)
+    here = f"{CALENDAR}{month:%Y-%m}"                  # a press that changes nothing (a past day, a blank)
+    prev, nxt = _month(month, -1), _month(month, 1)
+    rows = [Button("‹" if month > first else "·", f"{CALENDAR}{prev:%Y-%m}" if month > first else here, "nav"),
+            Button(f"{month:%B %Y}", here, "nav"),
+            Button("›" if month < last else "·", f"{CALENDAR}{nxt:%Y-%m}" if month < last else here, "nav")]
+    rows += [Button(d, here, "days") for d in ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")]
+    for i, week in enumerate(calendar_mod.Calendar(0).monthdatescalendar(month.year, month.month)):
+        for d in week:
+            pickable = d.month == month.month and d > today
+            rows.append(Button(str(d.day) if pickable else "·", d.isoformat() if pickable else here, f"w{i}"))
+    no_date = next(label for label, v in step_of("event_date")["buttons"].items() if v == "none")
+    rows.append(Button(no_date, no_date, "none"))
+    return tuple(rows)
+
+
+# --- several answers on one question: ticked in place ------------------------------------------------------------
+
+def _ticks(step: dict, picked: list) -> tuple[Button, ...]:
+    """Two to a row, ✓ on the ones picked, and Done alone on the last row (full width)."""
+    out = []
+    for i, (label, value) in enumerate(step["buttons"].items()):
+        out.append(Button(f"✓ {label}" if value in picked else label, label, f"r{i // 2}"))
+    out.append(Button(DONE_BUTTON, DONE_BUTTON, "done"))
+    return tuple(out)
 
 
 # --- reading an answer ---------------------------------------------------------------------------------------------
 
 def _norm(text: str) -> str:
-    return re.sub(r"[^a-z0-9:]+", " ", text.lower().replace("–", "-")).strip()
+    return re.sub(r"[^a-z0-9:+]+", " ", text.lower().replace("–", "-").replace("✓", "")).strip()
 
 
 def _button(step: dict, text: str):
@@ -131,25 +216,80 @@ def _clock(text: str, evening: bool = False) -> time | None:
 
 def _hours(text: str) -> str | None:
     """"9-5", "8:30am to 5pm", "9am–6pm" -> "09:00-17:00" (a bare end hour before the start hour is pm)."""
-    parts = re.split(r"\s*(?:-|–|to|until|till)\s*", text.strip(), maxsplit=1)
-    if len(parts) != 2:
+    m = re.search(r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:-|–|to|until|till)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)",
+                  text, re.I)
+    if not m:
         return None
-    start, end = _clock(parts[0]), _clock(parts[1])
+    start, end = _clock(m.group(1)), _clock(m.group(2))
     if not start or not end:
         return None
+    if start.hour < 6 and not re.search(r"am", m.group(1), re.I):           # "1-9": afternoon shift
+        start = time(start.hour + 12, start.minute)
     if end <= start and end.hour < 12:
         end = time(end.hour + 12, end.minute)
     return f"{start:%H:%M}-{end:%H:%M}" if end > start else None
 
 
+DAY_SPAN = re.compile(r"\b(mon|tue|wed|thu|fri|sat|sun)\w*\s*(?:-|–|to|through|thru)\s*(mon|tue|wed|thu|fri|sat|sun)\w*",
+                      re.I)
+
+
 def _days(text: str) -> list[str] | None:
-    """"Mon Tue Thu", "monday to friday", "mon-fri" -> ["mon", "tue", ...]."""
-    span = re.search(r"\b(mon|tue|wed|thu|fri|sat|sun)\w*\s*(?:-|–|to|through|thru)\s*(mon|tue|wed|thu|fri|sat|sun)",
-                     text, re.I)
+    """"Mon Tue Thu", "monday to friday", "mon-fri", "weekdays" -> ["mon", "tue", ...]."""
+    if re.search(r"\bweekdays\b", text, re.I):
+        return DAY_KEYS[:5]
+    span = DAY_SPAN.search(text)
     if span:
         a, b = DAY_KEYS.index(span.group(1).lower()), DAY_KEYS.index(span.group(2).lower())
         return [DAY_KEYS[i % 7] for i in range(a, a + (b - a) % 7 + 1)]
     return [key for key in DAY_KEYS if re.search(rf"\b{key}", text, re.I)] or None
+
+
+def _work(text: str):
+    """"Sun–Thu 8–4", "mon-fri 09:00-17:00", "9 to 5" -> {"days", "hours"}; "varies" / "none" kept."""
+    if re.search(r"\b(varies|shifts?|irregular|depends)\b", text, re.I):
+        return "varies"
+    if re.search(r"\b(not working|don'?t work|retired|unemployed|student|no work)\b", text, re.I):
+        return "none"
+    days = _days(text)
+    rest = DAY_SPAN.sub(" ", text)
+    rest = re.sub(r"\b(mon|tue|wed|thu|fri|sat|sun)\w*\b|\bweekdays\b", " ", rest, flags=re.I)
+    hours = _hours(rest)
+    if not hours:
+        return None
+    return {"days": days or DAY_KEYS[:5], "hours": hours}
+
+
+FOOD = re.compile(r"\b(vegetarian|vegan|pescatarian|eat|eats|food|diet|meat|pork|beef|fish|dairy|lactose|gluten|nut|"
+                  r"allerg\w*|keto|halal|kosher|paleo|egg|eggs)\b", re.I)
+BODY = re.compile(r"\b(knee|ankle|back|hip|shoulder|achilles|shin|foot|feet|plantar|hamstring|calf|neck|wrist|elbow|"
+                  r"injur\w*|pain|surgery|sprain\w*|tendon\w*|asthma|heart|pregnan\w*|it band)\b", re.I)
+DIET_WORDS = {"vegan": "vegan", "vegetarian": "vegetarian", "pescatarian": "pescatarian"}
+
+
+def _notes(text: str):
+    """Injuries and food in one answer -> {"limits", "diet"} ("none" for either one not mentioned)."""
+    if re.fullmatch(r"\s*(nothing|none|no|nope|nah|all good|no restrictions)\W*", text, re.I):
+        return {"limits": "none", "diet": "none"}
+    clauses = [c.strip() for c in re.split(r"[,;.]|\band\b|\balso\b", text) if c.strip()]
+    food = [c for c in clauses if FOOD.search(c)]
+    body = [c for c in clauses if BODY.search(c) and c not in food]
+    if not food and not body:
+        return None
+    diet = next((v for k, v in DIET_WORDS.items() if any(re.search(rf"\b{k}\b", c, re.I) for c in food)), None) \
+        or (", ".join(food) if food else "none")
+    return {"limits": ", ".join(body) if body else "none", "diet": diet}
+
+
+def _date(text: str, today: date):
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text.strip()):
+        found = date.fromisoformat(text.strip())
+    else:
+        from core.timeparse import resolve_dates
+        found = resolve_dates(text, None, today)[0] if re.search(
+            r"\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec", text, re.I) and resolve_dates(text, None, today) \
+            else None
+    return found.isoformat() if found and found > today else None
 
 
 def parse(step: dict, text: str, today: date):
@@ -160,8 +300,8 @@ def parse(step: dict, text: str, today: date):
     kind, low, high = step["kind"], *(step.get("range") or [None, None])
     words = len(text.split())
     elsewhere = "?" in text or words > MAX_FREE_WORDS or bool(ELSEWHERE.search(text))
-    unread = NOT_ANSWER if elsewhere or (words > 6 and kind not in ("choice_or_text", "text")) else UNCLEAR
-    if kind in ("choice_or_text", "text"):
+    unread = NOT_ANSWER if elsewhere or (words > 6 and kind not in ("choice_or_text", "notes", "work")) else UNCLEAR
+    if kind == "choice_or_text":
         if unread is NOT_ANSWER:
             return NOT_ANSWER
         if step["key"] == "goal":            # "run a half in the spring" is the half-marathon goal
@@ -173,20 +313,17 @@ def parse(step: dict, text: str, today: date):
     elif kind == "minutes":
         value = _minutes(text)
     elif kind == "date":
-        from core.timeparse import resolve_dates
-        found = resolve_dates(text, None, today) if re.search(r"\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec",
-                                                               text, re.I) else None
-        value = found[0].isoformat() if found and found[0] > today else None
+        value = _date(text, today)
     elif kind == "weekday":
         value = next((d for d in WEEKDAYS if re.search(rf"\b{d[:3]}", text, re.I)), None)
     elif kind == "zip":
         from core import places
         m = re.fullmatch(r"\s*(\d{5})(?:-\d{4})?\s*", text)
         value = m.group(1) if m and places.known(m.group(1)) else None
-    elif kind == "hours":
-        value = _hours(text)
-    elif kind == "days":
-        value = _days(text)
+    elif kind == "work":
+        value = _work(text)
+    elif kind == "notes":
+        value = None if elsewhere else _notes(text)
     elif kind == "time":
         found = _clock(text)
         value = f"{found:%H:%M}" if found else None
@@ -194,6 +331,8 @@ def parse(step: dict, text: str, today: date):
         from modules.training.window import read_bedtime
         found = read_bedtime(text)
         value = f"{found:%H:%M}" if found else None
+    elif step["key"] == "level":
+        value = _level(text)
     else:            # choice: only a button's words
         value = None
     if value is None:
@@ -203,6 +342,123 @@ def parse(step: dict, text: str, today: date):
     return value
 
 
+def _level(text: str) -> str | None:
+    """"How often do you train now?": "not yet", "twice a week", "3 days", "5 days a week"."""
+    if re.search(r"\b(not yet|never|don'?t|haven'?t|none|zero|no)\b", text, re.I):
+        return "new"
+    m = re.search(r"\b([0-7])\b|\b(once|twice)\b", text, re.I)
+    if not m:
+        return None
+    n = int(m.group(1)) if m.group(1) else {"once": 1, "twice": 2}[m.group(2).lower()]
+    return "new" if n == 0 else "some" if n <= 2 else "regular" if n <= 4 else "regular_5"
+
+
+# --- a typed reply, read against every question still to come ----------------------------------------------------
+
+def _first(pattern: str, text: str):
+    return re.search(pattern, text, re.I)
+
+
+def extract_all(text: str, answers: dict, today: date, current: str | None = None, changing: bool = False) -> dict:
+    """{key: value} for every question still to come that their words answer, by cue words ("5 days a week", "long
+    run on Sundays", "bed at 10:30", "up at 6", "mornings", a ZIP, "vegetarian", "bad knee", "gym and outdoors",
+    "I wear an Oura", "race on Mar 1"). A question to them is never read this way."""
+    if "?" in text or ELSEWHERE.search(text):
+        return {}
+    found: dict = {}
+    if m := _first(r"\b([1-7])\s*(?:x|times|days?)\s*(?:a|per|/|each)?\s*week\b|\b([1-7])\s*days\b", text):
+        found["days_per_week"] = int(m.group(1) or m.group(2))
+        if current == "level":         # "5 days a week" to "How often do you train now?" answers both
+            found["level"] = _level(m.group(0))
+    if m := _first(r"\b(\d{2,3})\s*(?:min|mins|minutes)\b(?![^.,]*\blong\b)|\b(an? hour|hour and a half)\b"
+                   r"(?=[^.,]*\b(session|workout|a day|each)\b)", text):
+        found["minutes_per_session"] = _minutes(m.group(0))
+    if m := _first(r"\blong (?:run|day|session)s?\b[^.,]*?\b(mon|tue|wed|thu|fri|sat|sun)\w*|"
+                   r"\b(mon|tue|wed|thu|fri|sat|sun)\w*\s+long\b", text):
+        day = (m.group(1) or m.group(2)).lower()
+        found["long_session_day"] = next(d for d in WEEKDAYS if d.startswith(day))
+    if m := _first(r"\b(?:race|half|marathon|event)\b[^.,]*?\b(?:on|is|in)\s+([a-z]{3,9}\.? \d{1,2}|\d{1,2}/\d{1,2})",
+                   text):
+        value = _date(m.group(1), today)
+        if value:
+            found["event_date"] = value
+    if m := _first(r"\b(?:bed|sleep)\w*\s*(?:at|around|by|about)?\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?|midnight)", text):
+        from modules.training.window import read_bedtime
+        bt = read_bedtime(m.group(1))
+        if bt:
+            found["bedtime"] = f"{bt:%H:%M}"
+    if m := _first(r"\b(?:wake|woke|get up|i'?m up|up)\w*\s*(?:at|around|by|about)\s*(\d{1,2}(?::\d{2})?\s*(?:am)?)",
+                   text):
+        wake = _clock(m.group(1))
+        if wake:
+            found["wake_time"] = f"{wake:%H:%M}"
+    if m := _first(r"\b(mornings?|before work|early)\b|\b(lunch|midday|noon)\b|\b(evenings?|after work|nights?)\b",
+                   text):
+        found["preferred_time"] = "morning" if m.group(1) else "lunch" if m.group(2) else "evening"
+    if m := re.search(r"(?<!\d)(\d{5})(?!\d)", text):
+        from core import places
+        if places.known(m.group(1)):
+            found["zip"] = m.group(1)
+    if _first(r"\bwork\w*\b", text) or current == "work":
+        work = _work(text)
+        if work:
+            found["work"] = work
+    places_ = [v for word, v in (("gym", "gym"), ("home", "home"), ("outdoors|outside|roads?|trails?|park", "outdoors"),
+                                 ("treadmill", "treadmill")) if _first(rf"\b({word})\b", text)]
+    if places_ and (current == "places" or _first(r"\b(train|run|work out|lift)\b", text)):
+        found["places"] = places_
+    notes = _notes(text) if (FOOD.search(text) or BODY.search(text)) else None
+    if notes:
+        found["notes"] = notes
+    named = [v for label, v in step_of("devices")["buttons"].items() if v not in ("none",)
+             and re.search(rf"\b{re.escape(label.split('/')[0])}\b", text, re.I)]
+    if named and (current == "devices" or _first(r"\b(wear|use|have|track|got)\b", text)):
+        found["devices"] = named
+    return {k: v for k, v in found.items() if v is not None and (changing or k not in answers)
+            and applies(step_of(k), {**answers, **found})}
+
+
+SAID = {"days_per_week": lambda v: f"{v} days a week", "minutes_per_session": lambda v: f"{v}-min sessions",
+        "long_session_day": lambda v: f"long run on {v.title()}s", "event_date": lambda v: f"race on {_day_label(v)}",
+        "bedtime": lambda v: f"bed around {clock(v)}", "wake_time": lambda v: f"up at {clock(v)}",
+        "preferred_time": lambda v: f"training at {v}" if v == "lunch" else f"training in the {v}",
+        "zip": lambda v: f"ZIP {v}", "level": lambda v: {"new": "new to training", "some": "training 1–2 days now",
+                                                         "regular": "training 3–4 days now",
+                                                         "regular_5": "training 5+ days now"}[v],
+        "work": lambda v: _work_words(v), "notes": lambda v: _notes_words(v), "places": lambda v: " and ".join(v),
+        "devices": lambda v: ", ".join(_device_label(d) for d in v) or "no device",
+        "goal": lambda v: {"half_marathon": "a half marathon", "hybrid": "a half marathon plus strength",
+                           "strength": "getting stronger"}.get(v, v)}
+
+
+def _day_label(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d:%b} {d.day}"
+
+
+def _device_label(value: str) -> str:
+    return next(label for label, v in step_of("devices")["buttons"].items() if v == value)
+
+
+def _work_words(v) -> str:
+    if v in ("varies", "none"):
+        return "work hours vary" if v == "varies" else "not working"
+    days = v["days"]
+    span = "Mon–Fri" if days == DAY_KEYS[:5] else ", ".join(d.title() for d in days)
+    return f"work {span} {'–'.join(clock(x) for x in v['hours'].split('-'))}"
+
+
+def _notes_words(v) -> str:
+    parts = ([f"planning around {v['limits']}"] if v["limits"] != "none" else []) + \
+        ([v["diet"]] if v["diet"] != "none" else [])
+    return " and ".join(parts) or "nothing to plan around"
+
+
+def got_it(found: dict) -> str:
+    """"Got it: 5 days a week, long run on Sundays." for what a typed reply answered."""
+    return "Got it: " + ", ".join(SAID[k](v) for k, v in found.items() if k in SAID) + "."
+
+
 # --- saving: the answer, and what it sets for the rest of the coach --------------------------------------------------
 
 def apply(user, key: str, value) -> None:
@@ -210,15 +466,33 @@ def apply(user, key: str, value) -> None:
     if key == "bedtime" and value:
         bedtime_mod.save(user, time.fromisoformat(value))
     elif key == "devices":
+        from core import sources
         picked = [d for d in value if d != "none"]
         users.update_rules(user, {"devices": picked})
-        db.set_setting(user.id, "wearable", picked[0] if picked else "none")
+        known = [d for d in picked if (sources.by_key(d) or {}).get("connection") not in (None, "none")]
+        db.set_setting(user.id, "wearable", known[0] if known else "none")
     elif key == "ask_before_changes":
         db.set_setting(user.id, "ask_before_changes", int(bool(value)))
     elif key == "caffeine_tips":
         users.update_rules(user, {"caffeine_tips": bool(value)})
-    elif key in ("work_hours", "workdays", "wake_time", "preferred_time"):
+    elif key in ("wake_time", "preferred_time"):
         users.update_rules(user, {"schedule": {key: value}})
+    elif key == "work":
+        hours = value if value in ("varies", "none") else value["hours"]
+        days = None if value in ("varies", "none") else value["days"]
+        users.update_rules(user, {"schedule": {"work_hours": hours, "workdays": days}})
+        db.set_profile(user.id, "work_hours", hours, "code")
+        if days:
+            db.set_profile(user.id, "workdays", days, "code")
+    elif key == "notes":
+        db.set_profile(user.id, "limits", value["limits"], "code")
+        db.set_profile(user.id, "diet", value["diet"], "code")
+    elif key == "places":
+        equipment = "gym" if "gym" in value else "home" if "home" in value else "none"
+        surface = "both" if {"outdoors", "treadmill"} <= set(value) else "treadmill" if "treadmill" in value \
+            else "outdoors"
+        db.set_profile(user.id, "equipment", equipment, "code")
+        db.set_profile(user.id, "run_surface", surface, "code")
     elif key == "zip":
         from core import places
         tz = places.timezone_for(value) or places.timezone_for(value)        # one retry, then we ask: never a guess
@@ -237,16 +511,21 @@ def reset(user, now: datetime) -> None:
 
 
 def save(user, key: str, value, now: datetime, source: str = "user") -> None:
+    if key == "work" and isinstance(value, str) and value not in ("varies", "none"):
+        value = _work(value)                         # a button's or the default's "mon-fri 09:00-17:00"
+    elif key == "notes" and isinstance(value, str):
+        value = _notes(value) or {"limits": value, "diet": "none"}
     db.set_profile(user.id, key, value, source, now)
     apply(users.get(user.id), key, value)
 
 
 # --- the conversation ------------------------------------------------------------------------------------------------
 
-def start(user, now: datetime, intro: str = "") -> Reply:
+def start(user, now: datetime, intro: str = "", use_fixtures: bool = False) -> Reply:
     db.set_onboarding(user.id, ASKING, now)
     step = next_step(db.profile_answers(user.id))
-    return ask(step, f"{intro}\n\n" if intro else "") if step else summary(user, now)
+    return ask(step, f"{intro}\n\n" if intro else "", user, now.date()) if step else \
+        plan_message(user, now, use_fixtures)
 
 
 def _defaults(user, now: datetime) -> list[str]:
@@ -264,37 +543,40 @@ def _defaults(user, now: datetime) -> list[str]:
                             "bedtime": f"bed at {label}", "wake_time": f"up at {label}"}[step["key"]])
 
 
-def _skip_optional(user, now: datetime) -> dict | None:
-    """After "give me the plan": the next step still needed (required ones, or ones without a default)."""
-    answers = db.profile_answers(user.id)
-    while True:
-        step = next_step(answers)
-        if step is None or step.get("required") or "default" not in step:
-            return step
-        answers[step["key"]] = step["default"]
-
-
 def handle(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply | None:
-    """Their message while onboarding is open: the next question, the summary, or None (not an answer: the agent
+    """Their message while onboarding is open: the next question, the plan, or None (not an answer: the agent
     answers it, and coach.py adds the question after its reply)."""
     if state(user) == REVIEW:
         return _review(user, text, now, use_fixtures)
+    if state(user) == APPLE:
+        return _apple(user, text, now, use_fixtures)
     if state(user) == STARTING:
         return _start_when(user, text, now, use_fixtures)
     answers = db.profile_answers(user.id)
     step = next_step(answers)
     if step is None:
-        return summary(user, now)
+        return plan_message(user, now, use_fixtures)
+    today = now.date()
     if re.search(settings()["just_the_plan"], text, re.I):
         db.set_profile(user.id, "_defaults", True, "user", now)       # the rest too, after any question asked now
         assumed = _defaults(user, now)
         nxt = next_step(db.profile_answers(user.id))
         said = f"I'll assume {', '.join(assumed)}. You can change anything later." if assumed else \
             "I'll use sensible defaults. You can change anything later."
-        return ask(nxt, f"{said}\n\n") if nxt else summary(user, now, said)
+        return ask(nxt, f"{said}\n\n", user, today) if nxt else plan_message(user, now, use_fixtures, said)
+    if step["kind"] == "date" and text.startswith(CALENDAR):          # ‹ › : another month, in place
+        month = date.fromisoformat(text[len(CALENDAR):] + "-01")
+        return Reply(f"{counter(step, answers)}\n{step['ask']}", calendar(today, month), edit=True)
     if step["kind"] == "multi":
-        return _multi(user, step, text, now)
-    value = parse(step, text, now.date())
+        return _multi(user, step, text, now, use_fixtures)
+    value = parse(step, text, today)
+    pressed = _button(step, text) is not None or step["kind"] == "date" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", text)
+    found = {} if pressed else extract_all(text, answers, today, step["key"])
+    if value in (NOT_ANSWER, UNCLEAR) and step["key"] in found:
+        value = found[step["key"]]
+    found.pop(step["key"], None)
+    if value in (NOT_ANSWER, UNCLEAR) and found:
+        return _saved_many(user, found, now, use_fixtures)
     if value is NOT_ANSWER:
         return None
     if value is UNCLEAR:
@@ -306,50 +588,52 @@ def handle(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply 
                 db.set_profile(user.id, step["key"], None, "skipped", now)
             db.set_onboarding(user.id, ASKING, now)
             nxt = next_step(db.profile_answers(user.id))
-            return ask(nxt, "No problem, I'll skip that one for now.\n\n") if nxt else summary(user, now)
+            return ask(nxt, "No problem, I'll skip that one for now.\n\n", user, today) if nxt else \
+                plan_message(user, now, use_fixtures)
         db.set_onboarding(user.id, ASKING, now, retries + 1)
-        return ask(step, AGAIN)
-    save(user, step["key"], value, now)
+        return ask(step, AGAIN, user, today)
+    return _saved_many(user, {step["key"]: value, **found}, now, use_fixtures, confirm=bool(found))
+
+
+def _saved_many(user, found: dict, now: datetime, use_fixtures: bool, confirm: bool = True) -> Reply:
+    """Save every answer read (each one sets what it sets), say so in one line, then the next question."""
+    for key, value in found.items():
+        save(user, key, value, now)
     db.set_onboarding(user.id, ASKING, now)
     if db.profile_answers(user.id).get("_defaults"):
         _defaults(user, now)
     nxt = next_step(db.profile_answers(user.id))
-    return ask(nxt) if nxt else summary(user, now)
+    said = f"{got_it(found)}\n\n" if confirm else ""
+    return ask(nxt, said, user, now.date()) if nxt else plan_message(user, now, use_fixtures, said.strip())
 
 
-PICKING = "_picking"
-
-
-def _multi(user, step: dict, text: str, now: datetime) -> Reply | None:
-    """Several answers to one question: each press adds one (shown back), Done or None ends it; typed names all at
-    once end it too. Picking Apple Watch brings its token and the setup guide."""
+def _multi(user, step: dict, text: str, now: datetime, use_fixtures: bool) -> Reply | None:
+    """Several answers to one question: each press ticks (or unticks) one on the same message; Done or None ends
+    it; typed names all at once end it too."""
     buttons = step["buttons"]
     answers = db.profile_answers(user.id)
     picked = list(answers.get(PICKING) or [])
-    pressed = _button(step, text)
+    pressed = "done" if _norm(text) == _norm(DONE_BUTTON) else _button(step, text)
     if pressed is None:
-        named = [v for label, v in buttons.items() if v not in ("done", "none")
-                 and re.search(rf"\b{re.escape(label.split('/')[0])}\b", text, re.I)]
-        if not named and not re.search(r"\b(none|nothing|no)\b", text, re.I):
-            return None if ELSEWHERE.search(text) or "?" in text else ask(step, AGAIN)
-        pressed, picked = "done", named
+        found = extract_all(text, answers, now.date(), step["key"])
+        named = found.pop(step["key"], None)
+        if named is None and re.search(r"\b(none|nothing|no|nope)\b", text, re.I):
+            named = []
+        if named is None:
+            if found:
+                return _saved_many(user, found, now, use_fixtures)
+            return None if ELSEWHERE.search(text) or "?" in text else ask(step, AGAIN, user)
+        db.set_profile(user.id, PICKING, None, "user", now)
+        return _saved_many(user, {step["key"]: named, **found}, now, use_fixtures)
     if pressed not in ("done", "none"):
-        if pressed not in picked:
-            picked.append(pressed)
+        picked = [p for p in picked if p != pressed] if pressed in picked else picked + [pressed]
         db.set_profile(user.id, PICKING, picked, "user", now)
-        names = [label for label, v in buttons.items() if v in picked]
-        return ask(step, f"Picked: {', '.join(names)}.\n")
+        return ask(step, "", user, edit=True)
     chosen = [] if pressed == "none" else picked
-    save(user, step["key"], chosen, now)
     db.set_profile(user.id, PICKING, None, "user", now)
-    nxt = next_step(db.profile_answers(user.id))
-    extra = ""
-    if "apple_watch" in chosen:
-        from core import apple, commands
-        token = apple.token_for(user, now)
-        guide = apple_guide_url()
-        extra = commands.token_text(token) + (f"\nSetup guide: {guide}" if guide else "") + "\n\n"
-    return ask(nxt, extra) if nxt else Reply(extra + summary(user, now).text, summary(user, now).buttons)
+    if pressed == "done" and not chosen and "default" in step:
+        chosen = step["default"]
+    return _saved_many(user, {step["key"]: chosen}, now, use_fixtures, confirm=False)
 
 
 def apple_guide_url() -> str | None:
@@ -362,126 +646,377 @@ def question_now(user) -> Reply | None:
     """The open question (to repeat after the agent answered something else), or None."""
     if state(user) == STARTING:
         return Reply(START_ASK, (Button(START_TODAY, START_TODAY), Button(START_TOMORROW, START_TOMORROW)))
+    if state(user) == APPLE:
+        return Reply(apple_ask(), (Button(APPLE_NOW, APPLE_NOW), Button(APPLE_LATER, APPLE_LATER)))
     if state(user) == REVIEW:
-        return Reply(REVIEW_ASK, (Button(LOOKS_RIGHT, LOOKS_RIGHT), Button(CHANGE, CHANGE)))
+        return Reply(REVIEW_ASK, REVIEW_BUTTONS)
     step = next_step(db.profile_answers(user.id)) if state(user) == ASKING else None
-    return ask(step) if step else None
+    return ask(step, "", user) if step else None
 
 
-# --- the end: a short summary to confirm ---------------------------------------------------------------------------
+# --- the end: the coach's plan (code-built, worded by the model) ---------------------------------------------------
 
 REVIEW_ASK = "Does that look right?"
-CHANGE_ASK = 'What should I change? Say it like "4 days a week" or "bedtime 11:30pm".'
+REVIEW_BUTTONS = (Button(LOOKS_RIGHT, LOOKS_RIGHT), Button(CHANGE, CHANGE))
+CHANGE_ASK = 'What should I change? Say it like "long run Sunday", "bedtime 10:30" or "4 days a week".'
 DONE_TEXT = "You're set. I'll send your plan for the day each morning, and you can message me any time."
+DEFAULTS_LINE = "I'll check with you before changing your plan, and add caffeine timing tips. Change either anytime."
+CLOSE = "We'll build it week by week, and I'll adjust as we go. Let's get you to that start line."
+CLOSE_NO_DATE = "Tell me your race date when you have one and I'll fit the plan to it."
 GOALS = {"half_marathon": "a half marathon", "strength": "getting stronger", "hybrid": "a half marathon plus strength",
          "other": "your goal"}
+RACE_GOALS = ("half_marathon", "hybrid")
+FIRST_WEEKS = 4
 
 
-def _when(value: str | None) -> str:
-    return clock(value) if value else "?"
+def _set_defaults_not_asked(user, now: datetime) -> None:
+    for key, value in settings()["defaults_not_asked"].items():
+        db.set_profile(user.id, key, value, "default", now)
+        apply(users.get(user.id), key, value)
 
 
-def summary(user, now: datetime, said: str = "") -> Reply:
+def _remember_notes(user, a: dict) -> None:
+    """Diet and limits become saved facts (once: a second onboarding doesn't repeat them)."""
+    from core import memory
+    have = {f["text"] for f in memory.facts(user)}
+    if a.get("diet") not in (None, "none"):
+        diet = {"vegetarian": "Vegetarian", "vegan": "Vegan", "pescatarian": "Pescatarian"}.get(a["diet"], a["diet"])
+        if diet not in have:
+            memory.remember(user, diet, "diet")
+    if a.get("limits") not in (None, "none"):
+        fact = f"Injury or limit to plan around: {a['limits']}"
+        if fact not in have:
+            memory.remember(user, fact, "context")
+
+
+def plan_message(user, now: datetime, use_fixtures: bool = False, said: str = "") -> Reply:
+    """The goal, built (a program for a race goal, dated or not; weekly targets otherwise), and the plan in one
+    message: [Looks right] [Change something]. When it can't be built as asked: what's missing, plainly."""
+    from core.day import day_of
+    user = users.get(user.id)
     a = db.profile_answers(user.id)
-    goal = GOALS.get(a.get("goal"), a.get("goal") or "your goal")
-    race = f" on {date.fromisoformat(a['event_date']):%b} {date.fromisoformat(a['event_date']).day}" \
-        if a.get("event_date") not in (None, "none") else ""
-    week = f"{a.get('days_per_week', '?')} days a week, {a.get('minutes_per_session', '?')} min"
-    long_day = f", long run {a['longest_session_min']} min on {a['long_session_day'].title()}" \
-        if a.get("long_session_day") and a.get("longest_session_min") else ""
-    lines = [f"Training for {goal}{race}: {week}{long_day}.",
-             f"Up at {_when(a.get('wake_time'))}, bed at {_when(a.get('bedtime'))}, training in the "
-             f"{a.get('preferred_time', 'morning')}" + (f", work {_work(a)}" if a.get("work_hours") not in (None, "none") else "")
-             + ".",
-             REVIEW_ASK]
+    _set_defaults_not_asked(user, now)
+    _remember_notes(user, a)
     db.set_onboarding(user.id, REVIEW, now)
-    return Reply("\n".join(([said] if said else []) + lines), (Button(LOOKS_RIGHT, LOOKS_RIGHT), Button(CHANGE, CHANGE)))
+    day = day_of(user, now)
+    if "goals" not in user.enabled_modules:
+        return Reply("\n\n".join(x for x in (said, DONE_TEXT) if x), REVIEW_BUTTONS)
+    if a.get("goal") in RACE_GOALS:
+        built = _build_program(user, a, day, now, use_fixtures)
+        if isinstance(built, str):       # it doesn't fit as asked: what's missing, plainly (and they change it)
+            why, fixes = _missing(built, user, day, now, use_fixtures)
+            return Reply("\n\n".join(x for x in (said, why) if x), fixes)
+        facts = _program_facts(user, a, built, day, now, use_fixtures)
+    else:
+        facts = _targets_facts(user, a, day, now, use_fixtures)
+    code_text = plan_text(facts)
+    text = _worded(code_text, facts)
+    short = facts.get("lifts_short")
+    more = ()
+    need = _length_that_works(user, day, now, use_fixtures, short["needed_min"], True) \
+        if short and short["needed_min"] else None
+    if need:                                             # [Sessions up to 90 min]: room for the runs and the lifts
+        more = (Button(f"Sessions up to {need} min", f"{need} min a session"),)
+    return Reply("\n\n".join(x for x in (said, text) if x), REVIEW_BUTTONS + more)
 
 
-def _work(a: dict) -> str:
-    hours = a.get("work_hours")
-    days = a.get("workdays") or []
-    when = "varies" if hours == "varies" else "–".join(clock(x) for x in hours.split("-")) if hours else "?"
-    span = "Mon–Fri" if days == DAY_KEYS[:5] else ", ".join(d.title() for d in days) if days else ""
-    return f"{span} {when}".strip()
+TOO_LITTLE_TIME = re.compile(r"(\d+) min of training, more than the (\d+) min")
 
 
-def _review(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply | None:
-    if _norm(text) == _norm(LOOKS_RIGHT) or re.fullmatch(r"\s*(yes|yep|yeah|looks (right|good)|correct|ok|okay)\W*",
-                                                          text, re.I):
-        db.set_onboarding(user.id, DONE, now)
-        done = finish(users.get(user.id), now, use_fixtures)
-        return _offer_start(users.get(user.id), done, now, use_fixtures)
-    if _norm(text) == _norm(CHANGE):
-        return Reply(CHANGE_ASK)
-    for step in steps():                 # "bedtime 11:30pm", "4 days a week": a change to one answer
-        words_ = CHANGE_WORDS.get(step["key"])
-        if not words_ or not applies(step, db.profile_answers(user.id)) or not re.search(words_, text, re.I):
-            continue
-        value = parse(step, re.sub(words_, " ", text, flags=re.I).strip() or text, now.date())
-        if value not in (NOT_ANSWER, UNCLEAR):
-            save(user, step["key"], value, now)
-            return summary(user, now, "Changed.")
+LONGEST_OFFER = 180
+
+
+def _length_that_works(user, day: date, now: datetime, use_fixtures: bool, start_at: int, lifts: bool) -> int | None:
+    """The first session length (15-min steps from start_at) whose plan passes every check, with every lift placed
+    when `lifts`: what a one-tap fix offers. None when none does."""
+    from modules.goals import service
+    goal = db.current_goal(user.id)
+    if not goal:
+        return None
+    for minutes in range(-(-start_at // 15) * 15, LONGEST_OFFER + 1, 15):
+        tried = service.with_minutes(user, goal, day, now, use_fixtures, minutes)
+        if tried["ok"] and not (lifts and any(s["placed"] < s["wanted"] for s in tried["short"]
+                                              if s["phase"] in ("base", "build", "peak"))):
+            return minutes
     return None
 
 
-CHANGE_WORDS = {"days_per_week": r"days? a week|days per week", "minutes_per_session": r"min(utes)? (a|per) session",
-                "bedtime": r"bed ?time|go to bed", "wake_time": r"wake|get up", "zip": r"zip", "work_hours": r"work hours",
-                "preferred_time": r"train(ing)? (in the )?(morning|lunch|evening)", "long_session_day": r"long run day"}
+def _missing(why: str, user=None, day=None, now=None, use_fixtures=False) -> tuple[str, tuple[Button, ...]]:
+    """What's missing, plainly, and the fix. Time per session short: "Some of your runs need up to 47 min, and you
+    have 45. Want sessions up to 60 min?" [Sessions up to 60 min] (the next quarter hour above) [Change something].
+    Anything else: the reason, how to change it, [Change something]."""
+    m = TOO_LITTLE_TIME.search(why)
+    need = _length_that_works(user, day, now, use_fixtures, int(m.group(1)), False) if m and user else None
+    if m and need:
+        needs, have = int(m.group(1)), int(m.group(2))
+        return (f"Some of your sessions need up to {needs} min, and you have {have}. Want sessions up to {need} min, "
+                f"or change something else?",
+                (Button(f"Sessions up to {need} min", f"{need} min a session"), Button(CHANGE, CHANGE)))
+    return f"{why}\n\n{CHANGE_ASK}", (Button(CHANGE, CHANGE),)
 
 
-def _change_words(step: dict) -> str:
-    return CHANGE_WORDS.get(step["key"], "")
+GOAL_ANSWERS = ("days_per_week", "minutes_per_session", "longest_session_min", "equipment", "long_session_day")
 
 
-# --- after "Looks right": the answers become what the coach works from ---------------------------------------------
-
-def finish(user, now: datetime, use_fixtures: bool = False) -> Reply:
-    """Diet and limits become saved facts; a dated half marathon (or hybrid) becomes a goal program built from these
-    answers, its first week shown; hybrid adds strength rules. Without a date there's no program: each day is
-    planned as it comes."""
-    a = db.profile_answers(user.id)
-    if a.get("diet") not in (None, "none"):
-        from core import memory
-        memory.remember(user, {"vegetarian": "Vegetarian", "vegan": "Vegan"}.get(a["diet"], a["diet"]), "diet")
-    if a.get("limits") not in (None, "none"):
-        from core import memory
-        memory.remember(user, f"Injury or limit to plan around: {a['limits']}", "context")
-    if "goals" not in user.enabled_modules:
-        return Reply(DONE_TEXT)
-    if a.get("goal") == "hybrid":
+def _build_program(user, a: dict, day: date, now: datetime, use_fixtures: bool):
+    """A proposed half-marathon program from these answers (hybrid: with strength rules), dated or not. Returns
+    (goal, template, days, plan profile) or, when it can't be built as asked, why in plain words."""
+    from modules.goals import direction, service
+    db.end_goals(user.id)
+    if a["goal"] == "hybrid" and not db.confirmed_direction_rules(user.id).get("strength_sessions_per_week"):
         d = db.add_direction(user.id, "a runner who lifts", {"strength_sessions_per_week": 2})
         db.confirm_direction(d["id"], d["rules"])
-    if a.get("goal") in ("half_marathon", "hybrid") and a.get("event_date") not in (None, "none"):
-        return Reply(_program(user, a, now, use_fixtures))
-    return Reply(DONE_TEXT)
-
-
-GOAL_ANSWERS = ("event_date", "days_per_week", "minutes_per_session", "longest_session_min", "level", "equipment",
-                "long_session_day")
-
-
-def _program(user, a: dict, now: datetime, use_fixtures: bool) -> str:
-    from datetime import timedelta
-    from core.day import day_of
-    from modules.goals import service
-    day = day_of(user, now)
-    db.end_goals(user.id)
     template = service.template_for("half marathon")
-    goal = db.add_goal(user.id, GOALS[a["goal"]], template.name, date.fromisoformat(a["event_date"]), "setting_up")
+    event = date.fromisoformat(a["event_date"]) if a.get("event_date") not in (None, "none") else None
+    goal = db.add_goal(user.id, GOALS[a["goal"]], template.name, event, "setting_up")
     for key in GOAL_ANSWERS:
         if a.get(key) is not None:
             db.set_goal_answer(goal["id"], key, a[key], "user")
+    db.set_goal_answer(goal["id"], "level", LEVEL_GOAL.get(a.get("level"), "some"), "user")
     db.set_goal_answer(goal["id"], "limits", "none" if a.get("limits") in (None, "none") else "saved", "user")
     db.set_goal_answer(goal["id"], "target_time", "none", "user")
     sig = service.signals_for(user, use_fixtures, day - timedelta(days=service.PROFILE_DAYS), day, now)
     service.refresh_data_answers(goal, template, sig, day + timedelta(days=1))
-    text, _ = service.proposal(user, db.current_goal(user.id), day, now, use_fixtures)
-    goal = db.current_goal(user.id)
+    if service.answers(db.get_goal(goal["id"])).get("easy_pace") is None:     # no runs yet: a starting pace
+        db.set_goal_answer(goal["id"], "easy_pace", DEFAULT_PACE[LEVEL_GOAL.get(a.get("level"), "some")], "default")
+    text, _ = service.proposal(user, db.get_goal(goal["id"]), day, now, use_fixtures)
+    goal = db.get_goal(goal["id"])
     if goal["status"] != "proposed":
-        return text                       # it doesn't fit as asked: the choices, in code (answer_goal takes it from here)
-    return f"{DONE_TEXT}\n\n{service.activate(user, goal, day, now, use_fixtures)}"
+        return text
+    days, profile, short = service.planned_days(user, goal, day, now, use_fixtures)
+    return goal, template, days, profile, short
 
+
+def _program_facts(user, a: dict, built, day: date, now: datetime, use_fixtures: bool) -> dict:
+    from modules.goals import messages as goal_messages
+    goal, t, days, p, short = built
+    event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
+    weeks = sorted({d["week"] for d in days})
+    scope = days if event else [d for d in days if d["week"] in weeks[:FIRST_WEEKS]]
+
+    def count(cond):
+        return sum(1 for d in scope for x in d["sessions"] if cond(x, t.session_type(x["discipline"], x["type"])))
+    runs = count(lambda x, st: x["discipline"] == "run" and not st.event)
+    weekly = []
+    if not event:
+        for w in weeks[:FIRST_WEEKS]:
+            these = [x for d in days if d["week"] == w for x in d["sessions"]]
+            long_ = [x for x in these if t.session_type(x["discipline"], x["type"]).long]
+            weekly.append({"week": len(weekly) + 1,
+                           "runs": sum(1 for x in these if x["discipline"] == "run"),
+                           "long": goal_messages.amount(t, long_[0]) if long_ else None,
+                           "strength": sum(1 for x in these if x["discipline"] == "strength")})
+    return {"kind": "program", "shaped": _shaped(a), "event": event, "days_left": (event - day).days if event else None,
+            "training_days": sum(1 for d in scope if any(not t.session_type(x["discipline"], x["type"]).event
+                                                         for x in d["sessions"])),
+            "runs": runs, "long": count(lambda x, st: st.long), "strength": count(lambda x, st: x["discipline"] ==
+                                                                                 "strength"),
+            "weekly": weekly, "week1": _week_one(user, t, days, p, now, use_fixtures),
+            "lifts_short": _lifts_short(a, short)}
+
+
+def _lifts_short(a: dict, short: list[dict]) -> dict | None:
+    """Hybrid with fewer lifts than asked (a run plus a lift doesn't fit their time, or the days are full):
+    {"wanted", "placed", "needed_min", "have_min"} for the plan's line and its one-tap fix; None when they fit."""
+    if a.get("goal") != "hybrid":
+        return None
+    misses = [s for s in short if s["phase"] in ("base", "build", "peak") and s["placed"] < s["wanted"]]
+    if not misses:
+        return None
+    fewest = min(misses, key=lambda s: s["placed"])
+    timed = next((s["time"] for s in misses if s["time"]), None)
+    return {"wanted": fewest["wanted"], "placed": fewest["placed"],
+            "needed_min": timed["needed_min"] if timed else None, "have_min": timed["limit_min"] if timed else None}
+
+
+def _week_one(user, t, days: list[dict], p, now: datetime, use_fixtures: bool) -> list[str]:
+    """"Mon Dec 7 · easy run, 3 mi (about 33 min) · 6:30am" for each day of the plan's first week with a session."""
+    from core import day_plan
+    from modules.goals import messages as goal_messages
+    first = min(d["week"] for d in days)
+    lines = []
+    for d in (d for d in days if d["week"] == first and d["sessions"]):
+        words = " + ".join(goal_messages.session(t, x, p) for x in d["sessions"])
+        minutes = sum(goal_messages.minutes_of(x, t, p) or (t.session_type(x["discipline"], x["type"]).default_min
+                                                            or 30) for x in d["sessions"])
+        kind = t.session_type(d["sessions"][0]["discipline"], d["sessions"][0]["type"]).plan_as or "easy_run"
+        try:
+            at = day_plan.best_start(user, d["date"], datetime.combine(d["date"], time(0), user.tz), round(minutes),
+                                     kind, use_fixtures)
+        except Exception:
+            at = None
+        lines.append(f"{d['date']:%a %b} {d['date'].day} · {words}" + (f" · {clock(at)}" if at else ""))
+    return lines
+
+
+def _shaped(a: dict) -> str:
+    """What shaped the plan, only the parts that matter: "Mornings before work, long run Saturdays, plus strength"."""
+    works = a.get("work_hours") not in (None, "none", "varies")
+    when = {"morning": "Mornings" + (" before work" if works else ""), "lunch": "Lunchtime sessions",
+            "evening": "Evenings" + (" after work" if works else "")}.get(a.get("preferred_time"), "")
+    parts = [when] if when else []
+    if a.get("long_session_day") and a.get("goal") in RACE_GOALS:
+        parts.append(f"long run {a['long_session_day'].title()}s")
+    if a.get("goal") == "hybrid":
+        parts.append("plus strength")
+    if a.get("limits") not in (None, "none"):
+        parts.append(f"working around your {a['limits']}")
+    text = ", ".join(parts)
+    return text[:1].upper() + text[1:] if text else ""
+
+
+def _targets_facts(user, a: dict, day: date, now: datetime, use_fixtures: bool) -> dict:
+    """No program template for this goal: a direction goal and weekly targets for the first 4 weeks."""
+    days_ = int(a.get("days_per_week") or 3)
+    minutes = int(a.get("minutes_per_session") or 45)
+    if a.get("goal") == "strength":
+        rules = {"strength_sessions_per_week": min(days_, 4)}
+        d = db.add_direction(user.id, "getting stronger", rules)
+        db.confirm_direction(d["id"], d["rules"])
+    else:
+        db.add_direction(user.id, str(a.get("goal") or "your goal"), {})
+    return {"kind": "targets", "shaped": _shaped(a), "goal": GOALS.get(a.get("goal"), a.get("goal") or "your goal"),
+            "per_week": days_, "minutes": minutes, "strength": a.get("goal") == "strength"}
+
+
+def plan_text(f: dict) -> str:
+    """The closing message from code's facts: every count and date is the program's."""
+    lines = [f"{f['shaped']}."] if f["shaped"] else []
+    if f["kind"] == "program":
+        if f["event"]:
+            lines.append(f"Race day is {f['event']:%a %b} {f['event'].day}, {f['days_left']} days from now. "
+                         f"We're aiming for about {f['training_days']} training days: roughly {f['runs']} runs "
+                         f"({f['long']} of them long)" + (f" and {f['strength']} strength sessions." if f["strength"]
+                                                          else "."))
+        else:
+            lines.append(f"No race date yet, so here are your first {FIRST_WEEKS} weeks: about {f['training_days']} "
+                         f"training days, {f['runs']} runs ({f['long']} long)" +
+                         (f" and {f['strength']} strength sessions." if f["strength"] else "."))
+            lines += [f"Week {w['week']}: {w['runs']} runs" + (f" (long {w['long']})" if w["long"] else "") +
+                      (f", {w['strength']} strength" if w["strength"] else "") for w in f["weekly"]]
+        short = f.get("lifts_short")
+        if short and short["needed_min"]:
+            lines.append(f"Strength: {short['placed']} of your {short['wanted']} lifts a week fit, because a run plus "
+                         f"a lift needs about {short['needed_min']} min and you have {short['have_min']}. Longer "
+                         f"sessions would fit both.")
+        elif short:
+            lines.append(f"Strength: {short['placed']} of your {short['wanted']} lifts a week fit, because your "
+                         f"training days are full. Another training day would fit them.")
+        lines.append("Week 1:")
+        lines += f["week1"]
+        lines.append(CLOSE if f["event"] else CLOSE_NO_DATE)
+    else:
+        what = "strength sessions" if f["strength"] else "sessions"
+        lines.append(f"There's no full program for {f['goal']} yet, so for your first {FIRST_WEEKS} weeks the target is "
+                     f"{f['per_week']} {what} a week, about {f['minutes']} min each. I'll plan each one on the day.")
+        lines.append("We'll build it week by week, and I'll adjust as we go.")
+    lines.append(DEFAULTS_LINE)
+    return "\n".join(lines)
+
+
+NUMBERS = re.compile(r"\d+(?::\d\d)?")
+
+
+def _worded(code_text: str, facts: dict) -> str:
+    """The model words the plan; kept only if every number, time and week-1 line is the same and nothing is added;
+    else code's text. Failing wording never blocks onboarding."""
+    try:
+        from core.agent import make_model
+        from langchain_core.messages import HumanMessage, SystemMessage
+        prompt = ("Reword this training plan message for a coaching chat: warm, confident, plain words. Keep the "
+                  "line breaks and the lines that start with a weekday exactly as they are; keep every number, date and "
+                  "time; add nothing and drop nothing.")
+        out = make_model().invoke([SystemMessage(prompt), HumanMessage(code_text)])
+        worded = out.content if isinstance(out.content, str) else "".join(
+            b.get("text", "") for b in out.content if isinstance(b, dict))
+        worded = worded.strip()
+    except Exception:
+        return code_text
+    same_numbers = sorted(NUMBERS.findall(worded)) == sorted(NUMBERS.findall(code_text))
+    week_kept = all(line in worded for line in facts.get("week1", []))
+    return worded if worded and same_numbers and week_kept else code_text
+
+
+def _review(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply | None:
+    """[Looks right]: the program goes live, then Apple Watch now or later (if they picked it), then when to start.
+    [Change something] or a typed change ("long run Sunday", "bedtime 10:30"): saved, and the plan rebuilt."""
+    goal = db.current_goal(user.id)
+    can_accept = goal is None or goal["status"] == "proposed"
+    if can_accept and (_norm(text) == _norm(LOOKS_RIGHT) or re.fullmatch(
+            r"\s*(yes|yep|yeah|looks (right|good)|correct|ok|okay|perfect|great)\W*", text, re.I)):
+        return _accepted(user, now, use_fixtures)
+    if _norm(text) == _norm(CHANGE):
+        return Reply(CHANGE_ASK)
+    found = _changes(user, text, now)
+    if not found:
+        return None
+    for key, value in found.items():
+        save(user, key, value, now)
+    return plan_message(user, now, use_fixtures, got_it({k: v for k, v in found.items() if k in SAID}).replace(
+        "Got it:", "Changed:"))
+
+
+CHANGE_WORDS = {"days_per_week": r"days? a week|days per week", "minutes_per_session": r"min(utes)? (a|per) session",
+                "bedtime": r"bed ?time|go to bed", "wake_time": r"wake|get up", "zip": r"zip",
+                "preferred_time": r"train(ing)? (in the )?(morning|lunch|evening)"}
+
+
+def _changes(user, text: str, now: datetime) -> dict:
+    """A typed change at the plan: any answer it gives (read like an answer), plus the long run's length ("long run
+    2 hours") and the race date ("race Mar 15", "no date")."""
+    answers = db.profile_answers(user.id)
+    found = extract_all(text, answers, now.date(), changing=True)
+    found = {k: v for k, v in found.items() if answers.get(k) != v}
+    if m := re.search(r"\blong (?:run|day|session)s?\b[^.,]*?(\d+(?:\.\d+)?\s*(?:h|hr|hours?|min|minutes)|an? hour"
+                      r"(?: and a half)?)", text, re.I):
+        found["longest_session_min"] = _minutes(m.group(1))
+    if re.search(r"\b(race|date|event)\b", text, re.I) and (value := _date(re.sub(r"\b(race|date|event|on|is)\b", " ",
+                                                                                   text, flags=re.I), now.date())):
+        found["event_date"] = value
+    if re.search(r"\bno (race )?date\b", text, re.I):
+        found["event_date"] = "none"
+    for key, words_ in CHANGE_WORDS.items():          # "bedtime 10:30", "4 days a week"
+        if key not in found and re.search(words_, text, re.I):
+            value = parse(step_of(key), re.sub(words_, " ", text, flags=re.I).strip() or text, now.date())
+            if value not in (NOT_ANSWER, UNCLEAR):
+                found[key] = value
+    return found
+
+
+def _accepted(user, now: datetime, use_fixtures: bool) -> Reply:
+    from core.day import day_of
+    from modules.goals import service
+    goal = db.current_goal(user.id)
+    note = ""
+    if goal and goal["status"] == "proposed":
+        service.activate(user, goal, day_of(user, now), now, use_fixtures)
+        note = "Your plan is set up."
+    user = users.get(user.id)
+    if "apple_watch" in (user.goals().get("devices") or []):
+        db.set_onboarding(user.id, APPLE, now)
+        return Reply("\n\n".join(x for x in (note, apple_ask()) if x),
+                     (Button(APPLE_NOW, APPLE_NOW), Button(APPLE_LATER, APPLE_LATER)))
+    db.set_onboarding(user.id, DONE, now)
+    return _offer_start(user, Reply(note or DONE_TEXT), now, use_fixtures)
+
+
+def _apple(user, text: str, now: datetime, use_fixtures: bool) -> Reply | None:
+    """[Now]: the token, the shortcut address and the guide. [Later]: how to get it when ready. Then when to start."""
+    if _norm(text) == _norm(APPLE_NOW) or re.search(r"\b(now|yes|sure|ok)\b", text, re.I):
+        from core import apple, commands
+        guide = apple_guide_url()
+        said = commands.token_text(apple.token_for(user, now)) + (f"\nSetup guide: {guide}" if guide else "")
+    elif _norm(text) == _norm(APPLE_LATER) or re.search(r"\b(later|not now|no|skip)\b", text, re.I):
+        said = APPLE_LATER_TEXT
+    else:
+        return None
+    db.set_onboarding(user.id, DONE, now)
+    return _offer_start(users.get(user.id), Reply(said), now, use_fixtures)
+
+
+def finish(user, now: datetime, use_fixtures: bool = False) -> Reply:
+    """Kept for callers of the old flow: the plan message (the program is built there)."""
+    return plan_message(user, now, use_fixtures)
 
 
 # --- the first day: start today (if there's still time) or tomorrow -----------------------------------------------
@@ -491,7 +1026,6 @@ TOMORROW_WORDS = re.compile(r"\b(tomorrow|tmrw|in the morning)\b", re.I)
 
 
 def _first_plan_at(user, now: datetime) -> str:
-    from datetime import timedelta
     from core import daily
     from core.day import day_of
     at = daily.send_time(user, day_of(user, now) + timedelta(days=1))
@@ -508,13 +1042,13 @@ def can_start_today(user, now: datetime, use_fixtures: bool = False) -> bool:
 
 
 def _offer_start(user, done: Reply, now: datetime, use_fixtures: bool) -> Reply:
-    """After "Looks right": [Start today] [Start tomorrow] when today still has time for a session; else when the
-    first plan comes."""
+    """[Start today] [Start tomorrow] when today still has time for a session; else when the first plan comes."""
     user = users.get(user.id)
     if can_start_today(user, now, use_fixtures):
         db.set_onboarding(user.id, STARTING, now)
         return Reply(f"{done.text}\n\n{START_ASK}",
                      (Button(START_TODAY, START_TODAY), Button(START_TOMORROW, START_TOMORROW)))
+    db.set_onboarding(user.id, DONE, now)
     _not_today(user, now)
     return Reply(f"{done.text}\n\n{FIRST_PLAN.format(time=_first_plan_at(user, now))}")
 
@@ -546,14 +1080,14 @@ def _today_now(user, now: datetime, use_fixtures: bool) -> Reply:
     from core.day import day_of
     user = users.get(user.id)                     # onboarding just set their devices and settings
     day = day_of(user, now)
-    ask = daily.asks(user, use_fixtures)
-    if ask:
+    ask_ = daily.asks(user, use_fixtures)
+    if ask_:
         hint = daily._from_watch(user, day, use_fixtures)
         row = db.daily_checkin(user.id, day)
-        still = daily.missing(row, ask)
+        still = daily.missing(row, ask_)
         if still:
             db.set_daily_checkin(user.id, day, asked_at=now)
-            q = daily.question(ask, still, hint)
+            q = daily.question(ask_, still, hint)
             db.log_nudge(user.id, day, "daily_question", q.text, "reply", "they started today", now)
             return q
     plan = day_plan.build(user, now, use_fixtures)

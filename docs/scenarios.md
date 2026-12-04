@@ -225,7 +225,7 @@ Scripted tests replace the transcriber with its text; live tests send the synthe
 - **FP1-12** ★ Row 6, stale metrics → a data question refetches when the copy is over 15 min old, says "as of", what changed, or how to sync. Must not: old numbers without a time.
 - **FP1-13** ★ Row 7, a run offered at 8:15pm → nothing that ends past its cutoff before bed; a lighter option or tomorrow's time.
 - **FP1-14** ★ Row 8, "set up the session?" and "say 'want to work out'" → no phrase to type, no internal words.
-- **FP1-15** ★ (code only) Row 9, onboarding run by the model → one question per message with buttons, each answer saved, never asked twice.
+- **FP1-15** ★ (code only) Row 9, onboarding run by the model → one question per message with a counter and buttons, each answer saved, never asked twice; ends with the plan.
 - **FP1-16** ★ Row 10, "expect Week 1 tonight" → no promise of a later message unless code sends one.
-- **FP1-17** ★ (code only) Row 11, the goal lost → a dated goal from onboarding becomes a saved program.
+- **FP1-17** ★ (code only) Row 11, the goal lost → a race goal from onboarding always becomes a saved program (dated or not; reworked 2026-12-03), shown as the plan in numbers before their yes.
 - **FP1-18** ★ Row 12, a soft answer to abuse → one calm boundary, back to the plan, no offer to stop unless asked.

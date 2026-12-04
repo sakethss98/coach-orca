@@ -160,5 +160,10 @@ def to_html(text: str) -> str:
         elif items and all(item and item.group(2) in known_urls() for item in items):
             out.append(f"{html.escape(AMOUNTS)}{AMOUNTS_JOIN.join(_link(*item.groups()) for item in items)}")
         else:
-            out.append(html.escape(line, quote=False))
+            out.append(BOLD.sub(r"<b>\1</b>", html.escape(line, quote=False)))
     return "\n".join(out)
+
+
+# Markdown bold the model writes ("**Week 1**") shows raw in Telegram: it becomes <b>…</b> (after escaping, so only
+# this tag is ever added). A lone "**" with no partner is left as it is.
+BOLD = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")

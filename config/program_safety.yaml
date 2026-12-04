@@ -19,3 +19,7 @@ min_rest_days_per_week: 1
 
 # ours: before a dated event, the event's week (the 6 days before it) holds at most 75% of the peak week's load.
 taper_max_of_peak: 0.75
+
+# ours (2026-12-03): session times come from a pace, so they're estimates; a day may run this share over the minutes
+# they said ("about 45 min" covers a 47-min run). Not a safety rule: it's their time, not their load.
+time_slack: 0.05

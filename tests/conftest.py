@@ -62,6 +62,7 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "real_mcp: uses the real MCP server instead of the scripted search results")
     config.addinivalue_line("markers", "real_check: the citation check asks the real model")
     config.addinivalue_line("markers", "no_bedtime: the person has not told the coach a bedtime yet")
+    config.addinivalue_line("markers", "score_hidden: the beta's setting: the daily score is never shown")
 
 
 def pytest_generate_tests(metafunc):
@@ -192,6 +193,15 @@ def no_weather_calls(request, monkeypatch):
 
 
 TEST_BEDTIME = "23:00"
+
+
+@pytest.fixture(autouse=True)
+def score_shown(request, monkeypatch):
+    """The scenarios that test the daily score run with it on; the beta hides it (config/score.yaml), tested with
+    @score_hidden."""
+    if not request.node.get_closest_marker("score_hidden"):
+        from core import score
+        monkeypatch.setattr(score, "shown", lambda: True)
 
 
 @pytest.fixture(autouse=True)

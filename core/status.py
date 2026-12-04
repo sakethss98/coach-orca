@@ -46,6 +46,9 @@ def build(started: datetime, jobs: list[tuple[str, datetime | None]], now: datet
         lines.append(f"Last backup: {_ago(backup['created_at'], now)}, {where}.")
     else:
         lines.append("Last backup: none yet.")
+    picks = db.device_picks()
+    if picks:                    # what people said they wear in onboarding (demand for devices we don't read yet)
+        lines.append("Devices picked: " + ", ".join(f"{name} {n}" for name, n in picks) + ".")
     last_day = db.get_meta("coach_day_last")
     lines.append(f"Coach day (every 15 min): last ran {_ago(last_day, now)}." if last_day
                  else "Coach day (every 15 min): hasn't run yet.")

@@ -14,10 +14,15 @@ class Button:
 class Reply:
     text: str
     buttons: tuple[Button, ...] = field(default_factory=tuple)
+    edit: bool = False      # replace the message whose button was pressed (ticks, a calendar month), not a new one
 
 
 def text_of(reply) -> str | None:
     return reply.text if isinstance(reply, Reply) else reply
+
+
+def is_edit(reply) -> bool:
+    return isinstance(reply, Reply) and reply.edit
 
 
 def buttons_of(reply) -> list[Button]:

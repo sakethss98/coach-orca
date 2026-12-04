@@ -123,6 +123,39 @@ def profiles_facts(t: Template, p) -> dict:
     return facts(t, p.history, p.days_per_week)
 
 
+def planned_days(user, goal: dict, day: date, now: datetime, use_fixtures: bool):
+    """(the days the proposed plan would have, the plan profile, the weeks short of lifts), not saved: what
+    onboarding's plan message shows before their yes (activate generates the same plan)."""
+    t = library.load(goal["template"])
+    start = _start(day)
+    event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
+    p, _ = profile_for(user, goal, t, start, now, use_fixtures)
+    a = goal["preview_json"]
+    plan = generate(t, goal["variant"], p, start, event, a["entry_week"], a["extra_weeks"],
+                    direction.strength_by_phase(db.confirmed_direction_rules(user.id)),
+                    max_days=direction.days_by_discipline(db.confirmed_direction_rules(user.id)))
+    return plan["days"], p, plan["strength_short"]
+
+
+def with_minutes(user, goal: dict, day: date, now: datetime, use_fixtures: bool, minutes: int) -> dict:
+    """The plan they'd get with `minutes` per session (nothing saved): {"ok": it passes every check, "short": the
+    weeks short of lifts}. Onboarding offers the first length that works, never a guess."""
+    import dataclasses
+    t = library.load(goal["template"])
+    start = _start(day)
+    event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
+    p, _ = profile_for(user, goal, t, start, now, use_fixtures)
+    p = dataclasses.replace(p, minutes_per_session=minutes)
+    variant = feasibility.choose_variant(t, profiles_facts(t, p))
+    a = feasibility.assess(t, variant, p.history, start, event, p.anchor_weekday)
+    if not a["feasible"]:
+        return {"ok": False, "short": []}
+    rules = db.confirmed_direction_rules(user.id)
+    plan = generate(t, variant, p, start, event, a["entry_week"], a["extra_weeks"], direction.strength_by_phase(rules),
+                    max_days=direction.days_by_discipline(rules))
+    return {"ok": not plan["errors"], "short": plan["strength_short"]}
+
+
 def activate(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> str:
     """Generate the plan they said yes to and save its days."""
     t = library.load(goal["template"])

@@ -2,6 +2,10 @@
 # A component with no data (no wearable, no steps) is left out and the rest re-weighted, never scored 0.
 # Food not logged is the exception: nutrition is then 0, "not logged" (it is the person's own log).
 
+# Beta (decided 2026-12-03): the score is still computed and stored, but never shown. get_score isn't offered to the
+# model, and "how's my day?" is answered from today's facts (session done or not, food logged, the next step).
+shown_to_users: false
+
 templates:                       # user_settings.goal_template -> goal_rigor
   endurance_body_comp:
     light:

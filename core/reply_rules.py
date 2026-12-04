@@ -74,6 +74,8 @@ def mentions_illness(text: str) -> bool:
 
 
 BANNED = [
+    (re.compile(r"\bI don'?t (have|know) (the )?(exact |precise )?(rules?|formula|details|math|scoring)\b", re.I),
+     "a line about rules it doesn't know (say what it knows)"),
     (re.compile(r"\bbands?\b", re.I), "the word 'band'"),
     (re.compile(r"\b(PUSH|MAINTAIN|RECOVER)\b"), "a band label"),
     (re.compile(r"\bintensity\s*(of\s*)?\d", re.I), "an intensity number"),
@@ -122,6 +124,12 @@ OFFERS = [
 _I = r"\bI(?:['’]ve|\s+have)?\s+(?:just\s+|already\s+|now\s+)?"
 _I_WILL = r"\bI(?:['’]ll|\s+will)\s+"
 # (pattern, tools that make the claim true). An empty set means the claim is never allowed.
+# "I can't save a goal plan" (seen live 2026-12-03): false whenever the goals module is on (create_goal, onboarding);
+# a false claim about an action (runtime-guard category c). Rewrite, then the sentence goes.
+CANT_GOALS = re.compile(r"\b(i|we)\s*(can'?t|cannot|can not|am unable to|'?m unable to|am not able to|'?m not able to|"
+                        r"don'?t have a way to|have no way to)\s+(save|set up|create|make|build|store|keep)\b[^.?!]*"
+                        r"\b(goals?|plans?|programs?)\b", re.I)
+
 CLAIMS = [
     (re.compile(_I + r"(logged|saved|added|recorded|noted|stored)\b", re.I),
      {"log_food", "remember", "add_manual_workout", "save_body_weight", "save_limit", "confirm_goal",
@@ -417,6 +425,7 @@ class TurnFacts:
     long_ok: bool = False            # they asked for a list or a "why?": LONG_WORDS instead of MAX_WORDS
     code_lines: int = 0              # one-line notes code adds under the reply (sync hint, medical line…): the
                                      # reply they see stays within MAX_LINES, so the model gets that many fewer
+    goals_on: bool = True            # the goals module is on: "I can't save a goal plan" is false
 
 
 def max_lines(facts: "TurnFacts | None") -> int:
@@ -481,6 +490,9 @@ MORE_CARBS = re.compile(r"\b(load(ing)?|boost(ing)?|extra|increase|more|higher|t
 def _sentence_problems(sentence: str, tools_called: set[str], tools_offered: set[str] | None = None,
                        passages: list[str] = (), facts: TurnFacts | None = None) -> list[str]:
     problems = [f"uses {what}" for pattern, what in BANNED if pattern.search(sentence)]
+    if (facts is None or facts.goals_on) and CANT_GOALS.search(sentence):
+        problems.append("says it can't save or set up a goal plan, but it can: offer to set it up, or say what's "
+                        "missing")
     if facts and facts.after_log and LOG_OFFERS.search(sentence):
         problems.append("asks or offers something after logging: confirm what was logged and stop")
     if facts and facts.today and facts.plan_topics is None:          # beside a fueling plan, "the plan" is that one

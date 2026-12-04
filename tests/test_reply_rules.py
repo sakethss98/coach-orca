@@ -396,3 +396,30 @@ def test_medical_and_safety_sentences_are_never_trimmed():
         out = enforce(text, set(), facts=facts)
         assert "See a doctor if it doesn't improve in a few days." in out, facts
         assert "Seek prompt medical care for chest tightness." in out, facts
+
+
+def test_i_cant_save_a_goal_plan_is_a_false_claim():
+    """Seen live (2026-12-03): the coach can set up a goal (create_goal, onboarding), so saying it can't is false."""
+    for text in ("I can't save a goal plan.", "I'm unable to set up a training plan for you.",
+                 "Sorry, I cannot create your program."):
+        assert any("can't save or set up a goal plan" in p for p in violations(text, set())), text
+        assert enforce(text, set()) == ""
+    assert not violations("I can't see your Garmin runs.", set())
+    off = TurnFacts(goals_on=False)
+    assert not any("goal plan" in p for p in violations("I can't save a goal plan.", set(), facts=off))
+
+
+def test_no_i_dont_have_the_exact_rules_lines():
+    assert violations("I don't have the exact rules behind it, but you're doing fine.", set())
+
+
+@pytest.mark.score_hidden
+def test_the_daily_score_is_not_offered_during_the_beta(user):
+    from core import agent, score
+    from core.tools import turn  # noqa: F401
+    assert score.shown() is False
+    from types import SimpleNamespace
+    from datetime import datetime
+    t = SimpleNamespace(user=user, now=datetime.now(user.tz))
+    tools, _, _ = agent.turn_setup(t, ["trends_patterns"])
+    assert "get_score" not in {x.name for x in tools} and "get_today" in {x.name for x in tools}

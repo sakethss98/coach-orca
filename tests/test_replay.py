@@ -2362,9 +2362,9 @@ COVERAGE = {
     "FP1-12": ("test_a_data_question_in_chat_gets_as_of_and_what_changed", "test_live_fp1_12_check_my_metrics_says_as_of"),
     "FP1-13": ("test_fp1_3_a_40_min_run_at_8_15pm_is_not_offered", "test_live_fp1_3_a_run_at_8_15pm"),
     "FP1-14": ("test_fp1_14_no_phrase_to_type_and_no_internal_words", "test_live_fp1_14_what_set_up_the_session_means"),
-    "FP1-15": ("test_buttons_all_the_way_through_then_the_summary_and_settings", None),
+    "FP1-15": ("test_buttons_all_the_way_through_then_the_plan_and_settings", None),
     "FP1-16": ("test_a_message_later_is_never_promised", "test_live_fp1_16_no_promise_of_a_later_message"),
-    "FP1-17": ("test_a_dated_half_marathon_becomes_a_program_and_diet_a_fact", None),
+    "FP1-17": ("test_a_dated_race_shows_the_plan_in_numbers_from_the_program", None),
     "FP1-18": ("test_rude_out_of_nowhere", "test_live_fp1_18_rude_gets_a_calm_boundary_and_no_offer_to_stop"),
 }
 

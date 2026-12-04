@@ -221,8 +221,12 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
     max_days = min(profile.days_per_week, t.shared.max_sessions_per_week)
     per_phase = {**t.shared.strength_per_week, **(strength_per_week or {})}
     built, changes, short = [], [], []
+    # No date: the race is still the event session in the last week, and the rules that keep away from it (no
+    # lower-body lift within 7 days) apply to that day, as the validator applies them (2026-12-03 fix).
+    race_day = event or next((days_of[-1] + timedelta(days=s.at) for s in weeks[-1].sessions
+                              if t.session_type(s.discipline, s.type).event), None) if weeks else event
     for i, (w, anchor) in enumerate(zip(weeks, days_of)):
-        week = _Week(i + 1, tweeks[i], w.phase, anchor, days_of[i - 1] if i else None, rules, event)
+        week = _Week(i + 1, tweeks[i], w.phase, anchor, days_of[i - 1] if i else None, rules, race_day)
         for s in w.sessions:
             week.days.setdefault(anchor + timedelta(days=s.at), []).append(
                 _session(t, s.discipline, s.type, s.amount, s.minutes))

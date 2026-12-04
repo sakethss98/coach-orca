@@ -1659,6 +1659,20 @@ def post_workout_windows(user_id: int, since: datetime) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def device_picks() -> list[tuple[str, int]]:
+    """How many people picked each device in onboarding (profile `devices`), most first: [("oura", 3), ...]."""
+    counts: dict[str, int] = {}
+    with connect() as conn:
+        try:
+            rows = conn.execute("SELECT value_json FROM profile WHERE key = 'devices'").fetchall()
+        except sqlite3.OperationalError:
+            return []
+    for row in rows:
+        for device in json.loads(row["value_json"] or "[]") or []:
+            counts[device] = counts.get(device, 0) + 1
+    return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
 def set_scheduled_session(user_id: int, day: date, workout_type: str, minutes: int, intensity: int | None,
                           start: str | None, now: datetime) -> None:
     with connect() as conn:

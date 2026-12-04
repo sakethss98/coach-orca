@@ -70,3 +70,8 @@ sources:
     aliases: [fitbit, pixel]
     connection: none                # asked in onboarding, not read yet: nothing comes from it
     provides: []
+  garmin:
+    name: Garmin
+    aliases: [garmin]
+    connection: none                # picked in onboarding (demand is counted in /status), no adapter: workouts from chat
+    provides: []

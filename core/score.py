@@ -42,6 +42,11 @@ def load_config() -> dict:
     return yaml.safe_load(SCORE_PATH.read_text())
 
 
+def shown() -> bool:
+    """Whether people see the daily score (the beta: no; it's still computed and stored)."""
+    return bool(load_config().get("shown_to_users", True))
+
+
 # --- pure parts -----------------------------------------------------------------
 
 def evening_minutes(t: datetime) -> int:

@@ -9,6 +9,7 @@ import logging
 import traceback
 from datetime import datetime, timezone
 
+from telegram.error import BadRequest
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Update
 from telegram.constants import ParseMode
 from telegram.ext import Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters
@@ -60,6 +61,24 @@ class TelegramChannel:
         await self.bot.send_message(chat_id=int(address), text=html(text), parse_mode=ParseMode.HTML,
                                     link_preview_options=LinkPreviewOptions(is_disabled=True), reply_markup=markup)
 
+    async def edit(self, inbound, text: str, buttons: list[Button] | None = None) -> None:
+        """The pressed message, changed in place (a tick, another calendar month). Unchanged = nothing to do."""
+        markup = InlineKeyboardMarkup(keyboard(buttons)) if buttons else None
+        try:
+            await inbound.pressed_on.edit_message_text(text=html(text), parse_mode=ParseMode.HTML,
+                                                       link_preview_options=LinkPreviewOptions(is_disabled=True),
+                                                       reply_markup=markup)
+        except BadRequest as error:
+            if "not modified" not in str(error).lower():
+                raise
+
+    async def clear(self, inbound) -> None:
+        """Take the buttons off the pressed message so it can't be pressed twice."""
+        try:
+            await inbound.pressed_on.edit_message_reply_markup(reply_markup=None)
+        except Exception as error:                     # an old message may no longer be editable: not fatal
+            logger.info("couldn't remove the buttons (%s)", type(error).__name__)
+
 
 def keyboard(buttons: list[Button]) -> list[list[InlineKeyboardButton]]:
     """Buttons with a row name: one row per name, in order. Otherwise one row for up to two buttons, else rows of
@@ -109,7 +128,8 @@ def pressed(update: Update) -> Inbound:
     query = update.callback_query
     return Inbound(channel="telegram", address=str(update.effective_chat.id), message_id=f"cb:{query.id}",
                    sent_at=datetime.now(timezone.utc), text=query.data,          # the press time, not the message's
-                   first_name=update.effective_user.first_name if update.effective_user else None)
+                   first_name=update.effective_user.first_name if update.effective_user else None,
+                   pressed_on=query)
 
 
 def make_handlers(coach: Coach, status=None):
@@ -117,14 +137,9 @@ def make_handlers(coach: Coach, status=None):
         await receive(coach, TelegramChannel(context.bot), inbound(update), status)
 
     async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """Answer Telegram (the spinner stops), take the buttons off that message so it can't be pressed twice,
-        then handle the press like their typed words."""
-        query = update.callback_query
-        await query.answer()
-        try:
-            await query.edit_message_reply_markup(reply_markup=None)
-        except Exception as error:                     # an old message may no longer be editable: not fatal
-            logger.info("couldn't remove the buttons (%s)", type(error).__name__)
+        """Answer Telegram (the spinner stops), then handle the press like their typed words. receive() either
+        changes that message in place (a tick, a calendar month) or takes its buttons off and replies below."""
+        await update.callback_query.answer()
         await receive(coach, TelegramChannel(context.bot), pressed(update), status)
 
     async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:

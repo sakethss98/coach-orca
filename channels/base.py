@@ -19,7 +19,7 @@ from typing import Awaitable, Callable, Protocol
 
 from core import alerts, db, users, voice
 from core.commands import NON_TEXT
-from core.replies import Button, Reply, buttons_of, text_of  # noqa: F401  (Button: adapters import it from here)
+from core.replies import Button, Reply, buttons_of, is_edit, text_of  # noqa: F401  (Button: adapters import it from here)
 
 FAILED = "Sorry, that failed ({error}). Details are in the bot log."
 NO_REPLY = "Sorry, I lost track of that one. Can you send it again?"
@@ -32,6 +32,9 @@ class Channel(Protocol):
 
     async def send(self, address: str, text: str, buttons: list[Button] | None = None) -> None:
         """Send one message (the coach's reply, a message it starts, or an admin alert)."""
+
+    # Optional, for button presses (channels without them just send): `edit` replaces the pressed message's text and
+    # buttons in place; `clear` takes the buttons off it so it can't be pressed twice.
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,7 @@ class Inbound:
     text: str | None = None
     audio: Audio | None = None
     first_name: str | None = None
+    pressed_on: object = None   # a button press: the platform's handle on the message it was on (edit / clear)
 
 
 def command_of(text: str | None) -> str | None:
@@ -130,7 +134,12 @@ async def receive(coach, channel: Channel, inbound: Inbound, status=None) -> str
         await asyncio.to_thread(alerts.alert, "no_reply", f"a {inbound.channel} message got no reply (user {user.id})")
         reply = text = NO_REPLY
     try:
-        await channel.send(inbound.address, text, buttons_of(reply) or None)
+        if inbound.pressed_on is not None and is_edit(reply) and hasattr(channel, "edit"):
+            await channel.edit(inbound, text, buttons_of(reply) or None)       # ticked in place, same message
+        else:
+            if inbound.pressed_on is not None and hasattr(channel, "clear"):
+                await channel.clear(inbound)                                   # no pressing it twice
+            await channel.send(inbound.address, text, buttons_of(reply) or None)
     except Exception as error:
         log.error("sending a reply failed: %s", type(error).__name__)
         await asyncio.to_thread(alerts.exception, error, f"sending a {inbound.channel} reply")
