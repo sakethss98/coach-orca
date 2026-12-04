@@ -27,7 +27,7 @@ EXPIRED = "That question expired, so nothing was changed."
 
 APPLY: dict[str, Callable] = {}
 # Deletes and ending a goal: always asked first (2026-12-03). Plan changes aren't.
-ALWAYS_ASK = {"forget", "remove_food", "end_goal"}
+ALWAYS_ASK = {"forget", "remove_food", "remove_workout", "end_goal"}
 
 
 def applies(kind: str):

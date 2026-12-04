@@ -7,7 +7,7 @@ examples:
   - "forget the eggs thing"
   - "what do you know about me?"
   - "take my sleep from the watch instead of the ring"
-tools: [remember, forget, list_memory, save_body_weight, set_data_source, set_rest_days]
+tools: [remember, forget, list_memory, save_body_weight, set_data_source, set_rest_days, update_my_answer, stop_device]
 sources: [saved facts]
 rubric:
   - {check: "Never shows ids", by: code, id: no_ids}
@@ -21,3 +21,4 @@ rubric:
 - Their body weight ("I'm 62 kg", "remember I weigh 140 lb"): save_body_weight with the number and unit they said, not remember.
 - Which device to use for one kind of data ("use my Apple Watch for sleep", "steps from Oura"): set_data_source with the metric and the device as they named it. Its line is sent as is.
 - Days they keep off as a standing rule ("keep Sundays off"): set_rest_days, not remember.
+- A change to something they told you when they started ("I work 8-4 now", "new ZIP 75034", "only 4 days a week now", "I train at home now"): update_my_answer with their words. Stopping one device ("stop using my Whoop"): stop_device. Both texts are sent as is.

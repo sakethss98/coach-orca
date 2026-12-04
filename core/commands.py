@@ -147,11 +147,22 @@ def goals_reply(user, now: datetime, use_fixtures: bool) -> Reply:
 # --- /memory, /settings ------------------------------------------------------------------------------------------
 
 def memory_text(user, now: datetime) -> str:
+    """Saved facts, then their onboarding answers (each one changeable by telling the coach)."""
+    from core import onboarding
     facts = [memory.describe(f) for f in memory.current(user, now.date())]
-    if not facts:
+    answers = db.profile_answers(user.id)
+    said = [onboarding.SAID[k](v) for k, v in answers.items() if k in onboarding.SAID and v is not None
+            and k not in ("consent",)]
+    parts = []
+    if facts:
+        parts.append("What I know about you:\n" + "\n".join(f"- {f}" for f in facts))
+    if said:
+        parts.append("Your answers:\n" + "\n".join(f"- {x[:1].upper() + x[1:]}" for x in said) +
+                     '\nChange any of them by telling me, like "I work 8-4 now" or "only 4 days a week now".')
+    if not parts:
         return ('Nothing saved yet. Tell me things like "I\'m vegetarian" or "remember I\'m traveling Thu to Sat" '
                 "and I'll keep them in mind.")
-    return "What I know about you:\n" + "\n".join(f"- {f}" for f in facts)
+    return "\n\n".join(parts)
 
 
 def settings_reply(user, use_fixtures: bool) -> Reply:

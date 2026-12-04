@@ -194,3 +194,10 @@
 {"text": "can't run Tuesday", "categories": ["goal_program"], "source": "Fix pass 1 item 6"}
 {"text": "undo that plan change", "categories": ["goal_program"], "source": "Fix pass 1 item 6"}
 {"text": "my knee hurts when I run, what now?", "categories": ["pain_injury"], "source": "scenario E-14"}
+{"text": "I work 8-4 now", "categories": ["memory"], "source": "Fix pass 1 audit"}
+{"text": "new ZIP 75034", "categories": ["memory"], "source": "Fix pass 1 audit"}
+{"text": "only 4 days a week now", "categories": ["memory"], "source": "Fix pass 1 audit"}
+{"text": "my walk 3 days ago was 45 min", "categories": ["logging"], "source": "Fix pass 1 audit"}
+{"text": "delete that walk from 3 days ago", "categories": ["logging"], "source": "Fix pass 1 audit"}
+{"text": "stop using my Whoop", "categories": ["memory"], "source": "Fix pass 1 audit"}
+{"text": "I don't wear the watch anymore", "categories": ["memory"], "source": "Fix pass 1 audit"}

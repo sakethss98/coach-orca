@@ -463,8 +463,70 @@ def plan_ahead(scope: Literal["next_days", "this_week"], config: RunnableConfig)
     return as_json({"shown": scope, **SENT}), {"verbatim": text}
 
 
+PLAN_KEYS = {"days_per_week", "minutes_per_session", "long_session_day", "places", "rest_days", "longest_session_min"}
+
+
+@access(WRITE)
+@tool(response_format="content_and_artifact")
+def update_my_answer(text: str, config: RunnableConfig) -> tuple[str, dict]:
+    """They change something they told the coach when they started ("I work 8-4 now", "new ZIP 75034", "only 4 days a
+    week now", "bedtime 10:30", "long run on Sundays", "I train at home now"). text: their words exactly. Code reads
+    it, saves it and confirms in one line; when it changes how their plan is built (days, minutes, long-run day, where
+    they train) the plan's coming days are rebuilt and the next 3 days shown. Sent as is."""
+    from core import onboarding, plan_view
+    t = turn(config)
+    found = onboarding._changes(t.user, text, t.now)
+    if not found:
+        return as_json({"changed": False, "could_not_read": "which answer or the new value"}), {}
+    for key, value in found.items():
+        onboarding.save(t.user, key, value, t.now)
+    said = onboarding.got_it({k: v for k, v in found.items() if k in onboarding.SAID}).replace("Got it:", "Updated:")
+    user = users.get(t.user.id)
+    if set(found) & PLAN_KEYS and "goals" in user.enabled_modules:
+        from modules.goals import service
+        active = service.active(user)
+        if active:
+            goal = active[0]
+            a = db.profile_answers(user.id)
+            for key in ("days_per_week", "minutes_per_session", "long_session_day", "equipment",
+                        "longest_session_min"):
+                if a.get(key) is not None:
+                    db.set_goal_answer(goal["id"], key, a[key], "user")
+            problem = service.replan_future(user, db.get_goal(goal["id"]), t.day, t.now, t.use_fixtures,
+                                            f"their answers changed: {', '.join(found)}")
+            said += (f" Your plan stays as it was: {problem}." if problem else
+                     "\n" + plan_view.view(users.get(user.id), t.now, 3, t.use_fixtures))
+    return as_json({"changed": True, **SENT}), {"verbatim": said, "wrote": True}
+
+
+@access(WRITE)
+@tool(response_format="content_and_artifact")
+def stop_device(device: str, config: RunnableConfig) -> tuple[str, dict]:
+    """Stop using one of their devices ("stop using my Whoop", "I don't wear the watch anymore"), without /delete:
+    nothing more is read from it; what it already gave stays. device: as they named it. Said in one line."""
+    t = turn(config)
+    said = set(re.findall(r"[a-z]+", device.lower()))
+    key = next((k for k, e in sources.entries().items() if said & set(e.get("aliases", [k]) + [k])), None)
+    mine = t.user.goals().get("devices") or []
+    if key is None or (key not in mine and key not in sources.connected(t.user, t.use_fixtures)):
+        return as_json({"stopped": False, "reason": "not a device of theirs", "device": device}), {}
+    left = [d for d in mine if d != key]
+    users.update_rules(t.user, {"devices": left})
+    rules_sources = {m: k for m, k in (t.user.goals().get("sources") or {}).items() if k != key}
+    users.update_rules(t.user, {"sources": rules_sources or None})
+    db.revoke_connection(t.user.id, key)
+    if key == "apple_watch":
+        db.delete_ingest_token(t.user.id)               # the shortcuts stop working at once
+    known = [d for d in left if (sources.by_key(d) or {}).get("connection") not in (None, "none")]
+    db.set_setting(t.user.id, "wearable", known[0] if known else "none")
+    name = sources.entries()[key]["name"]
+    return as_json({"stopped": True, **SENT}), {
+        "verbatim": f"Done: I won't use your {name} anymore. What it already gave stays (/delete removes everything).",
+        "wrote": True}
+
+
 CORE_TOOLS = [remember, forget, list_memory, get_today, get_score, refresh_health, health_range, day_summary,
-              correct_log, set_data_source, plan_ahead]
+              correct_log, set_data_source, plan_ahead, update_my_answer, stop_device]
 CONFIRM_TOOL = confirm_change      # offered only while a change waits for their yes (agent.turn_setup)
 CORE_HELP = ['"remember I eat eggs", "forget that", "what do you know about me?"',
              '"how\'s my day?": your score so far, against your own recent average',

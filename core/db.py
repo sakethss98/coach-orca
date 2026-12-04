@@ -1282,9 +1282,35 @@ def manual_workouts_between(user_id: int, start: datetime, end: datetime) -> lis
     return _rows_between("manual_workouts", "start", user_id, start, end)
 
 
-def delete_manual_workout(workout_id: int) -> None:
+def delete_manual_workout(workout_id: int, user_id: int | None = None) -> None:
+    """Delete one chat-logged workout; with user_id, only theirs (every caller from a person passes it)."""
     with connect() as conn:
-        conn.execute("DELETE FROM manual_workouts WHERE id = ?", (workout_id,))
+        if user_id is None:
+            conn.execute("DELETE FROM manual_workouts WHERE id = ?", (workout_id,))
+        else:
+            conn.execute("DELETE FROM manual_workouts WHERE id = ? AND user_id = ?", (workout_id, user_id))
+
+
+def update_manual_workout(user_id: int, workout_id: int, fields: dict) -> None:
+    """Change one of their chat-logged workouts (type, start, end, minutes, feeling): theirs only."""
+    allowed = {k: v for k, v in fields.items() if k in ("workout_type", "start", "end", "minutes", "feeling")}
+    if not allowed:
+        return
+    with connect() as conn:
+        conn.execute(f"UPDATE manual_workouts SET {', '.join(f'{k} = ?' for k in allowed)} WHERE id = ? AND user_id = ?",
+                     [_iso(v) if isinstance(v, datetime) else v for v in allowed.values()] + [workout_id, user_id])
+
+
+def revoke_connection(user_id: int, source: str) -> None:
+    """Stop reading one device: its tokens cleared, status revoked (what it already gave stays)."""
+    with connect() as conn:
+        conn.execute("UPDATE wearable_connections SET status = 'revoked', access_enc = NULL, refresh_enc = NULL "
+                     "WHERE user_id = ? AND source = ?", (user_id, source))
+
+
+def delete_ingest_token(user_id: int) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM ingest_tokens WHERE user_id = ?", (user_id,))
 
 
 def _rows_between(table: str, column: str, user_id: int, start: datetime, end: datetime) -> list[dict]:

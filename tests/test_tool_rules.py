@@ -37,7 +37,7 @@ def test_every_agent_tool_is_labelled_read_or_write():
 def test_tools_that_ask_first_are_writes():
     assert all(t.metadata["access"] == "write" for t in agent.all_tools() if t.metadata.get("confirm"))
     asks = {t.name for t in agent.all_tools() if t.metadata.get("confirm")}
-    assert asks == {"forget", "remove_food", "end_goal"}            # deletes and ending a goal (2026-12-03)
+    assert asks == {"forget", "remove_food", "remove_workout", "end_goal"}   # deletes and ending a goal (2026-12-03)
     assert not asks & {"log_food", "edit_food", "remember"}       # adds and simple edits stay instant
 
 

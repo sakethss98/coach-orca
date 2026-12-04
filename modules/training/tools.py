@@ -490,5 +490,76 @@ def save_bedtime(time_text: str, config: RunnableConfig) -> tuple[str, dict]:
         {"verbatim": after_bedtime(t, found), "wrote": True}
 
 
+# --- their logged workouts: edit or remove any time (2026-12-03 audit: not only within 24 hours) ----------------
+
+def _logged(t, day_text: str | None, workout: str | None) -> list[dict]:
+    """Their chat-logged workouts on that day (today when none said), of that type when they named one."""
+    from core.timeparse import resolve_past_day
+    day = resolve_past_day(day_text, t.day) if day_text else t.day
+    if day is None:
+        return []
+    start = datetime.combine(day, time(0), t.user.tz)
+    found = db.manual_workouts_between(t.user.id, start, start + timedelta(days=1))
+    words = (workout or "").lower().replace("_", " ")
+    return [w for w in found if not words or words in w["workout_type"].replace("_", " ").lower()
+            or w["workout_type"].replace("_", " ").lower() in words]
+
+
+def _workout_words(w: dict) -> str:
+    return (f"{workout_phrase(w['workout_type'], w.get('minutes')).removeprefix('a ').removeprefix('an ')} "
+            f"({clock_range(str(w['start'])[11:16], str(w['end'])[11:16])}, {str(w['start'])[:10]})")
+
+
+@access(WRITE)
+@tool(response_format="content_and_artifact")
+def edit_workout(day_text: str | None, workout: DoneType | None, minutes: int | None, start_time_text: str | None,
+                 new_type: DoneType | None, config: RunnableConfig) -> tuple[str, dict]:
+    """Change a workout they logged in chat, on any day ("my walk yesterday was 45 min", "Monday's run was HIIT").
+    day_text: the day as they said it (null = today); workout: its type as logged (null = that day's only one);
+    minutes / start_time_text / new_type: what changes (null = unchanged). Saved at once, said in one line."""
+    t = turn(config)
+    found = _logged(t, day_text, workout)
+    if len(found) != 1:
+        return as_json({"changed": False, "reason": "no logged workout like that" if not found else
+                        "more than one: ask which (the time)"}), {}
+    w = found[0]
+    start = datetime.fromisoformat(str(w["start"]))
+    if start_time_text:
+        at = parse_clock_time(start_time_text, datetime.combine(start.date(), time(23, 59), t.user.tz))
+        if at is None:
+            return as_json({"changed": False, "could_not_read": "the time"}), {}
+        start = at
+    length = minutes or w.get("minutes") or round((datetime.fromisoformat(str(w["end"])) - start).total_seconds() / 60)
+    fields = {"start": start, "end": start + timedelta(minutes=length), "minutes": length,
+              "workout_type": new_type or w["workout_type"]}
+    db.update_manual_workout(t.user.id, w["id"], fields)
+    after = {**w, **fields, "start": fields["start"].isoformat(), "end": fields["end"].isoformat()}
+    return as_json({"changed": True, "sent_as_is": True}), {"verbatim": f"Updated: {_workout_words(after)}.",
+                                                            "wrote": True}
+
+
+@changes.applies("remove_workout")
+def _apply_remove_workout(user, args: dict, now, use_fixtures: bool) -> str:
+    db.delete_manual_workout(args["id"], user.id)
+    return f"Removed {args['words']} from your log."
+
+
+@access(WRITE, confirm=True)
+@tool(response_format="content_and_artifact")
+def remove_workout(day_text: str | None, workout: DoneType | None, config: RunnableConfig) -> tuple[str, dict]:
+    """Remove a workout they logged in chat, on any day ("delete yesterday's walk"). day_text: the day as they said
+    it (null = today); workout: its type (null = that day's only one). A delete: asked first."""
+    t = turn(config)
+    found = _logged(t, day_text, workout)
+    if len(found) != 1:
+        return as_json({"removed": False, "reason": "no logged workout like that" if not found else
+                        "more than one: ask which (the time)"}), {}
+    words = _workout_words(found[0])
+    result = changes.propose(t, "remove_workout", {"id": found[0]["id"], "words": words},
+                             f"remove {words} from your log")
+    return as_json({"waiting_for_yes": result["waiting"], "sent_as_is": True}), {"verbatim": result["text"]}
+
+
 TOOLS = [start_checkin, submit_checkin, plan_workout, confirm_override, mark_done, add_manual_workout, explain_plan,
+         edit_workout, remove_workout,
          workouts, training_load, save_bedtime]
