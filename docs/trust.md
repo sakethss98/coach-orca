@@ -6,7 +6,7 @@ This page is for testers. It lists what is kept about you, what leaves the coach
 - Your onboarding answers: goal and race date, how much you train, days a week, session lengths, where you train,
   **your ZIP code** (only the ZIP: no street address or location history), work hours and days, wake and bed times,
   preferred training time, injuries or limits you mention, diet, which device you use, whether you want caffeine
-  tips, whether to ask before changing your plan, and your consent.
+  tips, and your consent.
 - What you log (food, workouts), our chats, plans and daily scores.
 - Data from a device you connect, read only (for example Oura). Nothing is written back to it.
 - Apple Watch: only what your own iPhone shortcuts send (sleep stages, heart-rate variability, resting heart rate,

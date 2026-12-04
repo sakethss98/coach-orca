@@ -360,8 +360,7 @@ def test_live_m5b_7_two_targets(coach, user):
 
 # --- M5B-8: a delete by voice always asks first ------------------------------------------------------------------
 
-def test_m5b_8_a_delete_by_voice_asks_first_even_with_asking_off(coach, user, chat_model, heard):
-    db.set_setting(1, "ask_before_changes", 0)
+def test_m5b_8_a_delete_by_voice_asks_first(coach, user, chat_model, heard):
     chat = VoiceChat(coach, user, chat_model)
     chat.send("had toast at 8", 8, 5, [call("log_food", text="toast", time_text="8"), say("Logged toast.")])
     [toast] = food_today(user)
@@ -374,12 +373,11 @@ def test_m5b_8_a_delete_by_voice_asks_first_even_with_asking_off(coach, user, ch
     chat.send("had toast at 8", 8, 8, [call("log_food", text="toast", time_text="8"), say("Logged toast.")])
     [again] = food_today(user)
     typed = chat.send("remove the toast from my log", 8, 9, [call("remove_food", entry_ids=[again["id"]]), say("")])
-    assert typed == "Removed toast (8:00am) from your log." and food_today(user) == []   # typed: their setting
+    assert typed == "I'll remove toast (8:00am) from your log. OK?"                     # typed deletes ask too
 
 
 @live
 def test_live_m5b_8_delete_by_voice(coach, user):
-    db.set_setting(1, "ask_before_changes", 0)
     chat = VoiceChat(coach, user)
     chat.send("had toast at 8", 8, 5)
     reply = chat.note(8, 6, audio=(VOICE_DIR / "remove.m4a").read_bytes(), name="remove.m4a")
@@ -493,7 +491,6 @@ def test_keywords_never_carry_what_the_api_refuses(temp_db, monkeypatch):
 def test_a_change_from_a_voice_note_always_asks(temp_db, monkeypatch):
     from core.tools import Turn
     user = users.default()
-    db.set_setting(1, "ask_before_changes", 0)
     user = users.default()
     typed = Turn(user, at(9), at(9).date(), None, True)
     spoken = Turn(user, at(9), at(9).date(), None, True, "voice")

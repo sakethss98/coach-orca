@@ -1,13 +1,13 @@
-"""One confirm step for changes (M5 tool rules): a write that changes a plan, a goal or a setting, or deletes
-anything, first says what it will change and waits for their yes, unless they turned "ask before changing my plan"
-off (user_settings.ask_before_changes). Adding food and simple food edits stay instant (they read back and can be
-undone).
+"""One confirm step for changes (M5 tool rules; since 2026-12-03 only where it matters): deletes (a saved fact,
+food entries) and ending a goal wait for their yes; so do offers (a question by nature: "Add it to tomorrow's
+plan?") and anything from a voice note (a misheard word never deletes or changes anything). Every other change (a
+plan or a goal changed, a session moved) is applied at once and the reply says what changed. The "ask before
+changing my plan" setting is gone.
 
-A write tool calls `propose(t, kind, args, description)`. With the setting on, the change waits in pending_changes
-and code sends "I'll {description}. OK?" as is. Their bare yes or no is decided by code at the next message
-(`agent.decide_change`, no model call); a longer answer reaches the agent, which calls the `confirm_change` tool.
-A change waits 2 hours, then expires with nothing changed. With the setting off, the change is applied at once and
-the reply says what changed.
+A write tool calls `propose(t, kind, args, description)`. When it asks, the change waits in pending_changes and code
+sends "I'll {description}. OK?" (or the offer's own question) as is. Their bare yes or no is decided by code at the
+next message (`agent.decide_change`, no model call); a longer answer reaches the agent, which calls the
+`confirm_change` tool. A change waits 2 hours, then expires with nothing changed.
 
 Each kind has one apply function, registered with @applies(kind) by the module that owns the data. It does the
 change and returns the code-built sentence that says what changed.
@@ -26,6 +26,8 @@ NOTHING_WAITING = "There's no change waiting for a yes."
 EXPIRED = "That question expired, so nothing was changed."
 
 APPLY: dict[str, Callable] = {}
+# Deletes and ending a goal: always asked first (2026-12-03). Plan changes aren't.
+ALWAYS_ASK = {"forget", "remove_food", "end_goal"}
 
 
 def applies(kind: str):
@@ -46,13 +48,14 @@ def is_question(text: str) -> bool:
 
 
 def propose(t, kind: str, args: dict, description: str, ask: str | None = None, always: bool = False) -> dict:
-    """Ask first (the setting on) or apply now (off). Returns {"waiting": bool, "text": what to send as is}.
+    """Ask first (a delete, ending a goal, an offer, a voice note) or apply now. Returns {"waiting": bool, "text":
+    what to send as is}.
     `ask`: a code-built question in place of "I'll {description}. OK?" (an offer, like an extra session).
     `always`: ask whatever the setting (a value held from a voice note). From a voice note every change asks first:
     a misheard word must never delete something or change a plan or goal (FR-15)."""
     if kind not in APPLY:
         raise KeyError(f"No apply function for change {kind!r}")
-    if not (t.user.ask_before_changes or always or getattr(t, "voice", False)):
+    if not (kind in ALWAYS_ASK or ask or always or getattr(t, "voice", False)):
         return {"waiting": False, "text": APPLY[kind](t.user, args, t.now, t.use_fixtures)}
     db.add_pending_change(t.user.id, t.session_id, kind, {**args, "asked": ask} if ask else args, description, t.now)
     return {"waiting": True, "text": ask or question(description)}

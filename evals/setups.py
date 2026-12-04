@@ -106,9 +106,8 @@ def apply(names: list[str], raw: dict, until: time):
             user = users.get(db.add_user("200", "Sam"))
             if "no_bedtime" not in names:
                 users.update_rules(user, {"schedule": {"bedtime": EVAL_BEDTIME}})
-        elif name == "ask_off":         # they turned "ask before changing my plan" off
-            db.set_setting(user.id, "ask_before_changes", 0)
-            user = users.get(user.id)
+        elif name == "ask_off":         # the setting is gone (2026-12-03): plan changes apply at once anyway
+            pass
         else:
             raise ValueError(f"unknown setup {name!r}")
     return user

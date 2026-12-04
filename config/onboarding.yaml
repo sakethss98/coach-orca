@@ -9,7 +9,7 @@
 #       work (days and hours in one: "Mon-Fri 9-5"), notes (injuries and food in one), multi (tap several, then Done),
 #       time (a morning time), bedtime (8pm-3am)
 # A typed answer is read against every question still to come, not only this one: each one it answers is saved and
-# skipped ("Got it: 5 days a week."). Ask-first (on) and caffeine tips (on) are not asked: the plan says so in a line.
+# skipped ("Got it: 5 days a week."). Caffeine tips (on) are not asked: the plan says so in a line.
 
 just_the_plan: "just give me the plan|give me the plan|skip the rest|skip these|use the defaults|whatever you think"
 
@@ -138,4 +138,4 @@ steps:
     required: true
 
 # Not asked: set when the plan is shown (and said in one line under it).
-defaults_not_asked: {ask_before_changes: true, caffeine_tips: true}
+defaults_not_asked: {caffeine_tips: true}

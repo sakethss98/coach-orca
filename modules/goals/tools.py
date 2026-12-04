@@ -259,7 +259,7 @@ def _apply_end_limit(user, args: dict, now, use_fixtures: bool) -> str:
     return messages.limit_ended(args["body_area"])
 
 
-@access(WRITE, confirm=True)
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def end_limit(body_area: str, config: RunnableConfig) -> tuple[str, dict]:
     """They say an injury or limit is better ("my knee is fine now"): the limit for that body area ends.
@@ -464,7 +464,7 @@ def _no_plan() -> tuple[str, dict]:
     return as_json({"changed": False, "reason": "no active goal plan"}), {}
 
 
-@access(WRITE, confirm=True)
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def add_session(day_text: str, session: str | None, amount: float | None,
                 config: RunnableConfig) -> tuple[str, dict]:
@@ -487,7 +487,7 @@ def add_session(day_text: str, session: str | None, amount: float | None,
                          f"add {words} on {messages.day_label(on)}", f"added {words} on {messages.day_label(on)}")
 
 
-@access(WRITE, confirm=True)
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def edit_session(day_text: str, session: str | None, move_to_text: str | None, amount: float | None,
                  config: RunnableConfig) -> tuple[str, dict]:
@@ -524,7 +524,7 @@ def edit_session(day_text: str, session: str | None, move_to_text: str | None, a
                          ask, done)
 
 
-@access(WRITE, confirm=True)
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def remove_session(day_text: str, session: str | None, config: RunnableConfig) -> tuple[str, dict]:
     """Take a planned session off their goal plan (a coming day). session: its type ("long run") or kind ("run",
@@ -562,7 +562,7 @@ def _apply_goal_date(user, args: dict, now, use_fixtures: bool) -> str:
                            day, now, use_fixtures)
 
 
-@access(WRITE, confirm=True)
+@access(WRITE)
 @tool(response_format="content_and_artifact")
 def edit_goal(date_text: str, config: RunnableConfig) -> tuple[str, dict]:
     """Move their goal's date ("my race moved to March 8"): the rest of the plan is rebuilt for the new date (days

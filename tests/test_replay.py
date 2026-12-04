@@ -2223,7 +2223,6 @@ def test_live_m4_14_asks_for_weight_once(coach, user, knowledge, patch_oura):
 
 COVERAGE = {
     "M5A-1": ("test_a_bare_no_cancels_and_nothing_changes", "test_live_m5a_1_a_delete_waits_for_yes"),
-    "M5A-2": ("test_turning_asking_off_is_itself_confirmed", "test_live_m5a_2_ask_before_changes_both_ways"),
     "M5A-3": ("test_moving_a_session_asks_first_then_saves_it", "test_live_m5a_3_change_the_plan_by_hand"),
     "M5A-4": ("test_a_person_with_no_wearable_gets_the_connect_line_not_an_empty_result",
               "test_live_m5a_4_no_wearable"),

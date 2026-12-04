@@ -71,11 +71,10 @@ def test_today_and_memory_show_what_is_there(coach):
     assert user.id == 1
 
 
-def test_settings_show_the_ask_first_switch_as_a_button(coach):
+def test_settings_show_their_settings_and_no_ask_first_switch(coach):
     sam()
     reply, channel = say(coach, "222", "/settings", "s1")
-    assert "Ask before changing your plan, goals or settings: on" in reply and "Time zone: America/Chicago" in reply
-    assert channel.sent[0][2] == [("Stop asking first", "go ahead and change my plan without checking with me")]
+    assert "Time zone: America/Chicago" in reply and "Ask before" not in reply       # the setting is gone (2026-12-03)
 
 
 def test_help_lists_the_menu():

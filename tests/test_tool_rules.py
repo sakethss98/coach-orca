@@ -14,7 +14,7 @@ from langchain_core.messages import HumanMessage, ToolMessage
 from connectors.health import NOT_CONNECTED
 from core import agent, changes, db, memory, users
 from modules.goals import service, sessions
-from core.tools import ASK_OFF, ASK_ON, turn
+from core.tools import turn
 from evals.setups import history, novice_runs, set_up
 from tests.conftest import call, live, needs_fixtures, say
 from tests.test_replay import Chat, at, coach  # noqa: F401  (coach is a fixture)
@@ -37,8 +37,7 @@ def test_every_agent_tool_is_labelled_read_or_write():
 def test_tools_that_ask_first_are_writes():
     assert all(t.metadata["access"] == "write" for t in agent.all_tools() if t.metadata.get("confirm"))
     asks = {t.name for t in agent.all_tools() if t.metadata.get("confirm")}
-    assert {"forget", "remove_food", "end_limit", "add_session", "edit_session", "remove_session", "edit_goal",
-            "end_goal", "set_ask_before_changes"} <= asks
+    assert asks == {"forget", "remove_food", "end_goal"}            # deletes and ending a goal (2026-12-03)
     assert not asks & {"log_food", "edit_food", "remember"}       # adds and simple edits stay instant
 
 
@@ -85,12 +84,11 @@ def test_read_tools_never_write_the_database(user, empty_calendar, patch_oura):
 
 # --- the confirm step -------------------------------------------------------------------------------------
 
-def test_with_asking_off_a_delete_happens_at_once_and_says_what_changed(coach, user, chat_model):
-    db.set_setting(1, "ask_before_changes", 0)
+def test_a_delete_always_asks_first(coach, user, chat_model):
     entry = db.add_food(1, "poha", {"est_calories": 300}, at(8))
     reply = Chat(coach, users.default(), chat_model).send("remove the poha", 9, 0, [
-        call("list_food", day="today"), call("remove_food", entry_ids=[entry["id"]]), say("Removed it.")])
-    assert reply == "Removed poha (8:00am) from your log." and db.food_by_ids(1, [entry["id"]]) == []
+        call("list_food", day="today"), call("remove_food", entry_ids=[entry["id"]]), say("")])
+    assert reply == "I'll remove poha (8:00am) from your log. OK?" and db.food_by_ids(1, [entry["id"]])
 
 
 def test_a_bare_no_cancels_and_nothing_changes(coach, user, chat_model):
@@ -130,30 +128,6 @@ def test_confirm_change_refuses_in_the_same_turn_as_the_question(coach, user, ch
     assert db.food_by_ids(1, [entry["id"]])           # the model can't say yes for them
 
 
-# --- ask before changing: in chat, both ways --------------------------------------------------------------
-
-def test_turning_asking_off_is_itself_confirmed(coach, user, chat_model):
-    chat = Chat(coach, user, chat_model)
-    asked = chat.send("go ahead and change my plan without checking with me", 9, 0, [
-        call("set_ask_before_changes", ask=False), say("")])
-    assert asked == changes.question("stop asking first and make changes to your plan right away, then tell you")
-    assert users.default().ask_before_changes is True
-    assert chat.send("yes", 9, 1) == ASK_OFF and users.default().ask_before_changes is False
-
-
-def test_turning_asking_back_on_is_instant(coach, user, chat_model):
-    db.set_setting(1, "ask_before_changes", 0)
-    reply = Chat(coach, users.default(), chat_model).send("check with me before you change anything", 9, 0, [
-        call("set_ask_before_changes", ask=True), say("")])
-    assert reply == ASK_ON and users.default().ask_before_changes is True
-
-
-def test_asking_for_the_setting_it_already_has_changes_nothing(coach, user, chat_model):
-    reply = Chat(coach, user, chat_model).send("check with me before you change anything", 9, 0, [
-        call("set_ask_before_changes", ask=True), say("")])
-    assert reply == "I already ask before changing your plan." and changes.waiting(user, at(9, 1)) is None
-
-
 # --- sessions and goals: add / edit / remove, through the safety checks -------------------------------------
 
 @pytest.fixture
@@ -182,18 +156,15 @@ def _single_run_day(goal):
 
 
 @needs_fixtures
-def test_moving_a_session_asks_first_then_saves_it(coach, user, chat_model, plan):
+def test_moving_a_session_is_saved_at_once_and_said(coach, user, chat_model, plan):
     run_day = _single_run_day(plan)
     kind = run_day["sessions"][0]["type"]
     free = _free_day_same_week(plan, run_day)
     chat = Chat(coach, user, chat_model)
-    asked = chat.send("move my run to the free day", 9, 0, [
+    done = chat.send("move my run to the free day", 9, 0, [
         call("edit_session", day_text=f"{run_day['date']:%b} {run_day['date'].day}", session=f"run.{kind}",
              move_to_text=f"{free['date']:%b} {free['date'].day}", amount=None), say("")])
-    assert asked.startswith("I'll move ") and asked.endswith(". OK?")
-    assert any(x["type"] == kind for x in _day(plan, run_day["date"])["sessions"])     # nothing yet
-    done = chat.send("yes", 9, 1)
-    assert done.startswith("Done: ")
+    assert done.startswith("Done: ") and changes.waiting(user, at(9, 1)) is None       # plan changes: no question
     assert not any(x["type"] == kind for x in _day(plan, run_day["date"])["sessions"])
     assert any(x["type"] == kind for x in _day(plan, free["date"])["sessions"])
 
@@ -214,17 +185,17 @@ def test_a_change_that_breaks_a_safety_check_is_refused_and_nothing_is_saved(coa
 
 
 @needs_fixtures
-def test_removing_a_session_and_ending_the_goal_ask_first(coach, user, chat_model, plan):
+def test_removing_a_session_is_at_once_and_ending_the_goal_asks_first(coach, user, chat_model, plan):
     kind = "upper" if any(x["type"] == "upper" for d in db.program_days(plan["id"]) for x in d["sessions"]
                           if d["date"] > at(9).date() + timedelta(days=1)) else "lower"
     strength = _day_with(plan, kind)
     label = "upper-body strength" if kind == "upper" else "lower-body strength"
     chat = Chat(coach, user, chat_model)
-    asked = chat.send("drop that strength session", 9, 0, [
+    done = chat.send("drop that strength session", 9, 0, [
         call("remove_session", day_text=f"{strength['date']:%b} {strength['date'].day}", session=label), say("")])
-    assert asked.startswith("I'll take ") and label in asked and asked.endswith("off your plan. OK?")
-    chat.send("no", 9, 1)
-    assert any(x["type"] == kind for x in _day(plan, strength["date"])["sessions"])      # "no": still there
+    assert done.startswith("Done: ") and label in done                                    # a plan change: at once
+    assert not any(x["type"] == kind and x.get("status", "planned") == "planned"
+                   for x in _day(plan, strength["date"])["sessions"])
     ended = chat.send("stop my half marathon plan", 9, 2, [call("end_goal"), say("")])
     assert ended == "I'll end your “half marathon” plan. OK?" and db.get_goal(plan["id"])["status"] == "active"
     assert chat.send("yes", 9, 3).startswith("Done: your “half marathon” plan is ended.")
@@ -399,18 +370,6 @@ def test_live_m5a_1_a_delete_waits_for_yes(coach, user):
     chat.print("M5A-1: a delete waits for their yes")
     assert asked == "I'll remove poha (8:00am) from your log. OK?" and still_there
     assert done == "Removed poha (8:00am) from your log." and not db.food_between(1, at(0), at(23))
-
-
-@live
-def test_live_m5a_2_ask_before_changes_both_ways(coach, user):
-    chat = Chat(coach, user)
-    asked = chat.send("go ahead and change my plan without checking with me", 9, 0)
-    off = chat.send("yes", 9, 1)
-    still_off = users.default().ask_before_changes
-    on = chat.send("actually, check with me before you change anything", 9, 2)
-    chat.print("M5A-2: ask before changing, off then on")
-    assert asked.endswith(". OK?") and off == ASK_OFF and still_off is False
-    assert on == ASK_ON and users.default().ask_before_changes is True
 
 
 @live

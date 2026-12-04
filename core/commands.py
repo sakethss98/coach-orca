@@ -157,14 +157,11 @@ def memory_text(user, now: datetime) -> str:
 def settings_reply(user, use_fixtures: bool) -> Reply:
     from core import sources
     lines = ["Your settings:",
-             f"- Ask before changing your plan, goals or settings: {'on' if user.ask_before_changes else 'off'}",
              f"- Time zone: {user.tz.key}",
              "- Your data: " + (sources.summary(user, use_fixtures) if sources.connected(user, use_fixtures)
                                 else "nothing connected (/connect), so you tell me how you slept and what you did"),
              f"- Calendar: {'linked' if db.calendar_url_enc(user.id) else 'not linked (your whole day counts as free)'}"]
-    toggle = (Button("Stop asking first", "go ahead and change my plan without checking with me")
-              if user.ask_before_changes else Button("Ask me first", "check with me before you change anything"))
-    return Reply("\n".join(lines), (toggle,))
+    return Reply("\n".join(lines))
 
 
 # --- /delete ------------------------------------------------------------------------------------------------------

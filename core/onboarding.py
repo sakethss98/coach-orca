@@ -537,8 +537,6 @@ def apply(user, key: str, value) -> None:
         users.update_rules(user, {"devices": picked})
         known = [d for d in picked if (sources.by_key(d) or {}).get("connection") not in (None, "none")]
         db.set_setting(user.id, "wearable", known[0] if known else "none")
-    elif key == "ask_before_changes":
-        db.set_setting(user.id, "ask_before_changes", int(bool(value)))
     elif key == "caffeine_tips":
         users.update_rules(user, {"caffeine_tips": bool(value)})
     elif key == "rest_days":
@@ -731,7 +729,7 @@ REVIEW_ASK = "Does that look right?"
 REVIEW_BUTTONS = (Button(LOOKS_RIGHT, LOOKS_RIGHT), Button(CHANGE, CHANGE))
 CHANGE_ASK = 'What should I change? Say it like "long run Sunday", "bedtime 10:30" or "4 days a week".'
 DONE_TEXT = "You're set. I'll send your plan for the day each morning, and you can message me any time."
-DEFAULTS_LINE = "I'll check with you before changing your plan, and add caffeine timing tips. Change either anytime."
+DEFAULTS_LINE = "I'll add caffeine timing tips; tell me anytime if you'd rather not have them."
 CLOSE = "We'll build it week by week, and I'll adjust as we go. Let's get you to that start line."
 CLOSE_NO_DATE = "Tell me your race date when you have one and I'll fit the plan to it."
 GOALS = {"half_marathon": "a half marathon", "strength": "getting stronger", "hybrid": "a half marathon plus strength",

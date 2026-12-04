@@ -368,17 +368,6 @@ def confirm_change(choice: Literal["yes", "no"], state: Messages, config: Runnab
     return as_json({"changed": result["applied"], **SENT}), {"verbatim": result["text"]}
 
 
-ASK_ON = "Done: I'll ask before changing your plan, goals or settings, or deleting anything."
-ASK_OFF = "Done: I'll make changes to your plan right away and tell you what I changed."
-ALREADY = {True: "I already ask before changing your plan.", False: "I already make changes right away and tell you."}
-
-
-@changes.applies("ask_before_changes_off")
-def _apply_ask_off(user, args: dict, now, use_fixtures: bool) -> str:
-    db.set_setting(user.id, "ask_before_changes", 0)
-    return ASK_OFF
-
-
 DATA_METRICS = {"sleep": "sleep", "steps": "activity", "hrv": "hrv", "resting_hr": "resting_hr",
                 "readiness": "readiness"}
 METRIC_WORDS = {"sleep": "sleep", "steps": "steps", "hrv": "HRV", "resting_hr": "resting heart rate",
@@ -404,23 +393,6 @@ def set_data_source(metric: Literal["sleep", "steps", "hrv", "resting_hr", "read
     users.update_rules(t.user, {"sources": {internal: key}})
     text = f"Got it: {METRIC_WORDS[metric]} from your {entry['name']} from now on."
     return as_json({"set": True, "sent_as_is": True}), {"verbatim": text, "wrote": True}
-
-
-@access(WRITE, confirm=True)
-@tool(response_format="content_and_artifact")
-def set_ask_before_changes(ask: bool, config: RunnableConfig) -> tuple[str, dict]:
-    """Their setting for changes to their plan: ask=true when they want to be asked first ("ask me first from now
-    on"), ask=false when they want changes made and told after ("just make the changes, don't ask me").
-    Turning asking back on is instant; turning it off is itself confirmed first."""
-    t = turn(config)
-    if ask == t.user.ask_before_changes:
-        return as_json({"changed": False, **SENT}), {"verbatim": ALREADY[ask]}
-    if ask:
-        db.set_setting(t.user.id, "ask_before_changes", 1)
-        return as_json({"changed": True, **SENT}), {"verbatim": ASK_ON}
-    result = changes.propose(t, "ask_before_changes_off", {},
-                             "stop asking first and make changes to your plan right away, then tell you")
-    return as_json({"waiting_for_yes": result["waiting"], **SENT}), {"verbatim": result["text"]}
 
 
 def _asked_in_this_turn(messages: list) -> bool:
@@ -479,7 +451,7 @@ def _last_human_text(messages: list) -> str:
 
 
 CORE_TOOLS = [remember, forget, list_memory, get_today, get_score, refresh_health, health_range, day_summary,
-              set_ask_before_changes, correct_log, set_data_source]
+              correct_log, set_data_source]
 CONFIRM_TOOL = confirm_change      # offered only while a change waits for their yes (agent.turn_setup)
 CORE_HELP = ['"remember I eat eggs", "forget that", "what do you know about me?"',
              '"how\'s my day?": your score so far, against your own recent average',
