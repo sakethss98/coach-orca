@@ -244,13 +244,14 @@ def _today_call(t, snap: dict, messages: list) -> dict:
     said in this conversation that they're sick, in pain or injured, the day is easy whatever the ring says (safety)."""
     if any(isinstance(m, HumanMessage) and reply_rules.mentions_illness(str(m.content)) for m in messages):
         return UNWELL_CALL
-    program = None
+    program, easy_only = None, False
     if "goals" in t.user.enabled_modules:
         from modules.goals import service
         program = service.today_request(t.user, t.day)
+        easy_only = service.before_week_one(t.user, t.day)
     return today_call(snap["band"]["band"], snap["oura"]["today"]["readiness_score"],
                       snap["goals"]["schedule"]["readiness_floor"], t.day.weekday(), snap["window"], program,
-                      DEFAULT_MINUTES, snap.get("evening"), t.day)
+                      DEFAULT_MINUTES, snap.get("evening"), t.day, easy_only=easy_only)
 
 
 @access(READ)

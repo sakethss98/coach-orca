@@ -20,6 +20,9 @@ from programs.schema import Template
 from programs.validate import minutes_of, validate_plan
 from modules.goals.feasibility import anchors
 
+MIN_RUN_DAYS = 3          # ours: a hybrid week keeps at least 3 run days (the long run and two more)
+TIME_SLACK = 0.05         # as programs/validate.py's time check (config/program_safety.yaml time_slack)
+
 
 def _ref(name: str) -> tuple[str, str | None]:
     discipline, _, type_ = name.partition(".")
@@ -56,9 +59,16 @@ class _Week:
         return sum(1 for d in self.window() if self.days.get(d))
 
 
-def _strength_ok(t: Template, week: _Week, day: date, x: dict, max_days: int) -> bool:
-    """May strength session x go on this day? The template's placement rules, read generically."""
+def _strength_ok(t: Template, week: _Week, day: date, x: dict, max_days: int, profile: Profile | None = None) -> bool:
+    """May strength session x go on this day? The template's placement rules, read generically; on a day that
+    already has a session, only when both fit their time that day."""
     on_day = week.days.get(day, [])
+    if on_day and profile is not None:
+        limit = profile.longest_session_min if day == week.anchor else profile.minutes_per_session
+        need = sum(minutes_of(s, t, profile) or 0 for s in on_day) + (minutes_of(x, t, profile) or 0)
+        if limit and need > limit * (1 + TIME_SLACK):
+            week.time_short.append({"needed_min": round(need), "limit_min": limit})
+            return False
     if day == week.anchor or any(s["discipline"] == x["discipline"] for s in on_day):
         return False
     for r in _rule(week, "rest_before_long"):
@@ -74,6 +84,10 @@ def _strength_ok(t: Template, week: _Week, day: date, x: dict, max_days: int) ->
         if week.anchor - timedelta(days=r.before or 0) <= day < week.anchor:
             return False
         if week.previous and week.previous < day <= week.previous + timedelta(days=r.after or 0):
+            return False
+    for r in _rule(week, "keep_away_from_hard", x):
+        nxt = [day + timedelta(days=k) for k in range(1, (r.before or 1) + 1)]
+        if any(t.session_type(s["discipline"], s["type"]).hard for d in nxt for s in week.days.get(d, [])):
             return False
     for r in _rule(week, "pair_only_after", x):
         if any(not any(_matches(s, w) for w in r.with_) for s in on_day):
@@ -91,8 +105,11 @@ def _strength_ok(t: Template, week: _Week, day: date, x: dict, max_days: int) ->
     return True
 
 
-def _place_strength(t: Template, week: _Week, count: int, max_days: int) -> list[str]:
-    """Strength sessions for the week, in the template's type order; returns what couldn't be placed."""
+def _place_strength(t: Template, week: _Week, count: int, max_days: int, profile: Profile | None = None,
+                    standalone_first: bool = False) -> list[str]:
+    """Strength sessions for the week, in the template's type order; returns what couldn't be placed. A hybrid
+    plan (standalone_first) puts each lift on a day of its own when the days allow, and stacks one on a run day only
+    when both fit their time."""
     types = t.shared.strength_types
     missed = []
     for k in range(count):
@@ -105,8 +122,14 @@ def _place_strength(t: Template, week: _Week, count: int, max_days: int) -> list
                       for o in r.offsets]
             paired = [d for d in week.window() if week.days.get(d) and d not in prefer]
             free = [d for d in week.window() if not week.days.get(d) and d not in prefer]
-            for day in prefer + paired + free:
-                if week.anchor - timedelta(days=6) <= day <= week.anchor and _strength_ok(t, week, day, x, max_days):
+            if standalone_first:
+                order = [d for d in prefer if not week.days.get(d)] + free + \
+                    [d for d in prefer if week.days.get(d)] + paired
+            else:
+                order = prefer + paired + free
+            for day in order:
+                if week.anchor - timedelta(days=6) <= day <= week.anchor and \
+                        _strength_ok(t, week, day, x, max_days, profile):
                     week.days.setdefault(day, []).append(x)
                     placed = True
                     break
@@ -204,6 +227,66 @@ def _fit_time(t: Template, profile: Profile, week: _Week) -> list[str]:
     return dropped
 
 
+def _steady_lifts(t: Template, weeks: list) -> list[str]:
+    """Lifts a week never jump past the weekly growth limit over the 3 weeks before (a lift fits some weeks and not
+    others when it has to share a day with a run): the extra one goes, a stacked one first."""
+    from programs.validate import safety
+    growth, back = safety()["weekly_growth_max"], safety()["growth_lookback_weeks"]
+    counts, dropped = [], []
+    for week in weeks:
+        lifts = [(d, x) for d in sorted(week.days) for x in week.days[d]
+                 if any(_matches(x, n) for n in t.shared.strength_types)]
+        top = max(counts[-back:], default=0)
+        most = int(top * (1 + growth)) if top else len(lifts)
+        extra = len(lifts) - most
+        for d, x in sorted(lifts, key=lambda dx: (len(week.days[dx[0]]) == 1, dx[0]))[:max(extra, 0)]:
+            week.days[d].remove(x)
+            dropped.append(f"{d:%a %b %-d}: {x['discipline']}.{x['type']} dropped (lifts kept steady week to week)")
+        counts.append(min(len(lifts), most))
+    return dropped
+
+
+def _taper_lifts(t: Template, weeks: list, race_day: date | None) -> list[str]:
+    """Lifts in the 6 days before the race stay within the taper limit of the peak week's lifts (one lift a week
+    all along would otherwise be 100% of it): the extra ones go."""
+    from programs.validate import safety
+    if race_day is None:
+        return []
+    def lift_minutes(xs):
+        return sum(x.get("amount") or 0 for x in xs if any(_matches(x, n) for n in t.shared.strength_types))
+    peak = max((lift_minutes([x for xs in w.days.values() for x in xs]) for w in weeks), default=0)
+    near = [(d, x) for w in weeks for d, xs in w.days.items() for x in xs if race_day - timedelta(days=6) <= d < race_day
+            and any(_matches(x, n) for n in t.shared.strength_types)]
+    dropped = []
+    while near and lift_minutes([x for _, x in near]) > peak * safety()["taper_max_of_peak"] + 1e-9:
+        d, x = near.pop()
+        next(w for w in weeks if d in w.days).days[d].remove(x)
+        dropped.append(f"{d:%a %b %-d}: {x['discipline']}.{x['type']} dropped (race-week taper)")
+    return dropped
+
+
+def _cap_to_time(t: Template, profile: Profile, week: _Week) -> list[str]:
+    """A midweek session measured in distance that takes longer than their time is shortened to fit it (at their
+    pace, to 0.1 km; marked `capped_from`): lower load only, so every safety check still holds. The long day is never
+    capped (its own time, when they gave one, is checked as it is). Decided 2026-12-03."""
+    capped = []
+    for day, sessions in week.days.items():
+        limit = profile.longest_session_min if day == week.anchor else profile.minutes_per_session
+        if day == week.anchor or not limit:
+            continue
+        for x in sessions:
+            st = t.session_type(x["discipline"], x["type"])
+            minutes = minutes_of(x, t, profile)
+            if st.event or not x.get("amount") or t.disciplines[x["discipline"]].measure != "km" or not minutes \
+                    or minutes <= limit * (1 + TIME_SLACK):
+                continue
+            fits = int(limit / (minutes / x["amount"]) * 10) / 10
+            capped.append(f"{day:%a %b %-d}: {x['discipline']}.{x['type']} {x['amount']:.1f} -> {fits:.1f} km "
+                          f"(their {limit} min)")
+            x["capped_from"], x["amount"] = x["amount"], fits
+    return capped
+
+
 def generate(t: Template, variant: str, profile: Profile, start: date, event: date | None = None,
              entry_week: int = 1, extra_weeks: int = 0, strength_per_week: dict[str, int] | None = None,
              skip_weeks: tuple[int, ...] = (), max_days: dict[str, int] | None = None) -> dict:
@@ -220,6 +303,7 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
     discipline_days = max_days
     max_days = min(profile.days_per_week, t.shared.max_sessions_per_week)
     per_phase = {**t.shared.strength_per_week, **(strength_per_week or {})}
+    hybrid = bool(strength_per_week)              # lifts they asked for (direction rules), not just the template's
     built, changes, short = [], [], []
     # No date: the race is still the event session in the last week, and the rules that keep away from it (no
     # lower-body lift within 7 days) apply to that day, as the validator applies them (2026-12-03 fix).
@@ -230,19 +314,26 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
         for s in w.sessions:
             week.days.setdefault(anchor + timedelta(days=s.at), []).append(
                 _session(t, s.discipline, s.type, s.amount, s.minutes))
-        changes += _drop_to_days(t, week, max_days)
+        wanted = per_phase.get(w.phase, 0)
+        # Hybrid (lifts asked for): days set aside for them, keeping at least MIN_RUN_DAYS for the template.
+        reserve = min(wanted, max(0, max_days - MIN_RUN_DAYS)) if hybrid else 0
+        changes += _drop_to_days(t, week, max_days - reserve)
+        changes += _cap_to_time(t, profile, week)
         for discipline, most in (discipline_days or {}).items():
             changes += _cap_days(t, week, discipline, most)
-        wanted = per_phase.get(w.phase, 0)
-        changes += _place_strength(t, week, wanted, max_days)
+        changes += _place_strength(t, week, wanted, max_days, profile, standalone_first=hybrid)
         changes += apply_limits(t, profile, week)
         changes += _fit_time(t, profile, week)
+        week.wanted = wanted
+        built.append(week)
+    changes += _steady_lifts(t, built)
+    changes += _taper_lifts(t, built, race_day)
+    for week in built:
         placed = sum(1 for xs in week.days.values() for x in xs
                      if any(_matches(x, n) for n in t.shared.strength_types))
-        if placed < wanted:
-            short.append({"week": week.n, "phase": w.phase, "wanted": wanted, "placed": placed,
+        if placed < week.wanted:
+            short.append({"week": week.n, "phase": week.phase, "wanted": week.wanted, "placed": placed,
                           "time": week.time_short[0] if week.time_short else None})
-        built.append(week)
     days = []
     first = min(start, built[0].anchor - timedelta(days=6))
     week_of = {}

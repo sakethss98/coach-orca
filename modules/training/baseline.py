@@ -99,7 +99,7 @@ EASY_TYPES = {"walk", "mobility", "rest"}
 
 def today_call(band: str, readiness: int | None, floor: int, weekday: int, window: list[str] | None,
                program: list[dict] | None, minutes: dict, evening: dict | None = None,
-               day: date | None = None) -> dict:
+               day: date | None = None, easy_only: bool = False) -> dict:
     """{"effort", "workout" (plain words), "when", "borderline", "from_program"}, and in the evening "finish_by",
     or "too_late_for" + "tomorrow" when the session doesn't fit before bed (modules/training/window.py, BUG-10).
     program: today's goal-program sessions ([{workout_type, duration_min}]) — they are the recommendation; the
@@ -114,6 +114,8 @@ def today_call(band: str, readiness: int | None, floor: int, weekday: int, windo
         from_program = True
     else:
         steer = {"push": "long_run" if weekday >= 5 else "HIIT", "maintain": "easy_run", "recover": "walk"}[band]
+        if easy_only:                            # before their program's week 1: an easy day, never HIIT
+            steer = "walk" if band == "recover" else "easy_run"
         blocks, from_program = [{"workout_type": steer, "duration_min": minutes.get(steer, 30)}], False
     workout = " then ".join(phrase(b["workout_type"], b["duration_min"]) for b in blocks)
     points = THRESHOLDS["readiness_score"][1]

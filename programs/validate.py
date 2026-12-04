@@ -208,6 +208,12 @@ def _placement(t: Template, weeks: list[dict], dated: bool, where: str, variant:
                 for d in near:
                     if any(_matches(t, x, rule.session) for x in day_sessions.get(d, [])):
                         errors.append(f"{where} {_label(d, dated)}: {rule.session} too close to the long session")
+        if rule.kind == "keep_away_from_hard":
+            hard = [d for d, xs in day_sessions.items() if any(_type(t, x) and _type(t, x).hard for x in xs)]
+            for h in hard:
+                for d in range(h - (rule.before or 1), h):
+                    if any(_matches(t, x, rule.session) for x in day_sessions.get(d, [])):
+                        errors.append(f"{where} {_label(d, dated)}: {rule.session} the day before a hard session")
         if rule.kind == "pair_only_after":
             for d, xs in day_sessions.items():
                 for i, x in enumerate(xs):

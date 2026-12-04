@@ -245,6 +245,16 @@ def today_of(days: list[dict], day: date) -> dict | None:
     return next((d for d in days if d["date"] == day), None)
 
 
+def before_week_one(user, day: date) -> bool:
+    """A program is set up but its first session is still ahead: today is an easy day (never HIIT), 2026-12-03."""
+    found = active(user)
+    if not found:
+        return False
+    first = next((d["date"] for d in found[2] if any(x.get("status", "planned") == "planned" for x in d["sessions"])),
+                 None)
+    return first is not None and day < first
+
+
 def today_request(user, day: date) -> list[dict] | None:
     """Today's program sessions as the planner's request blocks ([{workout_type, duration_min}]), or None."""
     found = active(user)

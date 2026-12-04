@@ -725,13 +725,7 @@ def plan_message(user, now: datetime, use_fixtures: bool = False, said: str = ""
         facts = _targets_facts(user, a, day, now, use_fixtures)
     code_text = plan_text(facts)
     text = _worded(code_text, facts)
-    short = facts.get("lifts_short")
-    more = ()
-    need = _length_that_works(user, day, now, use_fixtures, short["needed_min"], True) \
-        if short and short["needed_min"] else None
-    if need:                                             # [Sessions up to 90 min]: room for the runs and the lifts
-        more = (Button(f"Sessions up to {need} min", f"{need} min a session"),)
-    return Reply("\n\n".join(x for x in (said, text) if x), REVIEW_BUTTONS + more)
+    return Reply("\n\n".join(x for x in (said, text) if x), REVIEW_BUTTONS)
 
 
 TOO_LITTLE_TIME = re.compile(r"(\d+) min of training, more than the (\d+) min")
@@ -832,6 +826,8 @@ def _program_facts(user, a: dict, built, day: date, now: datetime, use_fixtures:
             "runs": runs, "long": count(lambda x, st: st.long), "strength": count(lambda x, st: x["discipline"] ==
                                                                                  "strength"),
             "weekly": weekly, "week1": _week_one(user, t, days, p, now, use_fixtures),
+            "capped_at": p.minutes_per_session if any(x.get("capped_from") for d in days for x in d["sessions"])
+            else None,
             "lifts_short": _lifts_short(a, short)}
 
 
@@ -914,11 +910,13 @@ def plan_text(f: dict) -> str:
                          (f" and {f['strength']} strength sessions." if f["strength"] else "."))
             lines += [f"Week {w['week']}: {w['runs']} runs" + (f" (long {w['long']})" if w["long"] else "") +
                       (f", {w['strength']} strength" if w["strength"] else "") for w in f["weekly"]]
+        if f.get("capped_at"):
+            lines.append(f"Midweek runs are capped at your {f['capped_at']} min; the long run builds as planned.")
         short = f.get("lifts_short")
         if short and short["needed_min"]:
-            lines.append(f"Strength: {short['placed']} of your {short['wanted']} lifts a week fit, because a run plus "
-                         f"a lift needs about {short['needed_min']} min and you have {short['have_min']}. Longer "
-                         f"sessions would fit both.")
+            lines.append(f"Strength: {short['placed']} of your {short['wanted']} lifts a week fit some weeks: the "
+                         f"other would share a day with a run, and the two need about {short['needed_min']} min of "
+                         f"your {short['have_min']}.")
         elif short:
             lines.append(f"Strength: {short['placed']} of your {short['wanted']} lifts a week fit, because your "
                          f"training days are full. Another training day would fit them.")

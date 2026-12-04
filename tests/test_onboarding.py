@@ -97,18 +97,33 @@ def test_buttons_all_the_way_through_then_the_plan_and_settings(coach, runs):
 
 # --- the closing message: the plan in numbers, from the program -----------------------------------------------------
 
-def test_hybrid_lifts_that_dont_fit_say_why_with_a_one_tap_fix(coach, runs):
+def test_hybrid_on_5_days_of_45_min_lifts_get_their_own_days(coach, runs):
+    """Their profile (2026-12-03): hybrid, 5 days, 45 min, long run Saturday -> each week 3 runs (the long one
+    included) and 2 lifts on days of their own; a run and a lift share a day only when both fit 45 min; no
+    lower-body lift the day before the long run or a hard run; no "longer sessions" offer."""
+    from modules.goals import service
     person, reply = newcomer(coach)
-    plan, _ = through(coach, person, reply, PRESSES)                              # 60-min sessions: no room to lift
-    m = re.search(r"Strength: (\d) of your 2 lifts a week fit, because a run plus a lift needs about (\d+) min and "
-                  r"you have 60\.", plan.text)
-    assert m, plan.text
-    offer = labels(plan)[2]
-    need = int(re.fullmatch(r"Sessions up to (\d+) min", offer).group(1))
-    assert need >= int(m.group(2)) and need % 15 == 0                      # the first length code found that works
-    more = coach.handle_text(person, plan.buttons[2].data, at(10))
-    assert more.text.startswith(f"Changed: {need}-min sessions.") and "Strength:" not in more.text
-    assert " and " in more.text and "strength sessions." in more.text              # the lifts are in the plan now
+    plan, _ = through(coach, person, reply, {**PRESSES, "days_per_week": "5", "minutes_per_session": "45 min",
+                                             "long_session_day": "Saturday"})
+    assert labels(plan) == [onboarding.LOOKS_RIGHT, onboarding.CHANGE], plan.text       # no session-length offer
+    assert "Strength:" not in plan.text and " strength sessions." in plan.text
+    goal = db.current_goal(person.id)
+    days, p, short = service.planned_days(person, goal, at(9).date(), at(9), True)
+    t = service.library.load(goal["template"])
+    full = [w for w in sorted({d["week"] for d in days}) if days[0]["phase"] in ("base", "build")][:4]
+    for w in full:
+        week = [d for d in days if d["week"] == w]
+        runs_ = [d for d in week if any(x["discipline"] == "run" for x in d["sessions"])]
+        lifts = [d for d in week if any(x["discipline"] == "strength" for x in d["sessions"])]
+        assert len(runs_) == 3 and any(d["anchor"] for d in runs_), (w, week)
+        assert len(lifts) == 2 and sum(1 for d in week if d["sessions"]) == 5, (w, week)
+        for d in lifts:                         # a stacked lift fits their 45 min with the run
+            mins = sum(service.messages.minutes_of(x, t, p) or 0 for x in d["sessions"])
+            assert len(d["sessions"]) == 1 or mins <= 45 * 1.05
+        anchor = next(d["date"] for d in week if d["anchor"])
+        before_long = [d for d in week if d["date"] == anchor - timedelta(days=1)]
+        assert not any(x["type"] == "lower" for d in before_long for x in d["sessions"])
+    assert not short
 
 
 def test_a_dated_race_shows_the_plan_in_numbers_from_the_program(coach, runs):
@@ -185,15 +200,20 @@ def test_a_race_too_soon_says_whats_missing_and_a_change_rebuilds_it(coach, runs
     assert labels(rebuilt)[:2] == [onboarding.LOOKS_RIGHT, onboarding.CHANGE]
 
 
-def test_too_little_time_per_session_says_how_much_and_one_tap_fixes_it(coach, runs):
+def test_midweek_runs_longer_than_their_time_are_capped_and_said(coach, runs):
+    """45-min sessions (their live answer): the novice plan's 5-mile midweek runs take about 52 min at their pace, so
+    they're capped at 45 min (lower load only); the long run isn't; the plan says so in one line."""
+    from modules.goals import service
     person, reply = newcomer(coach)
-    plan, _ = through(coach, person, reply, {**PRESSES, "minutes_per_session": "45 min"})    # what they answered live
-    m = re.search(r"Some of your sessions need up to (\d+) min, and you have 45\. Want sessions up to (\d+) min", plan.text)
-    assert m and int(m.group(2)) > int(m.group(1)) and int(m.group(2)) % 15 == 0
-    assert labels(plan) == [f"Sessions up to {m.group(2)} min", onboarding.CHANGE]
-    fixed = coach.handle_text(person, plan.buttons[0].data, at(10))
-    assert fixed.text.startswith(f"Changed: {m.group(2)}-min sessions.")
-    assert labels(fixed)[:2] == [onboarding.LOOKS_RIGHT, onboarding.CHANGE]
+    plan, _ = through(coach, person, reply, {**PRESSES, "minutes_per_session": "45 min"})
+    assert labels(plan) == [onboarding.LOOKS_RIGHT, onboarding.CHANGE]
+    assert "Midweek runs are capped at your 45 min; the long run builds as planned." in plan.text
+    goal = db.current_goal(person.id)
+    days, p, _ = service.planned_days(person, goal, at(9).date(), at(9), True)
+    t = service.library.load(goal["template"])
+    capped = [x for d in days for x in d["sessions"] if x.get("capped_from")]
+    assert capped and all(not d["anchor"] for d in days for x in d["sessions"] if x.get("capped_from"))
+    assert all(service.messages.minutes_of(x, t, p) <= 45 for x in capped)
 
 
 def test_change_something_takes_typed_edits_and_rebuilds_the_plan(coach, runs):
@@ -498,3 +518,16 @@ def test_early_morning_and_a_typed_start_tomorrow(coach):
     assert later.text == "Your first plan comes tomorrow at 7:00am."
     from core import daily
     assert daily.tick(users.get(person.id), at(7, 0), lambda r: None) == []        # not today: tomorrow it is
+
+
+def test_before_week_one_start_today_is_an_easy_day_never_hiit(coach, runs, monkeypatch):
+    """The program's first session is days away and readiness says push (HIIT by the usual steer): today is easy."""
+    from core import day_plan
+    from modules.goals import service
+    monkeypatch.setattr(day_plan, "_worded", lambda text, user: text)
+    person, reply = newcomer(coach)
+    through(coach, person, reply, {**PRESSES, "goal": "Half marathon"}, hour=11)
+    offered = coach.handle_text(person, onboarding.LOOKS_RIGHT, at(11, 30))
+    assert offered.text.endswith(onboarding.START_ASK) and service.before_week_one(person, at(11).date())
+    started = coach.handle_text(person, onboarding.START_TODAY, at(11, 31))
+    assert "HIIT" not in started.text and "easy run" in started.text, started.text

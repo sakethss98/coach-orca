@@ -60,6 +60,8 @@ def _session(user, day: date, band: str) -> dict:
         return {"type": added["workout_type"], "minutes": added["minutes"],
                 "label": workout_phrase(added["workout_type"], added["minutes"]), "start": added["start"]}
     steer = {"push": "long_run" if day.weekday() >= 5 else "HIIT", "maintain": "easy_run", "recover": "walk"}[band]
+    if "goals" in user.enabled_modules and service.before_week_one(user, day):
+        steer = "walk" if band == "recover" else "easy_run"     # before week 1: an easy day, never HIIT
     return {"type": steer, "minutes": DEFAULT_MINUTES[steer], "label": workout_phrase(steer, DEFAULT_MINUTES[steer])}
 
 

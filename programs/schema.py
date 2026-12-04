@@ -67,11 +67,11 @@ class Placement(BaseModel):
     """One rule for where sessions go, by kind. `session` names a "discipline.type" (or "discipline" for any type)."""
     model_config = ConfigDict(populate_by_name=True)
     kind: Literal["rest_before_long", "light_after_long", "keep_away_from_long", "keep_away_from_event",
-                  "pair_only_after", "prefer_days_before_long", "not_paired_with_longest"]
+                  "keep_away_from_hard", "pair_only_after", "prefer_days_before_long", "not_paired_with_longest"]
     variants: list[str] = []             # the variants it applies to ([] = all)
     session: str | None = None
     days: int | None = None              # rest_before_long / light_after_long / keep_away_from_event: how many days
-    before: int | None = None            # keep_away_from_long: no such session this many days before the long one
+    before: int | None = None            # keep_away_from_long / _hard: no such session this many days before it
     after: int | None = None             # ... nor this many days after it
     with_: list[str] = Field(default=[], alias="with")   # pair_only_after: it may follow only these on a day
     offsets: list[int] = []              # prefer_days_before_long: days before the long one, in order of preference
