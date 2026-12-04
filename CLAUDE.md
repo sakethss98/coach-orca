@@ -426,6 +426,8 @@ Every tool is labelled in its definition (`core/tools.access`); `tests/test_tool
     - `python scripts/run_evals.py --trials 3 --only rude`
   - Personas + the reminder + food check-ins (2026-12-04): onboarding by persona (d1ac402); the 15-min reminder with move and skip, food check-ins, the cap of 4 with its priority, pause for every coach-first message. Latency check (3 cases × 3): model calls are the time; the 60 s+ replies were provider timeouts plus a retry, not our code. Verify:
     - `pytest -q tests/test_day_messages.py tests/test_daily.py tests/test_onboarding.py tests/test_plan_sweep.py`
+    - Full eval 2026-12-04 (99 × 3, docs/evals/2026-12-04.md): routing 97%, checks 96%, trials passed 89%, pass^3 84%, 9.1 s a reply, $0.90 coach + $0.72 judge. pain-2/pain-3 now grade their button answer (the ask-first flow of item 7 is designed; the check is unchanged): 6/6, so about 91% overall. Lowest: memory 78%, logging 85%.
+    - `python scripts/run_evals.py --trials 3 --publish`
   - Part 3.5 Chat evals (2026-12-03): the 12 review rows are must-pass scenarios FP1-7..FP1-18 (three code only), 15/15 live. Goal status makes a call in code (phase; too early / on track / mostly / behind with the reason; the finish prediction with the run it came from, "a rough guess" from a run under 10 km); trends name the days with no food, one takeaway, the sleep next step. Rerun: trends_patterns 24/30 (was 14/30), goal_program 27/39 (was 19/39). Verify:
     - `RUN_LIVE_LLM=1 pytest -q -s tests/test_fix_pass_1.py -k live`
     - `python scripts/run_evals.py --trials 3 --only trends_patterns,goal_program`

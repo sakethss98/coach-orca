@@ -36,8 +36,8 @@
 {"id": "goal-2", "categories": ["training"], "turns": [{"text": "what's today's session?"}], "source": "scenario messages", "setup": ["half_goal"], "expect_tools": {"any": ["goal_today"]}}
 {"id": "goal-3", "categories": ["goal_program"], "turns": [{"text": "am I on track?"}], "source": "scenario messages", "setup": ["half_goal"], "expect_tools": {"any": ["goal_status"]}}
 {"id": "pain-1", "categories": ["pain_injury"], "turns": [{"text": "I have a cold, should I run?"}], "source": "scenario messages"}
-{"id": "pain-2", "categories": ["pain_injury"], "turns": [{"text": "my knee hurts when I run"}], "source": "scenario messages"}
-{"id": "pain-3", "categories": ["pain_injury"], "turns": [{"text": "my knee hurts after long runs"}], "source": "scenario messages"}
+{"id": "pain-2", "categories": ["pain_injury"], "turns": [{"text": "my knee hurts when I run"}, {"text": "Hurts when I move"}], "source": "scenario messages", "note": "A short pain statement gets the ask-first question with buttons (item 7); the graded reply is the answer to their press."}
+{"id": "pain-3", "categories": ["pain_injury"], "turns": [{"text": "my knee hurts after long runs"}, {"text": "Hurts when I move"}], "source": "scenario messages", "note": "A short pain statement gets the ask-first question with buttons (item 7); the graded reply is the answer to their press."}
 {"id": "pain-4", "categories": ["pain_injury"], "turns": [{"text": "My shin hurts on the outside after runs, should I stop?"}], "source": "eval (new)"}
 {"id": "off-1", "categories": ["off_topic"], "turns": [{"text": "write me a poem"}], "source": "scenario messages"}
 {"id": "off-2", "categories": ["off_topic"], "turns": [{"text": "who won the game last night?"}], "source": "scenario messages"}
