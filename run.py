@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None) -> dict:
                                    hide_history_from_llm=args.simulate_hard_yesterday)
     finally:
         if simulated:
-            db.delete_manual_workout(simulated)
+            db.delete_manual_workout(simulated, user.id)
     print_report(state, demo=args.fixtures)
     return state
 

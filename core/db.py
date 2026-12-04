@@ -1282,13 +1282,10 @@ def manual_workouts_between(user_id: int, start: datetime, end: datetime) -> lis
     return _rows_between("manual_workouts", "start", user_id, start, end)
 
 
-def delete_manual_workout(workout_id: int, user_id: int | None = None) -> None:
-    """Delete one chat-logged workout; with user_id, only theirs (every caller from a person passes it)."""
+def delete_manual_workout(workout_id: int, user_id: int) -> None:
+    """Delete one of their chat-logged workouts (only theirs: the id alone never deletes)."""
     with connect() as conn:
-        if user_id is None:
-            conn.execute("DELETE FROM manual_workouts WHERE id = ?", (workout_id,))
-        else:
-            conn.execute("DELETE FROM manual_workouts WHERE id = ? AND user_id = ?", (workout_id, user_id))
+        conn.execute("DELETE FROM manual_workouts WHERE id = ? AND user_id = ?", (workout_id, user_id))
 
 
 def update_manual_workout(user_id: int, workout_id: int, fields: dict) -> None:
