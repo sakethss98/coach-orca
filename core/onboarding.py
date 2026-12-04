@@ -108,9 +108,20 @@ def next_step(answers: dict) -> dict | None:
     return next((s for s in steps() if s["key"] not in answers and applies(s, answers)), None)
 
 
+def _counted(step: dict, answers: dict) -> bool:
+    """A question counts toward the total when it applies, or when it depends only on questions not answered yet
+    that count themselves (the race date before the goal is picked), so the total doesn't jump as they answer.
+    Questions behind a flag code sets (the time zone when a lookup fails) count only once they apply."""
+    if applies(step, answers):
+        return True
+    keys = list((step.get("when") or {}).keys())
+    known = {s["key"]: s for s in steps()}
+    return bool(keys) and all(k in known and k not in answers and _counted(known[k], answers) for k in keys)
+
+
 def counter(step: dict, answers: dict) -> str:
     """"4 of 15": this question's place among the ones that apply to them."""
-    ours = [s for s in steps() if applies(s, answers) or s["key"] == step["key"]]
+    ours = [s for s in steps() if _counted(s, answers) or s["key"] == step["key"]]
     return f"{ours.index(step) + 1} of {len(ours)}"
 
 
@@ -649,6 +660,9 @@ def question_now(user) -> Reply | None:
     if state(user) == APPLE:
         return Reply(apple_ask(), (Button(APPLE_NOW, APPLE_NOW), Button(APPLE_LATER, APPLE_LATER)))
     if state(user) == REVIEW:
+        goal = db.current_goal(user.id)
+        if goal and goal["status"] != "proposed" and goal["status"] != "active":    # nothing to accept yet
+            return Reply(CHANGE_ASK, (Button(CHANGE, CHANGE),))
         return Reply(REVIEW_ASK, REVIEW_BUTTONS)
     step = next_step(db.profile_answers(user.id)) if state(user) == ASKING else None
     return ask(step, "", user) if step else None
@@ -752,6 +766,12 @@ def _missing(why: str, user=None, day=None, now=None, use_fixtures=False) -> tup
         return (f"Some of your sessions need up to {needs} min, and you have {have}. Want sessions up to {need} min, "
                 f"or change something else?",
                 (Button(f"Sessions up to {need} min", f"{need} min a session"), Button(CHANGE, CHANGE)))
+    goal = db.current_goal(user.id) if user else None
+    earliest = ((goal or {}).get("preview_json") or {}).get("earliest_event")
+    if earliest:                                          # too soon: [Race on Dec 27] takes the earliest that fits
+        d = earliest if isinstance(earliest, date) else date.fromisoformat(str(earliest))
+        return f"{why}\n\n{CHANGE_ASK}", (Button(f"Race on {d:%b} {d.day}", f"race {d:%b} {d.day}"),
+                                          Button(CHANGE, CHANGE))
     return f"{why}\n\n{CHANGE_ASK}", (Button(CHANGE, CHANGE),)
 
 
@@ -947,6 +967,9 @@ def _review(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply
         return _accepted(user, now, use_fixtures)
     if _norm(text) == _norm(CHANGE):
         return Reply(CHANGE_ASK)
+    if not can_accept and (_norm(text) == _norm(LOOKS_RIGHT) or re.fullmatch(
+            r"\s*(yes|yep|yeah|looks (right|good)|ok|okay)\W*", text, re.I)):
+        return plan_message(user, now, use_fixtures)        # nothing to accept yet: what's missing, again
     found = _changes(user, text, now)
     if not found:
         return None

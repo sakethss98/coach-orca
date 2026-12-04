@@ -70,7 +70,7 @@ def through(coach, person, reply, presses, hour=9):
 
 def test_a_new_person_gets_one_question_with_a_counter_and_buttons(coach):
     _, reply = newcomer(coach)
-    assert reply.text.startswith(START) and reply.text.endswith("1 of 13\nWhat are you training for?")
+    assert reply.text.startswith(START) and reply.text.endswith("1 of 15\nWhat are you training for?")
     assert labels(reply) == ["Half marathon", "Get stronger", "Both: hybrid", "Something else"]
 
 
@@ -152,6 +152,16 @@ def test_no_race_date_still_makes_a_program_and_shows_four_weeks(coach, runs):
     assert service.active(person)                                                  # never finished without a goal
 
 
+def test_the_counter_doesnt_jump_and_drops_the_race_questions_for_strength(coach):
+    person, reply = newcomer(coach)
+    assert "1 of 15\n" in reply.text
+    assert "2 of 15\n" in coach.handle_text(person, "Half marathon", at(9, 1)).text
+    db.clear_profile(person.id)
+    db.set_onboarding(person.id, onboarding.ASKING, at(9, 2))
+    strength = coach.handle_text(person, "Get stronger", at(9, 3))
+    assert key_of(strength) == "level" and "2 of 13\n" in strength.text       # no race date or long-run day
+
+
 def test_getting_stronger_gets_weekly_targets_and_a_goal(coach):
     person, reply = newcomer(coach)
     plan, _ = through(coach, person, reply, {**PRESSES, "goal": "Get stronger"})
@@ -163,8 +173,12 @@ def test_a_race_too_soon_says_whats_missing_and_a_change_rebuilds_it(coach, runs
     person, reply = newcomer(coach)
     soon = at(9).date() + timedelta(days=10)
     plan, _ = through(coach, person, reply, {**PRESSES, "event_date": soon.isoformat()})
-    assert labels(plan) == [onboarding.CHANGE] and plan.text.endswith(onboarding.CHANGE_ASK)   # no Looks right yet
+    assert labels(plan)[-1] == onboarding.CHANGE and plan.text.endswith(onboarding.CHANGE_ASK)   # no Looks right
     assert "Looks right" not in plan.text
+    m = re.search(r"The earliest date that fits is \w+ (\w+ \d+)\.", plan.text)
+    assert m and labels(plan)[0] == f"Race on {m.group(1)}"                       # one tap takes it
+    again = coach.handle_text(person, onboarding.LOOKS_RIGHT, at(9, 59))       # nothing to accept: what's missing
+    assert labels(again)[-1] == onboarding.CHANGE and onboarding.LOOKS_RIGHT not in labels(again)
     later = at(9).date() + timedelta(days=150)
     rebuilt = coach.handle_text(person, f"race {later:%b} {later.day}", at(10))
     assert rebuilt.text.startswith(f"Changed: race on {later:%b} {later.day}.")
