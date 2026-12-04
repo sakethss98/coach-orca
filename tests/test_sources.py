@@ -59,7 +59,7 @@ def messages_for(person) -> dict[str, str]:
         "sync hint": " ".join(freshness.lines(fresh if fresh["source"] else None, "check my metrics",
                                               "Nothing for today yet.", set(), at(9), person.tz)),
         "why": format_why(db.get_plan(plan_id), sources.name(person, "readiness", True)).splitlines()[3],
-        "settings": commands.settings_reply(person, True).text.splitlines()[3],
+        "settings": next(x for x in commands.settings_reply(person, True).text.splitlines() if x.startswith("- Your data")),
     }
 
 

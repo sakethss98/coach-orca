@@ -8,7 +8,7 @@ examples:
   - "Which phase of my plan am I in this week?"
   - "Could I be ready for a triathlon by next summer?"
   - "I want to be a runner who also lifts"
-tools: [create_goal, answer_goal, confirm_goal, goal_today, goal_status, choose_plan_option, save_limit, set_rest_days, session_details, swap_exercise,
+tools: [create_goal, answer_goal, confirm_goal, goal_today, goal_status, choose_plan_option, save_limit, set_rest_days, session_details, swap_exercise, plan_ahead, undo_plan_change,
         set_direction_goal, confirm_direction_rules, direction_check, workouts, food_totals, health_range, get_today,
         remember, list_memory, search_gssi, start_checkin, plan_workout, add_session, edit_session, remove_session,
         edit_goal, end_goal, training_load]
@@ -33,3 +33,4 @@ rubric:
 - Changing their plan by hand: "move Thursday's run to Friday" = edit_session (move_to_text), "make Saturday's long run 14 km" = edit_session (amount), "add an easy run on Wednesday" = add_session (also "I have time for an extra session today / this week", "could I fit in another workout Friday?": session null when they named no type; a session past their usual days a week is offered by code as an extra for that week), "drop Tuesday's strength" = remove_session, "my race moved to March 8" = edit_goal, "stop my plan" = end_goal. Pass days and dates exactly as written. Code checks the change against the plan's safety rules, asks them to confirm (unless they turned asking off) and sends the text as is.
 - Days they keep off ("keep Sundays off", "I can't train Fridays" as a standing rule, not one week): set_rest_days with every day they keep off. Weekends are training days unless they say so. Its line is sent as is.
 - What's in a session ("what's in Monday's strength?", "what exercises today?"): session_details. Swapping one exercise ("swap squats for lunges"): swap_exercise. Both texts are sent as is: never list exercises in your own words.
+- Their plan ahead ("what's the plan for the next few days?", "this week"): plan_ahead. A schedule change ("can't run Tuesday" → edit_session with move_to_text "another day"; "long run Sunday this week" → edit_session with that day) is saved at once and its text, with the next 3 days, is sent as is. "Undo that" / [Undo]: undo_plan_change.

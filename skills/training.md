@@ -6,7 +6,7 @@ examples:
   - "something easy today, what do you suggest?"
   - "Plan me a run and then a gym session after it."
   - "After three straight run days, should I lift legs tomorrow?"
-tools: [session_details, swap_exercise, start_checkin, submit_checkin, plan_workout, confirm_override, explain_plan, get_today, refresh_health, workouts,
+tools: [plan_ahead, session_details, swap_exercise, start_checkin, submit_checkin, plan_workout, confirm_override, explain_plan, get_today, refresh_health, workouts,
         mark_done, add_manual_workout, goal_today, training_load, save_bedtime]
 sources: [their device, calendar, plans, check-in]
 rubric:
@@ -28,3 +28,4 @@ rubric:
 - They say they did a workout ("done", "did the run"): mark_done with what they said (its text is sent as is); on their yes to adding it, add_manual_workout with the details they gave. Never make up times.
 - General exercise questions ("what exercises build up to a run?"): answer from what you know, briefly, tied to their training when it helps.
 - Honesty: you can't see weights lifted, body measurements or the weather. Say what you can see and what would be needed.
+- Their plan ahead ("what's the plan for the next few days?", "this week"): plan_ahead, sent as is.

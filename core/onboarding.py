@@ -779,7 +779,12 @@ def plan_message(user, now: datetime, use_fixtures: bool = False, said: str = ""
     else:
         facts = _targets_facts(user, a, day, now, use_fixtures)
     code_text = plan_text(facts)
-    text = _worded(code_text, facts)
+    head, _, tail = code_text.partition(BLOCK)
+    text = _worded(head.rstrip("\n"), facts)            # the model words what's above the block; the rest is code's
+    if facts.get("block"):
+        text = f"{text}\n{facts['block']}{tail}"
+    elif tail:
+        text = f"{text}{tail}"
     return Reply("\n\n".join(x for x in (said, text) if x), REVIEW_BUTTONS)
 
 
@@ -883,7 +888,7 @@ def _program_facts(user, a: dict, built, day: date, now: datetime, use_fixtures:
                                                          for x in d["sessions"])),
             "runs": runs, "long": count(lambda x, st: st.long), "strength": count(lambda x, st: x["discipline"] ==
                                                                                  "strength"),
-            "weekly": weekly, "week1": _week_one(user, t, days, p, now, use_fixtures),
+            "weekly": weekly, "block": _three_days(user, goal, t, days, p, now, use_fixtures),
             "capped_at": p.minutes_per_session if any(x.get("capped_from") for d in days for x in d["sessions"])
             else None,
             "build_up": _build_up_facts(t, goal, days),
@@ -916,6 +921,18 @@ def _lifts_short(a: dict, short: list[dict]) -> dict | None:
     timed = next((s["time"] for s in misses if s["time"]), None)
     return {"wanted": fewest["wanted"], "placed": fewest["placed"],
             "needed_min": timed["needed_min"] if timed else None, "have_min": timed["limit_min"] if timed else None}
+
+
+BLOCK = "<3 days>"
+
+
+def _three_days(user, goal, t, days: list[dict], p, now: datetime, use_fixtures: bool) -> str:
+    """The next 3 days of the plan they're about to say yes to (core/plan_view.py), in place of week 1."""
+    from core import plan_view
+    from modules.goals import content
+    filled = content.fill(t, [dict(d, sessions=[dict(x) for x in d["sessions"]]) for d in days], p,
+                          db.profile_answers(user.id).get("equipment"))
+    return plan_view.block(user, now, 3, use_fixtures, found=(goal, t, filled))
 
 
 def _week_one(user, t, days: list[dict], p, now: datetime, use_fixtures: bool) -> list[str]:
@@ -1029,8 +1046,7 @@ def plan_text(f: dict) -> str:
         elif short:
             lines.append(f"Strength: {short['placed']} of your {short['wanted']} lifts a week fit, because your "
                          f"training days are full. Another training day would fit them.")
-        lines.append("Week 1:")
-        lines += f["week1"]
+        lines.append(BLOCK)                            # the next 3 days (code's block, never reworded)
         lines.append(CLOSE if f["event"] else CLOSE_NO_DATE)
     elif f["strength"]:
         lines.append(f"There's no full program for {f['goal']} yet, so for your first {FIRST_WEEKS} weeks the target is "
@@ -1055,14 +1071,13 @@ NUMBERS = re.compile(r"\d+(?::\d\d)?")
 
 
 def _worded(code_text: str, facts: dict) -> str:
-    """The model words the plan; kept only if every number, time and week-1 line is the same and nothing is added;
+    """The model words the plan's lines above the 3-day block; kept only if every number, date and time is the same;
     else code's text. Failing wording never blocks onboarding."""
     try:
         from core.agent import make_model
         from langchain_core.messages import HumanMessage, SystemMessage
         prompt = ("Reword this training plan message for a coaching chat: warm, confident, plain words. Keep the "
-                  "line breaks and the lines that start with a weekday exactly as they are; keep every number, date and "
-                  "time; add nothing and drop nothing.")
+                  "line breaks; keep every number, date and time; add nothing and drop nothing.")
         out = make_model().invoke([SystemMessage(prompt), HumanMessage(code_text)])
         worded = out.content if isinstance(out.content, str) else "".join(
             b.get("text", "") for b in out.content if isinstance(b, dict))
@@ -1070,8 +1085,7 @@ def _worded(code_text: str, facts: dict) -> str:
     except Exception:
         return code_text
     same_numbers = sorted(NUMBERS.findall(worded)) == sorted(NUMBERS.findall(code_text))
-    week_kept = all(line in worded for line in facts.get("week1", []))
-    return worded if worded and same_numbers and week_kept else code_text
+    return worded if worded and same_numbers else code_text
 
 
 def _review(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply | None:

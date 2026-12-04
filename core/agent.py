@@ -776,7 +776,11 @@ def respond(state: AgentState, config) -> dict:
     if state.get("expired_checkin"):
         reply += f"\n{EXPIRED_CHECKIN}"
     # Rude out of nowhere gets no buttons (2026-12-03): a calm boundary line and the next step; pause only when asked.
-    return {"messages": [AIMessage(content=reply, id=final.id)], "buttons": question_buttons(t, reply)}
+    tool_buttons = next((m.artifact["buttons"] for m in reversed(turn_messages) if isinstance(m, ToolMessage)
+                         and isinstance(m.artifact, dict) and m.artifact.get("buttons")), None)   # [Undo] after an edit
+    buttons = question_buttons(t, reply) or ([{"label": a, "data": b} for a, b in tool_buttons] if tool_buttons
+                                             else None)
+    return {"messages": [AIMessage(content=reply, id=final.id)], "buttons": buttons}
 
 
 # Buttons under a yes/no question the turn left waiting (Fix pass 1, 3.2). A press comes back as its data, read like

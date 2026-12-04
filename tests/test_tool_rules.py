@@ -317,7 +317,7 @@ def test_a_person_with_no_wearable_gets_the_connect_line_not_an_empty_result(coa
     assert result["connected"] is False
 
 
-READ_ARGS = {"session_details": {"day_text": None, "session": None}, "get_today": {"include_health": True}, "get_score": {"day": None}, "day_summary": {"day_text": "today"},
+READ_ARGS = {"session_details": {"day_text": None, "session": None}, "plan_ahead": {"scope": "next_days"}, "get_today": {"include_health": True}, "get_score": {"day": None}, "day_summary": {"day_text": "today"},
              "list_food": {"day": "today"}, "explain_plan": {}, "workouts": {"days_back": 7},
              "health_range": {"days_back": 7}, "food_totals": {"days_back": 7}, "training_load": {},
              "list_memory": {}, "goal_today": {}, "goal_status": {}, "direction_check": {}, "refresh_health": {},
@@ -381,11 +381,10 @@ def test_live_m5a_3_change_the_plan_by_hand(coach, user, plan):
     long_day = _day_with(plan, "long")
     chat = Chat(coach, user)
     when = lambda d: f"{d['date']:%A %b} {d['date'].day}"           # a weekday alone means the next one
-    asked = chat.send(f"move my run on {when(run_day)} to {when(free)}", 9, 0)
-    moved = chat.send("yes", 9, 1)
+    moved = chat.send(f"move my run on {when(run_day)} to {when(free)}", 9, 0)
     big = chat.send(f"make my long run on {when(long_day)} 30 km", 9, 2)
     chat.print("M5A-3: change the plan by hand")
-    assert asked.startswith("I'll move ") and moved.startswith("Done: ")
+    assert moved.startswith("Done: ") and "Your next 3 days:" in moved                 # at once, with the 3 days
     assert any(x["type"] == kind for x in _day(plan, free["date"])["sessions"])
     long_before = next(x["amount"] for x in long_day["sessions"] if x["type"] == "long")
     assert "Nothing changed" in big
@@ -541,3 +540,43 @@ def test_a_strength_question_gets_the_same_stored_answer_and_a_swap_edits_it(coa
     shown = chat.send("what's in Monday's strength?", 9, 3, [call("session_details", day_text=day,
                                                                       session="strength"), say("")])
     assert after["exercises"][0]["name"] in shown                                        # the swap is what's stored
+
+
+# --- item 6: the next 3 days, this week, a move with [Undo] ----------------------------------------------------
+
+def _block(text):
+    lines = text.splitlines()
+    return lines[lines.index("```") + 1:len(lines) - 1 - lines[::-1].index("```")]
+
+
+@needs_fixtures
+def test_the_next_3_days_today_firm_then_planned_within_30_characters(coach, user, chat_model, plan):
+    shown = Chat(coach, user, chat_model).send("what's the plan for the next few days?", 9, 0, [
+        call("plan_ahead", scope="next_days"), say("")])
+    block = _block(shown)
+    heads = [x for x in block if " · " in x]
+    assert [h.split(" · ")[1] for h in heads] == ["today", "planned", "planned"] and all(len(x) <= 30 for x in block)
+    assert shown.startswith("Your next 3 days:") and shown.endswith("can shift with how you're doing.")
+    week = Chat(coach, user, chat_model).send("what does this week look like?", 9, 1, [
+        call("plan_ahead", scope="this_week"), say("")])
+    assert [h.split(" · ")[0][:3] for h in _block(week) if " · " in h] == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+                                                                           "Sun"]
+
+
+@needs_fixtures
+def test_cant_run_that_day_moves_it_at_once_shows_3_days_and_undo_puts_it_back(coach, user, chat_model, plan):
+    run_day = _single_run_day(plan)
+    kind = run_day["sessions"][0]["type"]
+    before = db.program_days(plan["id"])
+    chat = Chat(coach, user, chat_model)
+    moved = chat.send("can't run Tuesday", 9, 0, [
+        call("edit_session", day_text=f"{run_day['date']:%b} {run_day['date'].day}", session=f"run.{kind}",
+             move_to_text="another day", amount=None), say("")])
+    assert moved.startswith("Done: ") and "Your next 3 days:" in moved and chat.buttons == ["Undo"]
+    assert not any(x["type"] == kind for x in _day(plan, run_day["date"])["sessions"])   # moved at once
+    undone = chat.send("undo that plan change", 9, 1, [call("undo_plan_change"), say("")])
+    assert undone.startswith("Undone: your plan is back as it was.")
+    after = {d["date"]: d["sessions"] for d in db.program_days(plan["id"])}
+    assert all(after[d["date"]] == d["sessions"] for d in before if d["date"] > at(9).date())
+    again = chat.send("undo that plan change", 9, 2, [call("undo_plan_change"), say("")])
+    assert again == "There's no recent change to your plan to undo."

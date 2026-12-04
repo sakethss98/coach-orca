@@ -312,6 +312,13 @@ CREATE TABLE IF NOT EXISTS scheduled_sessions (
     created_at    TEXT NOT NULL,
     PRIMARY KEY (user_id, day)
 );
+-- The plan's days as they were before their last schedule edit, for [Undo] (one per person, replaced each edit).
+CREATE TABLE IF NOT EXISTS plan_undo (
+    user_id     INTEGER PRIMARY KEY,
+    goal_id     INTEGER NOT NULL,
+    days_json   TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
 -- One post-workout message per workout, whichever sources recorded it.
 CREATE TABLE IF NOT EXISTS post_workout_sent (
     user_id  INTEGER NOT NULL,
@@ -1657,6 +1664,23 @@ def post_workout_windows(user_id: int, since: datetime) -> list[dict]:
         rows = conn.execute("SELECT * FROM post_workout_sent WHERE user_id = ? AND end >= ?",
                             (user_id, _iso(since))).fetchall()
     return [dict(r) for r in rows]
+
+
+def set_plan_undo(user_id: int, goal_id: int, days: list[dict], now: datetime) -> None:
+    with connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO plan_undo (user_id, goal_id, days_json, created_at) VALUES (?, ?, ?, ?)",
+                     (user_id, goal_id, json.dumps(days, default=str), _iso(now)))
+
+
+def plan_undo(user_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM plan_undo WHERE user_id = ?", (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def clear_plan_undo(user_id: int) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM plan_undo WHERE user_id = ?", (user_id,))
 
 
 def device_picks() -> list[tuple[str, int]]:

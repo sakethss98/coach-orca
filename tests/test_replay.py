@@ -2223,7 +2223,7 @@ def test_live_m4_14_asks_for_weight_once(coach, user, knowledge, patch_oura):
 
 COVERAGE = {
     "M5A-1": ("test_a_bare_no_cancels_and_nothing_changes", "test_live_m5a_1_a_delete_waits_for_yes"),
-    "M5A-3": ("test_moving_a_session_asks_first_then_saves_it", "test_live_m5a_3_change_the_plan_by_hand"),
+    "M5A-3": ("test_moving_a_session_is_saved_at_once_and_said", "test_live_m5a_3_change_the_plan_by_hand"),
     "M5A-4": ("test_a_person_with_no_wearable_gets_the_connect_line_not_an_empty_result",
               "test_live_m5a_4_no_wearable"),
     "M5A-5": ("test_an_extra_session_is_offered_toward_their_goal_and_added_for_that_week_only",
@@ -2344,7 +2344,7 @@ COVERAGE = {
     "M5B-5": ("test_m5b_5_no_its_x_ends_as_if_x_was_logged", "test_live_m5b_5_no_its_x"),
     "M5B-6": ("test_m5b_6_correcting_one_item_leaves_the_rest", "test_live_m5b_6_one_item_corrected"),
     "M5B-7": ("test_m5b_7_two_same_dish_entries_and_the_correction_asks_which", "test_live_m5b_7_two_targets"),
-    "M5B-8": ("test_m5b_8_a_delete_by_voice_asks_first_even_with_asking_off", "test_live_m5b_8_delete_by_voice"),
+    "M5B-8": ("test_m5b_8_a_delete_by_voice_asks_first", "test_live_m5b_8_delete_by_voice"),
     "M5B-9": ("test_m5b_9_a_repeated_delivery_logs_once", "test_live_m5b_9_a_repeated_delivery"),
     "M5B-10": ("test_m5b_10_the_transcriber_down_says_so_and_saves_nothing", "test_live_m5b_10_the_transcriber_refuses"),
     "FP1-1": ("test_fp1_1_a_log_and_a_question_get_both", "test_live_fp1_1_a_log_and_a_question"),

@@ -450,8 +450,21 @@ def _last_human_text(messages: list) -> str:
     return next((str(m.content) for m in reversed(messages) if isinstance(m, HumanMessage)), "")
 
 
+@access(READ)
+@tool(response_format="content_and_artifact")
+def plan_ahead(scope: Literal["next_days", "this_week"], config: RunnableConfig) -> tuple[str, dict]:
+    """Their plan ahead, built from their program and today's state: "what's the plan for the next few days?",
+    "what's coming up?" = next_days (today and the 2 days after); "this week" / "my week" = this_week (Monday to
+    Sunday). Sent as is."""
+    from core import plan_view
+    t = turn(config)
+    text = plan_view.week(t.user, t.now, t.use_fixtures) if scope == "this_week" else \
+        plan_view.view(t.user, t.now, 3, t.use_fixtures)
+    return as_json({"shown": scope, **SENT}), {"verbatim": text}
+
+
 CORE_TOOLS = [remember, forget, list_memory, get_today, get_score, refresh_health, health_range, day_summary,
-              correct_log, set_data_source]
+              correct_log, set_data_source, plan_ahead]
 CONFIRM_TOOL = confirm_change      # offered only while a change waits for their yes (agent.turn_setup)
 CORE_HELP = ['"remember I eat eggs", "forget that", "what do you know about me?"',
              '"how\'s my day?": your score so far, against your own recent average',

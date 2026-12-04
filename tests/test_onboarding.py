@@ -144,10 +144,11 @@ def test_a_dated_race_shows_the_plan_in_numbers_from_the_program(coach, runs):
             f"roughly {counts[1]} runs ({counts[2]} of them long)"
             + (f" and {counts[3]} strength sessions." if counts[3] else ".")) in plan.text
     lines = plan.text.splitlines()
-    week1 = lines[lines.index("Week 1:") + 1:lines.index(onboarding.CLOSE)]
-    first = min(d["week"] for d in days)
-    assert len(week1) == sum(1 for d in days if d["week"] == first and d["sessions"]) and week1
-    assert all(" · " in line for line in week1)                                 # day · session (· time)
+    block = lines[lines.index("```") + 1:len(lines) - 1 - lines[::-1].index("```")]    # the next 3 days, in place
+    heads = [x for x in block if " · " in x]
+    assert [h.split(" · ")[1] for h in heads] == ["today", "planned", "planned"]       # of week 1 (item 6)
+    assert all(len(x) <= 30 for x in block) and lines.index("```") > 1                 # the totals line stays above
+    assert lines[len(lines) - lines[::-1].index("```")] == onboarding.CLOSE
     assert db.current_goal(person.id)["status"] == "proposed"                     # live only after Looks right
     from core import memory
     assert [f["text"] for f in memory.facts(person)] == ["Vegetarian"]            # their diet is a saved fact
