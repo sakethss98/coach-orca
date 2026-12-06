@@ -47,7 +47,7 @@ steps:
   # Ranges (kind: range): a button is "low-high", a typed "4" is 4-4 and "3 or 4" is 3-4. The plan uses the top; the
   # coach moves toward the bottom after short weeks and back up after steady ones (modules/goals/range_adapt.py).
   - key: days_per_week
-    when: {persona: [race, new]}
+    when: {persona: [race, new, mix]}
     ask: "How many days a week can you train?"
     kind: range
     range: [1, 6]
@@ -91,7 +91,7 @@ steps:
     default: "2-3"
 
   - key: minutes_per_session
-    when: {persona: [race, new, fit, both]}
+    when: {persona: [race, new, fit, both, mix]}
     ask: "How long can a usual session be?"
     kind: minutes
     range: [15, 240]

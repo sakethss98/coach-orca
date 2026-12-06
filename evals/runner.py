@@ -6,6 +6,7 @@ With tracing on, the graded turn is one LangSmith trace ("eval <id>", tagged wit
 check is saved on it as feedback (1 = yes, 0 = no, with the reason).
 """
 import copy
+from datetime import timedelta
 import json
 import tempfile
 from collections import defaultdict
@@ -125,6 +126,9 @@ def _feedback(run, graded: list[dict]) -> None:
         print(f"(LangSmith feedback not saved: {type(e).__name__})")
 
 
+TURN_GAP_MIN = 0       # scripts/run_evals.py --turn-gap: earlier turns this many minutes before the graded one
+
+
 def run_case(case: dict, trial: int = 1, tag: str = "eval") -> dict:
     """Play the case and grade its last turn. Returns everything about it (data/evals/, never docs/)."""
     all_skills = skills.load()
@@ -140,7 +144,10 @@ def run_case(case: dict, trial: int = 1, tag: str = "eval") -> dict:
         coach = Coach(InMemorySaver(), use_fixtures=True)
         earlier = []
         for turn in before:
-            reply = text_of(coach.handle_text(user, turn["text"], setups.at(*map(int, turn.get("at", DEFAULT_AT).split(":")))))
+            when = setups.at(*map(int, turn.get("at", DEFAULT_AT).split(":")))
+            if TURN_GAP_MIN:               # a pause before the graded turn: the earlier turns in their own session
+                when = setups.at(*map(int, last.get("at", DEFAULT_AT).split(":"))) - timedelta(minutes=TURN_GAP_MIN)
+            reply = text_of(coach.handle_text(user, turn["text"], when))
             earlier += [("you", turn["text"]), ("coach", reply)]
         start_id = _last_run_id()
         coach.last_state = None                  # set again only if the agent answers this turn

@@ -98,6 +98,31 @@ strength:
     - [{name: Reverse lunges, dose: "3 × 10/side", needs: none}]
     - [{name: Plank, dose: "3 × 40 s", needs: none}]
 
+# The other blocks of a mix (config/goal_mixes.yaml, 2026-12-05): picked like strength (one per group, the first
+# that fits their equipment, rotated by date). Doses as written; our coaching choices, not a source's.
+routines:
+  mobility:
+    - [{name: Cat-cow, dose: "2 × 10", needs: none}]
+    - [{name: World's greatest stretch, dose: "2 × 5/side", needs: none}, {name: Hip openers, dose: "2 × 8/side", needs: none}]
+    - [{name: Thoracic rotations, dose: "2 × 8/side", needs: none}]
+    - [{name: Hamstring stretch, dose: "2 × 40 s/side", needs: none}]
+    - [{name: Couch stretch, dose: "2 × 40 s/side", needs: none}, {name: Hip flexor stretch, dose: "2 × 40 s/side", needs: none}]
+    - [{name: Band shoulder dislocates, dose: "2 × 10", needs: band}, {name: Doorway chest stretch, dose: "2 × 30 s", needs: none}]
+  core:
+    - [{name: Dead bugs, dose: "3 × 8/side", needs: none}]
+    - [{name: Side plank, dose: "3 × 30 s/side", needs: none}]
+    - [{name: Bird dogs, dose: "3 × 8/side", needs: none}]
+    - [{name: Single-leg balance, dose: "3 × 30 s/side", needs: none}]
+    - [{name: Pallof press, dose: "3 × 10/side", needs: band}, {name: Plank shoulder taps, dose: "3 × 10/side", needs: none}]
+    - [{name: Hollow hold, dose: "3 × 20 s", needs: none}]
+  conditioning:
+    - [{name: Easy warm-up, dose: "5 min", needs: none}]
+    - [{name: Rower intervals, dose: "6 × 1 min hard", needs: machine}, {name: Jumping jacks, dose: "6 × 40 s", needs: none}]
+    - [{name: Mountain climbers, dose: "4 × 30 s", needs: none}]
+    - [{name: Squat jumps, dose: "4 × 8", needs: none}]
+    - [{name: Burpees, dose: "3 × 8", needs: none}]
+    - [{name: Easy cool-down, dose: "5 min", needs: none}]
+
 # Get stronger's goal (onboarding v3, 2026-12-05) sets the sets × reps of the lifts counted in reps; the first lift is
 # the session's main one. Holds and per-side work keep their own dose. Our coaching choices, not a source's.
 goal_doses:

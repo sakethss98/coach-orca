@@ -127,9 +127,11 @@ def apple_ingest(coach, channel, loop, use_fixtures: bool):
                 address = address_of(user, channel.name)
 
                 def deliver(r):
-                    asyncio.run_coroutine_threadsafe(channel.send(address, r.text, list(r.buttons) or None),
-                                                     loop).result(timeout=30)
+                    sent_id = asyncio.run_coroutine_threadsafe(channel.send(address, r.text, list(r.buttons) or None),
+                                                               loop).result(timeout=30)
                     coach.handle_event(user, r.text, now)
+                    if isinstance(sent_id, str):
+                        db.set_platform_id(user.id, sent_id, r.text)
                 if address:
                     nudges.send(user, "post_workout", reply, now, deliver)
             await asyncio.to_thread(after)
@@ -150,8 +152,10 @@ def coach_day(coach, channel, loop, use_fixtures: bool) -> None:
 
         def deliver(reply, user=user, address=address):
             sent = asyncio.run_coroutine_threadsafe(channel.send(address, reply.text, list(reply.buttons) or None), loop)
-            sent.result(timeout=30)
+            sent_id = sent.result(timeout=30)
             coach.handle_event(user, reply.text, datetime.now(user.tz))
+            if isinstance(sent_id, str):             # its id on its messages row: a reply quoting it is known
+                db.set_platform_id(user.id, sent_id, reply.text)
         try:
             sent += [f"user {user_id} {kind}" for kind in daily.tick(user, datetime.now(user.tz), deliver, use_fixtures)]
         except Exception as e:                  # one person's failure never stops the others

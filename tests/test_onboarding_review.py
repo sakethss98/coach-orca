@@ -110,20 +110,46 @@ def test_reading_what_they_tell_us(text, found):
     assert review.read_told(text) == found
 
 
+def _week_one(person, now):
+    """Week 1 of the plan they're looking at: (miles, longest run in miles)."""
+    from core.day import day_of
+    from modules.goals import service
+    goal = db.current_goal(person.id)
+    days, _, _ = service.planned_days(person, goal, day_of(person, now), now, True)
+    first = min(d["week"] for d in days)
+    runs = [x for d in days if d["week"] == first for x in d["sessions"] if x["discipline"] == "run"]
+    return sum(x["amount"] for x in runs) / 1.609344, max((x["amount"] for x in runs), default=0) / 1.609344
+
+
 @needs_fixtures
-def test_im_not_new_redoes_the_review_and_says_what_changed(temp_db, empty_calendar, data, coach):
-    """User 1 as they really are: Hybrid, no runs recorded, then "I run 10 mi a week and my long run is 5 mi"."""
+@pytest.mark.parametrize("typed", [True, False])
+def test_im_not_new_sets_the_floor_and_says_got_it(temp_db, empty_calendar, data, coach, typed):
+    """User 1 as they really are: Hybrid, no runs recorded ("Not running yet"), then "I run 10 mi a week and my long
+    run is 5 mi": a plain "Got it", no mention of the earlier answer, and week 1 at least what they told us. Typed,
+    or with the [Not running yet] button first."""
     data(history=LIVE_HISTORY)
+    tapped = onboarding.parse(onboarding.step_of("weekly_miles"), "Not running yet", datetime(2026, 12, 4).date())
     person, now = _person({"persona": "both", "run_days": "5-6", "lift_days": "2-3", "minutes_per_session": 45,
-                           "weekly_miles": 0, "focus": "consistent"})
+                           "weekly_miles": 0 if typed else tapped, "focus": "consistent"})
     first = onboarding.plan_message(person, now, use_fixtures=True)
     assert "Your data shows no runs" in first.text and onboarding.LOOKS_RIGHT in labels(first)
+    if not typed:                                    # the same words, typed after tapping [Not running yet]
+        assert tapped == 0
     again = coach.handle_text(person, "I run 10 mi a week and my long run is 5 mi", now + timedelta(minutes=2))
-    assert again.text.startswith("With about 10 mi a week and a 5 mi long run, "), again.text
-    assert "Going by what you told me" in again.text and onboarding.LOOKS_RIGHT in labels(again)
+    assert again.text.startswith("Got it, about 10 mi a week and a long run of 5 mi.\n\n"), again.text
+    assert "instead of" not in again.text and "Not running" not in again.text and "build-up" not in again.text
+    assert onboarding.LOOKS_RIGHT in labels(again)
     told = db.profile_answers(person.id)[review.TOLD]
     assert (told["weekly_km"], told["longest_km"]) == (16.1, 8.0)
-    assert db.profile_answers(person.id)["weekly_miles"] == 10              # their usual week is at least what they run
+    miles, longest = _week_one(person, now)
+    assert miles >= 10 - 0.05 and longest >= 5 - 0.05, (miles, longest)
+
+
+def test_their_pace_is_read_and_level_follows_what_they_told():
+    assert review.read_told("about 15 mi a week at 10:30 a mile")["pace_min_km"] == round(10.5 / 1.609344, 2)
+    assert review.read_told("20 km a week, 6:00/km")["pace_min_km"] == 6.0
+    assert review.told_level({"weekly_km": 16.1}) == "some" and review.told_level({"weekly_km": 30}) == "regular"
+    assert review.ack({"weekly_km": 16.1}) == "Got it, about 10 mi a week."
 
 
 @needs_fixtures
@@ -160,13 +186,17 @@ def test_a_date_too_soon_gets_checked_options_and_a_pick_never_a_dead_end(temp_d
     assert not NEVER.search(reply.text) and onboarding.LOOKS_RIGHT not in labels(reply)
     assert onboarding.OPTIONS["finish"] in labels(reply) and onboarding.OPTIONS["conditioning"] in labels(reply)
     assert any(x.startswith("Race on ") for x in labels(reply)) and labels(reply)[-1] == onboarding.CHANGE
-    assert re.search(r"your long run gets to about [\d.]+ mi by race week", reply.text)
+    assert re.search(r"the long run builds first, only as far as is safe, to about [\d.]+ mi by race week", reply.text)
+    assert "Runs are run-walk from the start: run 4 min, walk 1 min, repeated." in reply.text     # newer runner
     assert "My pick: Same date, finish strong, because you're newer to running" in reply.text
     assert "More running in a short time raises injury risk, more so for newer runners" in reply.text
     for n, option in enumerate((onboarding.OPTIONS["finish"], onboarding.OPTIONS["conditioning"])):
         picked = coach.handle_text(person, option, now + timedelta(minutes=2 + n))
         assert labels(picked)[:2] == [onboarding.LOOKS_RIGHT, onboarding.CHANGE], picked.text
-        assert re.search(r"Keeping \w+ \w+ \d+, your long run gets to about [\d.]+ mi by race week", picked.text)
+        assert re.search(r"Keeping \w+ \w+ \d+, the long run builds first and gets to about [\d.]+ mi by race "
+                         r"week", picked.text)
+        assert picked.text.count("Runs are run-walk from the start: run 4 min, walk 1 min, repeated.") == 1
+        assert picked.text.index("run-walk from the start") < picked.text.index("```")      # main text, not a footnote
         goal = db.current_goal(person.id)
         assert goal["status"] == "proposed" and goal["template"] in ("finish", "finish_conditioning")
     later = next(b for b in reply.buttons if b.label.startswith("Race on "))

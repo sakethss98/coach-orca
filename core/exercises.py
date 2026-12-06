@@ -64,6 +64,18 @@ def strength(split: str, day: date, equipment: str | None = None, count: int = 6
     return out
 
 
+def routine(name: str, day: date, equipment: str | None = None, count: int = 6) -> list[dict]:
+    """5-6 movements for a mix's mobility, core or conditioning session (config/exercises.yaml `routines`): one per
+    group, the first that fits their equipment. [{name, dose}]."""
+    can = has(equipment)
+    out = []
+    for group in library().get("routines", {}).get(name, []):
+        fits = [x for x in group if x["needs"] in can]
+        if fits:
+            out.append({"name": fits[0]["name"], "dose": fits[0]["dose"]})
+    return out[:count]
+
+
 def table(rows: list[tuple[str, str]], head: tuple[str, str] | None = None) -> str:
     """A monospace table, each line at most WIDTH characters: the name left, the dose right."""
     rows = ([head] if head else []) + rows

@@ -14,6 +14,7 @@ from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Lin
 from telegram.constants import ParseMode
 from telegram.ext import Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters
 
+from core.context import Quoted
 from channels.base import Audio, Button, Inbound, receive
 from core import alerts, citations, commands
 from core.coach import Coach
@@ -56,10 +57,14 @@ class TelegramChannel:
     def __init__(self, bot):
         self.bot = bot
 
-    async def send(self, address: str, text: str, buttons: list[Button] | None = None) -> None:
+    async def send(self, address: str, text: str, buttons: list[Button] | None = None) -> str | None:
+        """Send one message; returns Telegram's id of it (kept on its messages row, so a reply quoting it is
+        known)."""
         markup = InlineKeyboardMarkup(keyboard(buttons)) if buttons else None
-        await self.bot.send_message(chat_id=int(address), text=html(text), parse_mode=ParseMode.HTML,
-                                    link_preview_options=LinkPreviewOptions(is_disabled=True), reply_markup=markup)
+        sent = await self.bot.send_message(chat_id=int(address), text=html(text), parse_mode=ParseMode.HTML,
+                                           link_preview_options=LinkPreviewOptions(is_disabled=True),
+                                           reply_markup=markup)
+        return str(sent.message_id) if getattr(sent, "message_id", None) is not None else None
 
     async def edit(self, inbound, text: str, buttons: list[Button] | None = None) -> None:
         """The pressed message, changed in place (a tick, another calendar month). Unchanged = nothing to do."""
@@ -118,9 +123,12 @@ def _audio(message) -> Audio | None:
 
 def inbound(update: Update) -> Inbound:
     message = update.effective_message
+    quoted = getattr(message, "reply_to_message", None)        # a reply / swipe to one of the coach's messages
     return Inbound(channel="telegram", address=str(update.effective_chat.id), message_id=str(message.message_id),
                    sent_at=message.date, text=message.text, audio=_audio(message),
-                   first_name=update.effective_user.first_name if update.effective_user else None)
+                   first_name=update.effective_user.first_name if update.effective_user else None,
+                   reply_to=Quoted(text=quoted.text or quoted.caption or "", sent_at=quoted.date,
+                                   platform_id=str(quoted.message_id)) if quoted is not None else None)
 
 
 def pressed(update: Update) -> Inbound:

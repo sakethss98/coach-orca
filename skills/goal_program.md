@@ -8,7 +8,9 @@ examples:
   - "Which phase of my plan am I in this week?"
   - "Could I be ready for a triathlon by next summer?"
   - "I want to be a runner who also lifts"
-tools: [create_goal, answer_goal, confirm_goal, goal_today, goal_status, choose_plan_option, save_limit, set_rest_days, session_details, swap_exercise, plan_ahead, undo_plan_change,
+  - "Can my week have a bit more stretching and fewer runs?"
+  - "How come my plan has so much yoga in it?"
+tools: [adjust_mix, mix_why, create_goal, answer_goal, confirm_goal, goal_today, goal_status, choose_plan_option, save_limit, set_rest_days, session_details, swap_exercise, plan_ahead, undo_plan_change,
         set_direction_goal, confirm_direction_rules, direction_check, workouts, food_totals, health_range, get_today,
         remember, list_memory, search_gssi, start_checkin, plan_workout, add_session, edit_session, remove_session,
         edit_goal, end_goal, training_load]
@@ -34,3 +36,4 @@ rubric:
 - Days they keep off ("keep Sundays off", "I can't train Fridays" as a standing rule, not one week): set_rest_days with every day they keep off. Weekends are training days unless they say so. Its line is sent as is.
 - What's in a session ("what's in Monday's strength?", "what exercises today?"): session_details. Swapping one exercise ("swap squats for lunges"): swap_exercise. Both texts are sent as is: never list exercises in your own words.
 - Their plan ahead ("what's the plan for the next few days?", "this week"): plan_ahead. A schedule change ("can't run Tuesday" → edit_session with move_to_text "another day"; "long run Sunday this week" → edit_session with that day) is saved at once and its text, with the next 3 days, is sent as is. "Undo that" / [Undo]: undo_plan_change.
+- A plan built as a mix of blocks (a goal in their own words: surfing, climbing, general fitness): their words steering it ("more flexibility", "less running", "I want a surfer's physique") = adjust_mix; code reads which block and moves it one step, rebuilds the coming days and sends the next 3 days with [Undo]: don't repeat it. Only when they ask: never suggest steering it yourself. "Why so much mobility?" / "why no running?" = mix_why (the stored reason and its source), sent as is.

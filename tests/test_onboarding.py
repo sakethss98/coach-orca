@@ -95,7 +95,8 @@ def test_a_new_person_gets_the_heads_up_then_what_are_you_here_for_with_buttons(
 @pytest.mark.parametrize("typed, persona", [("I want to run a half in the spring", "race"),
                                             ("just stay fit and healthy", "fit"), ("get stronger", "strength"),
                                             ("run and lift", "both"), ("I'm a total beginner", "new"),
-                                            ("learn to surf", "other")])
+                                            ("rock climbing", "other"),
+                                            ("learn to surf", "mix")])
 def test_typed_goals_map_to_a_persona(coach, typed, persona):
     person, _ = newcomer(coach)
     coach.handle_text(person, typed, at(9, 1))
@@ -217,22 +218,23 @@ def test_new_to_exercise_builds_up_then_steady(coach):
     assert "We'll start gently and build up, then keep you steady." in plan.text
 
 
-def test_a_goal_in_their_own_words_asks_once_more_then_their_data_picks_the_plan(coach):
+def test_a_goal_in_their_own_words_asks_once_more_then_gets_a_mix(coach):
+    """A goal no path or curated mix names is asked about once; their words then make a mix of building blocks
+    (drafted: onboarding v3 follow-ups), with New to exercise's questions."""
     person, reply = newcomer(coach)
-    more = coach.handle_text(person, "learn to surf", at(9, 1))
+    more = coach.handle_text(person, "rock climbing", at(9, 1))
     assert more.text == onboarding.step_of("goal_more")["ask"]                    # once, with no counter
-    mapped = "fit" if onboarding._runs_lately(person) else "new"                # runs recorded: to stay fit, else new
-    plan, asked = through(coach, person, coach.handle_text(person, "paddle out and catch waves", at(9, 2)),
-                          {"fit": FIT, "new": NEW}[mapped])
+    plan, asked = through(coach, person, coach.handle_text(person, "climb harder routes", at(9, 2)), NEW)
     a = db.profile_answers(person.id)
-    assert a["persona"] == mapped and asked[0] in ("run_days", "days_per_week")
-    assert a["goal_text"] == "learn to surf; paddle out and catch waves"
+    assert a["persona"] == "mix" and a["mix"]["drafted"] and asked[0] == "days_per_week"
+    assert a["goal_text"] == "rock climbing; climb harder routes"
     assert labels(plan)[:2] == [onboarding.LOOKS_RIGHT, onboarding.CHANGE]
+    assert "It's a starting mix for climb harder routes." in plan.text
 
 
 def test_a_goal_in_their_own_words_that_names_one_maps_to_it(coach):
     person, _ = newcomer(coach)
-    coach.handle_text(person, "learn to surf", at(9, 1))
+    coach.handle_text(person, "rock climbing", at(9, 1))
     coach.handle_text(person, "honestly just get stronger", at(9, 2))
     assert db.profile_answers(person.id)["persona"] == "strength"
 
@@ -266,7 +268,10 @@ def test_a_dated_race_shows_the_plan_in_numbers_from_the_program(coach, runs):
               sum(1 for x in sessions if x["discipline"] == "run"),
               sum(1 for x in sessions if t.session_type(x["discipline"], x["type"]).long),
               sum(1 for x in sessions if x["discipline"] == "strength"))
-    assert (f"Race day is {race:%a %b} {race.day}, 120 days from now. We're aiming for about {counts[0]} training days: "
+    from core import onboarding_review as review
+    span = review.race_time(days, race)["words"]
+    assert "days from now" not in plan.text and "120" not in plan.text
+    assert (f"Race day is {race:%a %b} {race.day}, {span} from now. We're aiming for about {counts[0]} training days: "
             f"roughly {counts[1]} runs ({counts[2]} of them long)"
             + (f" and {counts[3]} strength sessions." if counts[3] else ".")) in plan.text
     lines = plan.text.splitlines()

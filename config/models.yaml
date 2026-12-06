@@ -39,7 +39,7 @@ jobs:
   transcribe:                   # voice notes to text (M5 Part B, core/voice.py); checked on OpenAI's model list
     provider: openai            # 2026-11-28: gpt-transcribe, the recommended speech-to-text model (whisper-1 and the
     model: gpt-transcribe       # gpt-4o transcribe models shut down Feb 26, 2027). No confidence score is returned.
-  template_draft:               # declared for later (AI-drafted program templates); unused
+  template_draft:               # a goal in their own words with no curated mix: block weights (core/onboarding.mix_for)
     provider: openai
     model: gpt-6.2-sol
     params: {reasoning_effort: medium}

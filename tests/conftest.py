@@ -231,6 +231,18 @@ def review_in_code_words(request, monkeypatch):
     monkeypatch.setattr(onboarding_review, "worded", lambda user, facts, code: code)
 
 
+DRAFTED = {"strength_upper": 2, "strength_full": 1, "core": 1, "mobility": 2, "conditioning": 1}
+
+
+@pytest.fixture(autouse=True)
+def mix_draft_in_code(request, monkeypatch):
+    """Scripted tests: a goal with no curated mix gets fixed drafted weights (no model call); live tests the model."""
+    if os.getenv("RUN_LIVE_LLM") and "live_llm" in request.keywords:
+        return
+    from core import onboarding
+    monkeypatch.setattr(onboarding, "_draft_weights", lambda user, words: dict(DRAFTED))
+
+
 @pytest.fixture
 def real_review():
     """Live tests: the onboarding review is worded by the real model (job review)."""

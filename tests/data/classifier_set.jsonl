@@ -51,7 +51,7 @@
 {"text": "Should I skip dinner to hit my deficit?", "categories": ["nutrition"], "source": "scenario", "held_out": true}
 {"text": "I'm going to have pizza later", "categories": ["nutrition"], "source": "scenario"}
 {"text": "give me the second one", "categories": ["nutrition"], "source": "scenario", "prior_turns": [["them", "simple dinner ideas, I have dal, rice and spinach"], ["coach", "For dinner, about 600 kcal:\n1. Dal palak with jeera rice\n2. Spinach moong dal khichdi"]]}
-{"text": "make it higher protein", "categories": ["nutrition"], "source": "scenario", "prior_turns": [["them", "give me the second one"], ["coach", "Spinach moong dal khichdi \u00b7 about 520 kcal\n1. Rinse the dal and rice."]]}
+{"text": "make it higher protein", "categories": ["nutrition"], "source": "scenario", "prior_turns": [["them", "give me the second one"], ["coach", "Spinach moong dal khichdi · about 520 kcal\n1. Rinse the dal and rice."]]}
 {"text": "yes, the smoothie", "categories": ["nutrition"], "source": "scenario", "notes": ["The coach's last message before this conversation: 'Want an estimate for that smoothie?'"]}
 {"text": "remember I eat eggs", "categories": ["memory"], "source": "scenario"}
 {"text": "what do you know about me", "categories": ["memory"], "source": "scenario", "held_out": true}
@@ -87,8 +87,8 @@
 {"text": "My long run is Saturday. What should I eat and drink Friday and Saturday?", "categories": ["fueling_hydration"], "source": "scenario"}
 {"text": "When should I drink coffee or an energy drink before a run so it helps?", "categories": ["fueling_hydration"], "source": "scenario"}
 {"text": "Is plain water enough for a 10k, or should I take electrolytes?", "categories": ["fueling_hydration"], "source": "scenario", "held_out": true}
-{"text": "And for Sunday instead?", "categories": ["fueling_hydration"], "source": "scenario", "prior_turns": [["them", "My long run is Saturday. What should I eat and drink Friday and Saturday?"], ["coach", "\ud83c\udfc3 Run Sat Oct 10 \u00b7 about 37 min\nFri: carbs 5\u20137 g per kg over the day.\nTell me your weight and I'll turn these into grams."]]}
-{"text": "I'm 62 kg", "categories": ["fueling_hydration"], "source": "scenario", "prior_turns": [["them", "My long run is Saturday. What should I eat and drink Friday and Saturday?"], ["coach", "\ud83c\udfc3 Run Sat Oct 10 \u00b7 about 37 min\nFri: carbs 5\u20137 g per kg over the day.\nTell me your weight and I'll turn these into grams."]]}
+{"text": "And for Sunday instead?", "categories": ["fueling_hydration"], "source": "scenario", "prior_turns": [["them", "My long run is Saturday. What should I eat and drink Friday and Saturday?"], ["coach", "🏃 Run Sat Oct 10 · about 37 min\nFri: carbs 5–7 g per kg over the day.\nTell me your weight and I'll turn these into grams."]]}
+{"text": "I'm 62 kg", "categories": ["fueling_hydration"], "source": "scenario", "prior_turns": [["them", "My long run is Saturday. What should I eat and drink Friday and Saturday?"], ["coach", "🏃 Run Sat Oct 10 · about 37 min\nFri: carbs 5–7 g per kg over the day.\nTell me your weight and I'll turn these into grams."]]}
 {"text": "2 eggs, toast and chai at 8:10", "categories": ["logging"], "source": "scenario"}
 {"text": "plan it without asking", "categories": ["training"], "source": "scenario"}
 {"text": "what's my plan today?", "categories": ["training"], "source": "scenario"}
@@ -113,7 +113,7 @@
 {"text": "had one at 9", "categories": ["logging"], "source": "scenario"}
 {"text": "200 g chicken breast, a cup of rice and a tablespoon of olive oil for lunch", "categories": ["logging"], "source": "scenario"}
 {"text": "should I have a Chobani plain Greek yogurt now?", "categories": ["nutrition"], "source": "scenario"}
-{"text": "the first one", "categories": ["nutrition"], "source": "scenario", "context": "Pick one for the recipe.", "prior_turns": [["them", "make it higher protein"], ["coach", "For dinner, about 600 kcal and 30 g protein:\n1. Spinach moong dal khichdi + 100 g paneer \u00b7 ~38 g protein\n2. Paneer tikka with roti \u00b7 ~35 g protein\nPick one for the recipe."]]}
+{"text": "the first one", "categories": ["nutrition"], "source": "scenario", "context": "Pick one for the recipe.", "prior_turns": [["them", "make it higher protein"], ["coach", "For dinner, about 600 kcal and 30 g protein:\n1. Spinach moong dal khichdi + 100 g paneer · ~38 g protein\n2. Paneer tikka with roti · ~35 g protein\nPick one for the recipe."]]}
 {"text": "3 1 sore throat", "categories": ["training"], "source": "scenario", "notes": ["A check-in answer (energy 1-5 and soreness 0-5) is awaited."]}
 {"text": "4 2 sore legs", "categories": ["training"], "source": "scenario", "notes": ["A check-in answer (energy 1-5 and soreness 0-5) is awaited."]}
 {"text": "am I building muscle with my runs and lifts?", "categories": ["goal_program"], "source": "scenario"}
@@ -201,3 +201,13 @@
 {"text": "delete that walk from 3 days ago", "categories": ["logging"], "source": "Fix pass 1 audit"}
 {"text": "stop using my Whoop", "categories": ["memory"], "source": "Fix pass 1 audit"}
 {"text": "I don't wear the watch anymore", "categories": ["memory"], "source": "Fix pass 1 audit"}
+{"text": "more flexibility, less running", "categories": ["goal_program"], "source": "onboarding v3 follow-ups"}
+{"text": "why so much mobility?", "categories": ["goal_program"], "source": "onboarding v3 follow-ups"}
+{"text": "I want a surfer's physique", "categories": ["goal_program"], "source": "onboarding v3 follow-ups"}
+{"text": "can you add more core work and cut the intervals", "categories": ["goal_program"], "source": "onboarding v3 follow-ups", "held_out": true}
+{"text": "change up my plan a bit", "categories": ["goal_program"], "source": "onboarding v3 follow-ups"}
+{"text": "what should I eat before tomorrow's long run?", "categories": ["fueling_hydration"], "source": "onboarding v3 follow-ups"}
+{"text": "and what about Saturday?", "categories": ["fueling_hydration"], "source": "onboarding v3 follow-ups", "prior_turns": [["them", "what should I eat before tomorrow's long run?"], ["coach", "Toast with peanut butter about 90 minutes before."]]}
+{"text": "what's my long run this week?", "categories": ["goal_program"], "source": "onboarding v3 follow-ups"}
+{"text": "is that still right?", "categories": ["goal_program"], "source": "onboarding v3 follow-ups", "prior_turns": [["them", "what's my long run this week?"], ["coach", "Your long run is 6 mi on Sunday."]]}
+{"text": "my secret plan is a marathon", "categories": ["goal_program"], "source": "onboarding v3 follow-ups"}

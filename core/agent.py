@@ -19,14 +19,14 @@ import json
 import logging
 import re
 import time
-from datetime import date, time as clock_time, timedelta
+from datetime import date, datetime, time as clock_time, timedelta
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from connectors.health import Health
-from core import bedtime, changes, changesets, chat_sessions, citations, classifier, db, freshness, memory, models
+from core import bedtime, changes, changesets, chat_sessions, citations, classifier, context, db, freshness, memory, models
 from core import reply_rules, score, today_so_far, tone, units
 from core import skills as skill_files
 from core.config import CONSULT_TTL_MIN
@@ -276,9 +276,21 @@ def confirm_previous(state: AgentState, config) -> dict:
     return {"messages": [AIMessage(text)], "code_reply": True}
 
 
-def _conversation_before(messages: list) -> list[tuple[str, str]]:
-    """(role, text) of their messages and the coach's replies before their latest message."""
+def _quoted(config) -> "context.Quoted | None":
+    """The coach's message they replied to (Telegram's reply / swipe), from the run config."""
+    q = (config.get("configurable") or {}).get("quoted")
+    if not q or not q.get("text"):
+        return None
+    return context.Quoted(q["text"], datetime.fromisoformat(q["sent_at"]) if q.get("sent_at") else None,
+                          q.get("platform_id"))
+
+
+def _conversation_before(messages: list, earlier: list | None = None) -> list[tuple[str, str]]:
+    """(role, text) of their messages and the coach's replies before their latest message: this session's, after
+    the earlier sessions' within the window (core/context.py), the last few."""
     last_human = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+    messages = list(earlier or []) + messages
+    last_human += len(earlier or [])
     said = [("them" if isinstance(m, HumanMessage) else "coach", _text(m.content)) for m in messages[:last_human]
             if isinstance(m, HumanMessage) or (isinstance(m, AIMessage) and not m.tool_calls and _text(m.content))]
     return said[-RECENT_FOR_CLASSIFIER:]
@@ -352,8 +364,12 @@ def classify(state: AgentState, config) -> dict:
     change = changes.waiting(t.user, t.now)
     if change:
         notes.append(f"A yes/no answer is awaited to the coach's question: {changes.asked(change)!r}")
+    quoted = _quoted(config)
+    if quoted:                                     # a reply to one of the coach's messages: which one
+        notes.append(f"They are replying to the coach's message: {quoted.text[:300]!r}")
+    earlier = context.earlier(t.user.id, t.session_id, t.now, recent(state["messages"]))
     try:
-        route = classifier.classify(message, _conversation_before(state["messages"]), notes, t.user.id,
+        route = classifier.classify(message, _conversation_before(state["messages"], earlier), notes, t.user.id,
                                     skill_files.load())
     except Exception as e:
         log.warning("Classifying the message failed: %s", type(e).__name__)
@@ -457,7 +473,11 @@ def agent(state: AgentState, config) -> dict:
         tone_ = state["tone"]
         prompt += (f"\nTone: rude_today {tone_['rude_today']}, coach_mistake {str(tone_['coach_mistake']).lower()}, "
                    f"short_mode {str(tone_['short_mode']).lower()}.")
-    messages = [SystemMessage(prompt)] + recent(state["messages"])
+    prompt += "".join(f"\n{line}" for line in context.quoted_lines(t.user.id, _quoted(config), t.now))
+    thread = recent(state["messages"])
+    # The conversation from the messages table: earlier sessions within 24 h (capped), then this session's thread
+    # with its tool results (core/context.py, onboarding v3 follow-ups).
+    messages = [SystemMessage(prompt)] + context.earlier(t.user.id, t.session_id, t.now, thread) + thread
     started = time.perf_counter()
     model = make_model(override)
     forced = _forced_tool(state, tools)

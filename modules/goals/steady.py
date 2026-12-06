@@ -9,8 +9,9 @@ sessions. Focus: faster = one quicker run a week; longer = the long run grows up
 limit); stronger (or run + lift) = 2 lifts a week. Get stronger: lifts on their lift days, easy runs only if they want
 them.
 """
+from modules.goals import mix as mixes
 from programs import library
-from programs.schema import SessionRef, Template, Variant, Week
+from programs.schema import Discipline, SessionRef, SessionType, Template, Variant, Week
 
 NAME = "steady"
 WEEKS_AHEAD = 8
@@ -26,7 +27,7 @@ RUN_OFFSETS = {1: [0], 2: [0, -4], 3: [0, -5, -3], 4: [0, -5, -3, -1], 5: [0, -5
 NEAR_LONG = {-2, -1, -6}        # 2 days before the long day, or the day after (week offsets)
 LIFT_OFFSETS = {1: [-3], 2: [-5, -2], 3: [-5, -3, -1], 4: [-5, -4, -2, -1], 5: [-5, -4, -3, -2, -1]}
 TITLES = {"fit": "Staying fit", "both": "Runs and lifts", "strength": "Getting stronger",
-          "new": "Getting started"}
+          "new": "Getting started", "mix": "Your mix"}
 FOCUS_WORDS = {"consistent": "keep you consistent", "faster": "work on getting faster", "longer": "build your long run",
                "stronger": "build strength alongside your runs"}
 NEW_TARGET_KM = {2: 6.0, 3: 9.0, 4: 12.0, 5: 14.0, 6: 16.0, 7: 16.0}      # ours: where a new runner settles
@@ -50,6 +51,8 @@ def _runs(weekly_km: float, runs: int, long_km: float | None = None) -> list[tup
 def weeks_for(a: dict, history: dict) -> list[Week]:
     """The weeks from their answers and their recent runs (history: {"run": {"weekly", "longest_30d"}})."""
     persona = a.get("persona", "fit")
+    if persona == "mix":
+        return _mix_weeks(a, history)
     lifts = lifts_a_week(a)
     if persona == "strength":
         runs = 2 if a.get("easy_runs") in (True, "yes") else 0
@@ -62,6 +65,9 @@ def weeks_for(a: dict, history: dict) -> list[Week]:
         said = a.get("weekly_km")
         # They run 0 now ("Not yet"): where a new runner settles for their run days; nothing said: 24 km (15 mi).
         target = NEW_TARGET_KM[runs] if said is not None and float(said) == 0 else float(said or 0) or 24.0
+    told_week, told_long = float(a.get("told_weekly_km") or 0), float(a.get("told_long_km") or 0)
+    if runs and told_week:                 # what they told us: week 1 is never below it (onboarding v3 follow-ups)
+        target = max(target, told_week)
     mine = (history.get("run") or {})
     recent = max(mine.get("weekly", [])[-3:], default=0)
     if runs and not recent:
@@ -71,6 +77,8 @@ def weeks_for(a: dict, history: dict) -> list[Week]:
     cap = float(a.get("long_cap_km") or 0)
     out: list[Week] = []
     weekly, k = min(start, target) if target else 0, 0
+    runs = hybrid_runs(a, runs, lifts) or runs     # Hybrid: the runs left once the lift days are set aside; a
+    #                                               spare day gets one more easy run in the generator (`_refill`)
     while target and weekly < target - 1e-6 and len(out) < 12:          # build-up weeks to their target
         out.append(_week("build_up", weekly, runs, lifts, a, None))
         weekly = min(target, weekly * (1 + GROWTH))
@@ -84,10 +92,82 @@ def weeks_for(a: dict, history: dict) -> list[Week]:
             before = max((_long_of(w) for w in out[-4:]), default=0) or base_long
             long_km = min(cap, base_long * (1 + LONG_GROWTH) ** (n + 1), before * (1 + GROWTH)) \
                 if not light else None
-        out.append(_week("base", target * (LIGHTER if light else 1), runs, lifts, a,
-                         long_km if not light else None, lighter=light))
+        week_km = target * (LIGHTER if light else 1)
+        long_now = long_km if not light else None
+        if told_long and not light and told_long > (long_km or week_km * LONG_SHARE):
+            # their told long run, inside the week's distance (not on top of it): _week adds the long run's
+            # difference from its usual share, so the week is sized to total `week_km` (as race_weeks)
+            long_now = told_long
+            week_km = max(week_km - told_long, 0) / (1 - LONG_SHARE)
+        out.append(_week("base", week_km, runs, lifts, a, long_now, lighter=light))
         k += 1
     return out
+
+
+MIX_KM_PER_RUN = (4.0, 8.0)     # ours: a mix's run is about 2.5 mi, up to about 5 mi when they already run that much
+
+
+def _mix_weeks(a: dict, history: dict) -> list[Week]:
+    """A goal in their own words (modules/goals/mix.py): the mix's sessions a week from their days, placed by the
+    rules; runs grow from their level to the mix's share (1.2x a week, as every steady plan), then steady weeks with
+    a lighter one every 4th; the other blocks keep their minutes."""
+    m = a.get("mix") or mixes.curated("general_fitness")
+    days = int(a.get("days_per_week") or 3)
+    n_of = mixes.counts(m["weights"], days)
+    slots = mixes.place(n_of)
+    runs = n_of.get("run", 0)
+    recent = max((history.get("run") or {}).get("weekly", [])[-3:], default=0)
+    low, high = MIX_KM_PER_RUN
+    target = max(low * runs, min(recent, high * runs)) if runs else 0.0
+    weekly = min(target, max(recent, 4.8) * (1 + GROWTH)) if runs else 0.0
+    theirs = int(a.get("minutes_per_session") or 0)
+    minutes = mixes.config()["minutes"]
+
+    def week(phase, km, lighter=False):
+        sessions = []
+        amounts = _runs(km, runs) if runs and km else []
+        longs = [x for x in amounts if x[2] == "long"] or amounts[:1]
+        easies = [x for x in amounts if x not in longs]
+        for name, at in slots:
+            discipline, type_ = name.split(".")
+            if discipline == "run":
+                src = longs.pop(0) if type_ == "long" and longs else easies.pop(0) if easies else \
+                    longs.pop(0) if longs else None
+                if src:
+                    sessions.append(SessionRef(discipline="run", type="long" if type_ == "long" else "easy",
+                                               amount=src[1], at=at))
+                continue
+            kind = "strength" if discipline == "strength" else type_ if discipline == "mobility" else discipline
+            base = minutes.get(kind, 30)
+            sessions.append(SessionRef(discipline=discipline, type=type_, at=at,
+                                       amount=float(min(base, theirs) if theirs else base)))
+        return Week(phase=phase, lighter=lighter, sessions=sessions)
+    out = []
+    while runs and weekly < target - 1e-6 and len(out) < 12:
+        out.append(week("build_up", weekly))
+        weekly = min(target, weekly * (1 + GROWTH))
+    for n in range(WEEKS_AHEAD):
+        light = (n + 1) % LIGHTER_EVERY == 0
+        out.append(week("base", target * (LIGHTER if light else 1), lighter=light))
+    return out
+
+
+def mix_disciplines(base: Template) -> dict:
+    """The half-marathon template's disciplines + the blocks a mix uses: full-body strength, conditioning intervals,
+    mobility and flexibility, core and balance (config/goal_mixes.yaml). Easy blocks are recovery (no load)."""
+    d = {k: v.model_copy(deep=True) for k, v in base.disciplines.items()}
+    d["strength"].session_types["full"] = SessionType(label="full-body strength", plan_as="strength", intensity=3,
+                                                      default_min=40, movements=["deep_knee_bend", "spinal_load"])
+    d["conditioning"] = Discipline(measure="min", kinds=[], session_types={
+        "intervals": SessionType(label="conditioning intervals", plan_as="HIIT", intensity=4, hard=True,
+                                 default_min=25, movements=["jumping"])},
+        alternatives={"intervals": "mobility.core"})
+    d["mobility"] = Discipline(measure="min", kinds=[], session_types={
+        "mobility": SessionType(label="mobility and flexibility", plan_as="mobility", intensity=1, recovery=True,
+                                default_min=30),
+        "core": SessionType(label="core and balance", plan_as="mobility", intensity=2, recovery=True,
+                            default_min=25)})
+    return d
 
 
 def _long_of(week: Week) -> float:
@@ -132,9 +212,22 @@ def template(a: dict, history: dict | None = None) -> Template:
     variant = Variant(source="Steady weeks (ours, 2026-12-04): their own mileage, a lighter week every 4th",
                       unit="km", weeks=weeks_for(a, history or {}))
     placement = [r for r in base.placement if not r.variants]        # level-only rules (novice) don't apply here
-    return base.model_copy(deep=True, update={"name": NAME, "title": TITLES.get(persona, "Your plan"), "event": None,
-                                              "variants": {NAME: variant}, "shared": shared, "matches": [],
-                                              "placement": placement})
+    update = {"name": NAME, "title": TITLES.get(persona, "Your plan"), "event": None, "variants": {NAME: variant},
+              "shared": shared, "matches": [], "placement": placement}
+    if persona == "mix":                     # a goal in their own words: the mix's blocks, placed in its weeks
+        update["disciplines"] = mix_disciplines(base)
+        update["shared"] = shared.model_copy(update={"strength_per_week": {}})
+        update["title"] = (a.get("mix") or {}).get("title") or TITLES["mix"]
+    return base.model_copy(deep=True, update=update)
+
+
+def hybrid_runs(a: dict, runs: int, lifts: int) -> int | None:
+    """The runs a Hybrid week is sized for once its lift days are set aside (at most 6 training days, at least 3
+    runs, as the generator's MIN_RUN_DAYS): the week's distance is shared over those, so setting days aside for lifts
+    never shrinks it. None for every other plan."""
+    if a.get("persona") != "both" or not lifts:
+        return None
+    return max(min(runs, 3), min(6, runs + lifts) - lifts)
 
 
 def lifts_a_week(a: dict) -> int:
@@ -160,29 +253,40 @@ def lifts_wanted(a: dict) -> dict[str, int]:
 # is no run load). Both are a dated template with the race as its event, so the generator and validator check
 # them like any program (the weekly and long-run growth, the race week's taper, rest days, lift placement).
 FINISH_LONG_CAP_KM = 16.0      # ours: a long run of about 10 mi is enough to finish a half; past it, time does the rest
-FINISH_WEEK_KM = 32.0          # ours: about 20 mi a week carries a half finish; never below their own week
 RACE_WEEK_SHARE = 0.6          # ours: the race week's runs before race day, as a share of the week before (taper)
 CONDITIONING_MIN = 30          # ours: an easy bike, elliptical or mobility session, off their feet
 CONDITIONING_A_WEEK = 2
 SECOND_MIN = 20                # ours: a second short session beside an easy run, when their day and readiness allow
 
 
+MID_MAX_KM = 5.0               # ours: finish strong keeps midweek runs short (about 3 mi at most)
+RUN_WALK = {"run": 4, "walk": 1}  # ours: run-walk intervals for a newer runner keeping a close date (minutes)
+
+
 def race_weeks(a: dict, history: dict, weeks_left: int, race_km: float, conditioning: bool = False) -> list[Week]:
-    """`weeks_left` weeks ending in the race week: their runs grows from their level (1.2x a week, under the 25%
-    limit) toward a steady week whose long run builds up to FINISH_LONG_CAP_KM (within the long-run limit); the last
-    week holds the race and a few short easy runs."""
+    """`weeks_left` weeks ending in the race week. The long run grows first (1.2x a week, under the 25% limits)
+    toward FINISH_LONG_CAP_KM; midweek runs stay easy and short, added one at a time as the week's growth allows,
+    and grow (1.2x, up to MID_MAX_KM) only once the long run has reached its cap (onboarding v3 follow-ups,
+    2026-12-05: race-ready first). The last week holds the race and two short easy runs."""
     runs = max(2, min(int(a.get("days_per_week") or a.get("run_days") or 3), 5))
     mine = history.get("run") or {}
     weekly = max(max(mine.get("weekly", [])[-3:], default=0), 4.8)
     longest = max(mine.get("longest_30d") or 0, 1.6)
-    target = max(weekly, FINISH_WEEK_KM)
+    mid = min(MID_MAX_KM, max(MIN_RUN_KM, (weekly - longest) / max(runs - 1, 1)))
+    long_km = longest
     out: list[Week] = []
     for _ in range(max(weeks_left - 1, 0)):
-        weekly = min(target, weekly * (1 + GROWTH))
-        long_km = min(FINISH_LONG_CAP_KM, longest * (1 + GROWTH), weekly * 0.5)
-        longest = max(longest, long_km)
-        # _week adds the long run's difference from its usual share: sized so the week totals `weekly`
-        week = _week("build_up", (weekly - long_km) / (1 - LONG_SHARE), runs, 0, {"persona": "fit"}, long_km)
+        top = weekly * (1 + GROWTH)                        # this week's room (1.2x the week before)
+        capped = long_km >= FINISH_LONG_CAP_KM - 1e-6
+        long_km = min(FINISH_LONG_CAP_KM, long_km * (1 + GROWTH), top)
+        if capped:                                         # race-ready long run: now the midweek runs grow
+            mid = min(MID_MAX_KM, mid * (1 + GROWTH))
+        n = max(0, min(runs - 1, int((top - long_km) // mid + 1e-9)))
+        offsets = RUN_OFFSETS[n + 1][1:]
+        long_km = int(long_km * 10) / 10
+        week = Week(phase="build_up", sessions=[SessionRef(discipline="run", type="long", amount=long_km, at=0)] +
+                    [SessionRef(discipline="run", type="easy", amount=int(mid * 10) / 10, at=o) for o in offsets])
+        weekly = sum(s.amount or 0 for s in week.sessions)
         if conditioning:          # off their feet, optional: on free days, and a short second one beside an easy run
             used = {s.at for s in week.sessions}
             free = [o for o in (-6, -4, -2, -1, -3, -5) if o not in used][:CONDITIONING_A_WEEK]
@@ -193,13 +297,21 @@ def race_weeks(a: dict, history: dict, weeks_left: int, race_km: float, conditio
                 week.sessions.append(SessionRef(discipline="cross", type="cross", amount=float(SECOND_MIN), at=easy,
                                                 optional=True))
         out.append(week)
-    last = out[-1] if out else _week("build_up", weekly, runs, 0, {"persona": "fit"}, None)
-    before = sum(s.amount or 0 for s in last.sessions if s.discipline == "run")
-    easy = round(before * RACE_WEEK_SHARE / 2, 1)
+    before = sum(s.amount or 0 for s in out[-1].sessions if s.discipline == "run") if out else weekly
+    easy = round(max(before * RACE_WEEK_SHARE / 2, 1.0), 1)
     race = Week(phase="taper", sessions=[SessionRef(discipline="run", type="short", amount=easy, at=-5),
                                          SessionRef(discipline="run", type="short", amount=easy, at=-3),
                                          SessionRef(discipline="run", type="race", amount=race_km, at=0)])
     return out + [race]
+
+
+def run_walk_for(weekly_mi: float, no_runs: bool) -> dict | None:
+    """Run-walk intervals for a newer runner keeping a close date (no runs recorded, or under about 10 mi a week),
+    else None."""
+    return dict(RUN_WALK) if no_runs or weekly_mi < NEWER_MI else None
+
+
+NEWER_MI = 10                   # ours: under about 10 mi a week counts as a newer runner
 
 
 def race_template(a: dict, history: dict, weeks_left: int, conditioning: bool = False) -> Template:

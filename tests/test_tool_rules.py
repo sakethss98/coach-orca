@@ -69,7 +69,7 @@ def test_read_tools_never_write_the_database(user, empty_calendar, patch_oura):
     args = {"get_today": {"include_health": True}, "get_score": {"day": None}, "day_summary": {"day_text": "today"},
             "list_food": {"day": "today"}, "explain_plan": {}, "workouts": {"days_back": 7},
             "health_range": {"days_back": 7}, "food_totals": {"days_back": 7}, "training_load": {},
-            "list_memory": {}, "goal_today": {}, "goal_status": {}, "direction_check": {}, "refresh_health": {}}
+            "list_memory": {}, "mix_why": {}, "goal_today": {}, "goal_status": {}, "direction_check": {}, "refresh_health": {}}
     before = [dict(r) for r in snapshot()["food_log"]]
     for t in agent.all_tools():
         if t.metadata["access"] != "read" or t.name not in args:
@@ -320,7 +320,7 @@ def test_a_person_with_no_wearable_gets_the_connect_line_not_an_empty_result(coa
 READ_ARGS = {"session_details": {"day_text": None, "session": None}, "plan_ahead": {"scope": "next_days"}, "get_today": {"include_health": True}, "get_score": {"day": None}, "day_summary": {"day_text": "today"},
              "list_food": {"day": "today"}, "explain_plan": {}, "workouts": {"days_back": 7},
              "health_range": {"days_back": 7}, "food_totals": {"days_back": 7}, "training_load": {},
-             "list_memory": {}, "goal_today": {}, "goal_status": {}, "direction_check": {}, "refresh_health": {},
+             "list_memory": {}, "mix_why": {}, "goal_today": {}, "goal_status": {}, "direction_check": {}, "refresh_health": {},
              "suggest_meal": {"meal": "dinner", "ingredients": None, "constraints": None},
              "fueling_plan": {"day_text": "Saturday", "minutes": 75}, "food_source": {"entry_id": 1, "food": None}}
 

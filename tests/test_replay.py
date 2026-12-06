@@ -142,7 +142,8 @@ def test_8_expired_checkin_gets_one_line_after_the_answer(coach, user, chat_mode
         call("get_today", include_health=False), say("About 2218 kcal and 126 g protein left today.")])
     assert reply == f"About 2218 kcal and 126 g protein left today.\n{EXPIRED_CHECKIN}"
     assert db.pending_plan(1) is None                                    # the old question is dropped
-    assert humans_seen(chat_model) == ["what's left to eat today"]       # new session: no old history
+    # a new session, within 24 h: the earlier session is seen as history (core/context.py), the new message last
+    assert humans_seen(chat_model) == ["want to work out now", "what's left to eat today"]
     assert_rules(reply)
 
 
@@ -170,7 +171,7 @@ def test_9_remember_list_forget(coach, user, chat_model):
 
     known = chat.send("what do you know about me", 9, 30, [
         say("You're vegetarian and eat eggs, and you prefer Indian food.")])
-    assert humans_seen(chat_model) == ["what do you know about me"]      # new session
+    assert humans_seen(chat_model) == ["remember I eat eggs", "what do you know about me"]   # new session, 24 h window
     assert "I eat eggs" in system_seen(chat_model)                       # saved memory is in every turn
     assert_rules(known)
 
@@ -2371,9 +2372,16 @@ COVERAGE = {
     "FP1-23": ("test_a_late_start_skips_the_morning_question_and_sends_the_plan", None),
     "FP1-24": ("test_a_short_week_moves_a_saved_plan_to_the_bottom_of_the_range_and_says_so_once", None),
     "FP1-25": ("test_a_date_too_soon_gets_checked_options_and_a_pick_never_a_dead_end", None),
-    "FP1-26": ("test_im_not_new_redoes_the_review_and_says_what_changed", None),
+    "FP1-26": ("test_im_not_new_sets_the_floor_and_says_got_it", None),
     "FP1-27": ("test_the_models_words_are_kept_only_with_codes_numbers", "test_live_the_review_keeps_codes_numbers"),
     "FP1-28": ("test_targets_use_the_deficit_and_2_g_per_kg_never_under_bmr", None),
+    "FP1-29": ("test_hybrid_spare_days_go_back_to_runs_and_the_review_counts_the_plan", None),
+    "FP1-30": ("test_finish_strong_grows_the_long_run_before_the_weekly_miles", None),
+    "FP1-31": ("test_time_to_the_race_is_one_count_and_says_a_short_first_week", None),
+    "FP1-32": ("test_learn_to_surf_gets_the_surf_mix_not_a_running_plan", None),
+    "FP1-33": ("test_more_flexibility_less_running_rebuilds_the_days_with_undo",
+               "test_live_fp1_33_their_words_steer_the_mix"),
+    "FP1-34": ("test_a_two_hour_gap_keeps_the_topic", "test_live_fp1_34_a_two_hour_gap_keeps_the_topic"),
     "FP1-18": ("test_rude_out_of_nowhere", "test_live_fp1_18_rude_gets_a_calm_boundary_and_no_offer_to_stop"),
 }
 
@@ -2388,15 +2396,17 @@ def test_every_scenario_in_the_doc_has_a_scripted_and_a_live_test():
     code_only_fp1 = set(re.findall(r"^- \*\*(FP1-\d+[a-z]?)\*\* ★ \(code only\)", text, re.M))
     assert sorted(ids) == sorted(COVERAGE), set(ids) ^ set(COVERAGE)
     code_only = set(re.findall(r"^- \*\*(E-\d+[a-z]?)\*\* \(code only\)", text, re.M)) | code_only_fp1
-    from tests import (test_commands, test_fat_loss, test_finish_scenarios, test_fix_pass_1, test_food_scenarios,
-                       test_freshness, test_generator, test_goal_scenarios, test_onboarding, test_onboarding_review,
-                       test_onboarding_v3, test_plan_sweep, test_program_validate, test_range_adapt, test_tone,
-                       test_tool_rules, test_voice)
+    from tests import (test_chat_context, test_commands, test_fat_loss, test_finish_scenarios, test_fix_pass_1,
+                       test_food_scenarios, test_freshness, test_generator, test_goal_mixes, test_goal_scenarios,
+                       test_onboarding, test_onboarding_followups, test_onboarding_review, test_onboarding_v3,
+                       test_plan_sweep, test_program_validate, test_range_adapt, test_tone, test_tool_rules,
+                       test_voice)
     tests = {**vars(test_generator), **vars(test_program_validate), **vars(test_goal_scenarios),
              **vars(test_food_scenarios), **vars(test_finish_scenarios), **vars(test_tool_rules), **vars(test_voice),
              **vars(test_fix_pass_1), **vars(test_commands), **vars(test_freshness), **vars(test_onboarding),
              **vars(test_tone), **vars(test_onboarding_v3), **vars(test_onboarding_review), **vars(test_fat_loss),
-             **vars(test_range_adapt), **vars(test_plan_sweep), **globals()}
+             **vars(test_range_adapt), **vars(test_plan_sweep), **vars(test_onboarding_followups),
+             **vars(test_goal_mixes), **vars(test_chat_context), **globals()}
     for scenario, (scripted, live_name) in COVERAGE.items():
         assert scripted in tests and "live_llm" not in _marks(tests[scripted]), scenario
         if scenario in code_only:                   # an engine test: no model involved, so no live run

@@ -169,7 +169,9 @@ def _off_days(t: Template, week: _Week) -> list[str]:
     return moved
 
 
-def _drop_to_days(t: Template, week: _Week, max_days: int) -> list[str]:
+def _drop_to_days(t: Template, week: _Week, max_days: int, kept: list | None = None) -> list[str]:
+    """Days go until the week has at most `max_days` training days; `kept` collects (day, sessions) dropped, so a
+    hybrid week can give a spare day back to its run (`_refill`)."""
     dropped = []
     order = t.shared.drop_order + [f"{_ref(n)[0]}" for n in t.shared.strength_types]
     for name in order:
@@ -180,6 +182,8 @@ def _drop_to_days(t: Template, week: _Week, max_days: int) -> list[str]:
             if len(week.days[day]) == 1 and _matches(week.days[day][0], name):
                 dropped.append(f"week {week.n} {day:%a %b %-d}: {week.days[day][0]['discipline']}."
                                f"{week.days[day][0]['type']} (fewer days a week)")
+                if kept is not None:
+                    kept.append((day, week.days[day]))
                 week.days[day] = []
     # Still too many days (the drop order ran out): the shortest days that aren't the long one or the event go.
     while week.training_days() > max_days:
@@ -191,6 +195,8 @@ def _drop_to_days(t: Template, week: _Week, max_days: int) -> list[str]:
                                            week.days[d][0]["discipline"]), d.weekday() >= 5))
         dropped.append(f"week {week.n} {day:%a %b %-d}: " + ", ".join(f"{x['discipline']}.{x['type']}"
                                                                      for x in week.days[day]) + " (fewer days a week)")
+        if kept is not None:
+            kept.append((day, week.days[day]))
         week.days[day] = []
     return dropped
 
@@ -379,6 +385,111 @@ def _smooth_growth(t: Template, weeks: list, profile: Profile) -> list[str]:
     return trimmed
 
 
+def _rest_needed(t: Template) -> int:
+    return max(t.shared.min_rest_days, 1)
+
+
+def _refill(t: Template, weeks: list, max_days: int, profile: Profile) -> list[str]:
+    """A hybrid week's spare days go back to runs (onboarding v3 follow-ups, 2026-12-05): days were set aside for
+    lifts, and a lift that didn't stay (time, the lift-count limit) left its day empty, or the runs were sized for
+    fewer days. Every day they gave us is a training day: each empty day gets back the run it held (the easiest
+    first), else one more easy run like the week's shortest, while the week keeps its rest days and the template's
+    rules about the long day, and only while the week's run load stays within the growth limit over the 3 weeks
+    before (a run that would break it leaves the day off: `week.kept_off`)."""
+    from programs.validate import safety
+    growth, back_n = safety()["weekly_growth_max"], safety()["growth_lookback_weeks"]
+    loads = list((profile.history.get("run") or {}).get("weekly", []))
+    added = []
+
+    def load(week):
+        return sum(x.get("amount") or 0 for xs in week.days.values() for x in xs if x["discipline"] == "run"
+                   and not (st := t.session_type(x["discipline"], x["type"])).recovery and not st.event)
+    for week in weeks:
+        room = min(max_days, 7 - _rest_needed(t)) - week.training_days()
+        base = max(loads[-back_n:], default=0)
+        limit = base * (1 + growth) - 0.05 if base > 0 else None
+
+        def fits(xs):
+            more = sum(x.get("amount") or 0 for x in xs if x["discipline"] == "run")
+            return limit is None or load(week) + more <= limit
+        if room <= 0 or "run" not in t.disciplines:
+            loads.append(load(week))
+            continue
+        back = sorted(((d, xs) for d, xs in getattr(week, "set_aside", []) if xs and not week.days.get(d)
+                       and d.weekday() not in week.rest_days and any(x["discipline"] == "run" for x in xs)),
+                      key=lambda dx: (max(x["intensity"] for x in dx[1]), sum(x.get("amount") or 0 for x in dx[1])))
+        for day, xs in back:
+            if room <= 0:
+                break
+            if not fits(xs):
+                week.kept_off = True
+                continue
+            week.days[day] = [dict(x) for x in xs]
+            room -= 1
+            added.append(f"week {week.n} {day:%a %b %-d}: " + ", ".join(f"{x['discipline']}.{x['type']}" for x in xs)
+                         + " back on a spare day")
+        easy = sorted((x for d in week.window() if d != week.anchor for x in week.days.get(d, [])
+                       if t.disciplines[x["discipline"]].measure == "km" and x.get("amount")
+                       and not (st := t.session_type(x["discipline"], x["type"])).long and not st.event
+                       and not st.hard and not st.recovery and not x.get("optional")), key=lambda x: x["amount"])
+        if not easy:
+            loads.append(load(week))
+            continue
+        for day in sorted(week.window(), key=lambda d: (d.weekday() >= 5, d)):
+            if room <= 0:
+                break
+            if week.days.get(day) or day == week.anchor or day.weekday() in week.rest_days or \
+                    not _run_day_ok(week, day):
+                continue
+            if not fits([easy[0]]):
+                week.kept_off = True
+                break
+            week.days[day] = [{k: v for k, v in easy[0].items() if k != "capped_from"}]
+            room -= 1
+            added.append(f"week {week.n} {day:%a %b %-d}: {easy[0]['discipline']}.{easy[0]['type']} on a spare day")
+        loads.append(load(week))
+    return added
+
+
+def _run_day_ok(week: _Week, day: date) -> bool:
+    """May an easy run go on this free day? The template's rules about the long day: a rest day before it, and a
+    light day after the last one."""
+    for r in _rule(week, "rest_before_long"):
+        if week.anchor - timedelta(days=r.days) <= day < week.anchor:
+            return False
+    for r in _rule(week, "light_after_long"):
+        if week.previous and week.previous < day <= week.previous + timedelta(days=r.days) and \
+                not any(_matches({"discipline": "run", "type": "easy"}, n) for n in r.allow):
+            return False
+    return True
+
+
+def _spare(t: Template, weeks: list, max_days: int) -> list[dict]:
+    """Weeks with fewer training days than they gave us: {"week", "free", "why"} (short: the week's distance holds
+    fewer runs; growth: a run there broke a check)."""
+    out = []
+    for week in weeks:
+        free = min(max_days, 7 - _rest_needed(t)) - week.training_days()
+        if free > 0:
+            out.append({"week": week.n, "free": free, "why": "growth" if getattr(week, "kept_off", False) else
+                        "short"})
+    return out
+
+
+def built_plain(plan: dict, weeks: list) -> list:
+    """The weeks of a plan's days (for `_spare` on a plan built again): day counts per plan week."""
+    class _W:
+        def __init__(self, n, days):
+            self.n, self.days = n, days
+
+        def training_days(self):
+            return sum(1 for xs in self.days.values() if xs)
+    by = {}
+    for d in plan["days"]:
+        by.setdefault(d["week"], {})[d["date"]] = d["sessions"]
+    return [_W(n, by.get(n, {})) for n in sorted(by)]
+
+
 MIN_SESSION_MIN = 30          # ours: a lift trimmed for growth stays at least 30 min; fewer, longer lifts first
 
 
@@ -443,7 +554,7 @@ def _cap_to_time(t: Template, profile: Profile, week: _Week) -> list[str]:
 def generate(t: Template, variant: str, profile: Profile, start: date, event: date | None = None,
              entry_week: int = 1, extra_weeks: int = 0, strength_per_week: dict[str, int] | None = None,
              skip_weeks: tuple[int, ...] = (), max_days: dict[str, int] | None = None,
-             build_up: list[float] | tuple = (), recovery: list[float] | tuple = ()) -> dict:
+             build_up: list[float] | tuple = (), recovery: list[float] | tuple = (), refill: bool = True) -> dict:
     """{"days": [{"date", "week" (the plan's week), "tweek" (the template's week), "phase", "anchor", "sessions"}],
     "changes": [what code changed and why], "strength_short": [{week, phase, wanted, placed, time}] for weeks
     with fewer strength sessions than asked (time = {needed_min, limit_min} when a lift didn't fit their time),
@@ -485,7 +596,8 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
         wanted = 0 if w.phase == RECOVERY else per_phase.get("base" if w.phase == BUILD_UP else w.phase, 0)
         # Hybrid (lifts asked for): days set aside for them, keeping at least MIN_RUN_DAYS for the template.
         reserve = min(wanted, max(0, max_days - MIN_RUN_DAYS)) if hybrid else 0
-        changes += _drop_to_days(t, week, max_days - reserve)
+        week.set_aside = []
+        changes += _drop_to_days(t, week, max_days - reserve, week.set_aside if reserve else None)
         changes += _cap_to_time(t, profile, week)
         for discipline, most in (discipline_days or {}).items():
             changes += _cap_days(t, week, discipline, most)
@@ -506,6 +618,9 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
                 week.days.setdefault(day, []).append(x)
     changes += _steady_lifts(t, built)
     changes += _taper_lifts(t, built, race_day)
+    refilled = _refill(t, built, max_days, profile) if hybrid and refill else []
+    if refilled:
+        changes += refilled + _smooth_growth(t, built, profile)
     for week in built:
         placed = sum(1 for xs in week.days.values() for x in xs
                      if any(_matches(x, n) for n in t.shared.strength_types))
@@ -523,5 +638,11 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
         week = week_of.get(day) or next(w for w in built if w.anchor >= day)
         days.append({"date": day, "week": week.n, "tweek": week.tweek, "phase": week.phase,
                      "anchor": day == week.anchor, "sessions": list(week.days.get(day, [])) if day in week_of else []})
-    return {"days": days, "changes": changes, "strength_short": short,
-            "errors": validate_plan(days, profile, t, variant)}
+    errors = validate_plan(days, profile, t, variant)
+    if errors and refilled:            # a spare day's run broke a check: those days stay off, said in one line
+        plain = generate(t, variant, profile, start, event, entry_week, extra_weeks, strength_per_week, skip_weeks,
+                         discipline_days, build_up, recovery, refill=False)
+        plain["spare_off"] = [{**x, "why": "growth"} for x in _spare(t, built_plain(plain, built), max_days)]
+        return plain
+    return {"days": days, "changes": changes, "strength_short": short, "errors": errors,
+            "spare_off": _spare(t, built, max_days) if hybrid else []}

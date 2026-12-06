@@ -19,6 +19,9 @@ SPLIT_WORDS = {"push": "push", "pull": "pull", "legs": "legs", "upper": "upper b
                "full_body": "full body"}
 
 
+ROUTINES = {"mobility": "mobility", "core": "core", "intervals": "conditioning"}
+
+
 def split_for(kind: str, lifts_per_week: int, index: int) -> str:
     """The template's lift (lower / upper) as a split: one lift a week = full body; two = lower and upper; three or
     more = legs, push, pull in turn (index: the lift's place in its week)."""
@@ -30,24 +33,37 @@ def split_for(kind: str, lifts_per_week: int, index: int) -> str:
 
 
 def session_content(t: Template, x: dict, day: date, profile, equipment: str | None,
-                    lifts_per_week: int = 2, index: int = 0, goal: str | None = None) -> dict:
+                    lifts_per_week: int = 2, index: int = 0, goal: str | None = None,
+                    run_walk: dict | None = None) -> dict:
     """The stored content of one session: {"kind": run | strength | other, "type", "minutes", "effort",
     "split", "exercises"}."""
     st = t.session_type(x["discipline"], x["type"])
     minutes = minutes_of(x, t, profile)
     if x["discipline"] == "strength":
-        split = split_for(x["type"], lifts_per_week, index)
+        split = "full_body" if x["type"] == "full" else split_for(x["type"], lifts_per_week, index)
         return {"kind": "strength", "type": f"{SPLIT_WORDS[split]} strength", "split": split,
                 "minutes": round(x.get("amount") or st.default_min or 40),
                 "exercises": exercises.strength(split, day, equipment, goal=goal)}
     if t.disciplines[x["discipline"]].measure == "km":
-        return {"kind": "run", "type": st.label, "minutes": round(minutes) if minutes else None,
-                "effort": EFFORT.get(x["type"], "easy")}
+        effort = EFFORT.get(x["type"], "easy")
+        if run_walk and not st.event:            # the plan's run-walk intervals, on every run (finish strong)
+            effort += f", {run_walk_words(run_walk)}"
+        return {"kind": "run", "type": st.label, "minutes": round(minutes) if minutes else None, "effort": effort}
+    routine = ROUTINES.get(x["type"]) if x["discipline"] in ("mobility", "conditioning") else None
+    if routine:                       # a mix's mobility, core or conditioning session: its movements from the library
+        return {"kind": "routine", "type": st.label, "minutes": round(x.get("amount") or minutes or 30),
+                "exercises": exercises.routine(routine, day, equipment)}
     return {"kind": "other", "type": st.label, "minutes": round(x.get("amount") or minutes or 30),
             "effort": EFFORT.get(x["type"], "easy")}
 
 
-def fill(t: Template, days: list[dict], profile, equipment: str | None, goal: str | None = None) -> list[dict]:
+def run_walk_words(rw: dict) -> str:
+    """"run 4 min, walk 1 min, repeated": the intervals a run-walk plan uses."""
+    return f"run {rw['run']} min, walk {rw['walk']} min, repeated"
+
+
+def fill(t: Template, days: list[dict], profile, equipment: str | None, goal: str | None = None,
+         run_walk: dict | None = None) -> list[dict]:
     """Every planned session without content gets it (content already stored stays as it is)."""
     weeks: dict[int, list] = {}
     for d in days:
@@ -60,13 +76,13 @@ def fill(t: Template, days: list[dict], profile, equipment: str | None, goal: st
                 continue
             lifts = weeks.get(d["week"], [])
             index = next((i for i, y in enumerate(lifts) if y is x), 0)
-            x["content"] = session_content(t, x, d["date"], profile, equipment, len(lifts), index, goal)
+            x["content"] = session_content(t, x, d["date"], profile, equipment, len(lifts), index, goal, run_walk)
     return days
 
 
 def text(c: dict) -> str:
     """The session as they read it: a run in one line; strength as its split and a monospace table."""
-    if c["kind"] == "strength":
+    if c["kind"] in ("strength", "routine"):
         rows = [(e["name"], e["dose"]) for e in c["exercises"]]
         return f"{c['type'].capitalize()}, about {c['minutes']} min:\n" + exercises.table(rows, ("Exercise", "Sets"))
     minutes = f", {c['minutes']} min" if c.get("minutes") else ""

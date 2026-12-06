@@ -30,8 +30,9 @@ log = logging.getLogger("oura-coach")
 class Channel(Protocol):
     name: str
 
-    async def send(self, address: str, text: str, buttons: list[Button] | None = None) -> None:
-        """Send one message (the coach's reply, a message it starts, or an admin alert)."""
+    async def send(self, address: str, text: str, buttons: list[Button] | None = None) -> str | None:
+        """Send one message (the coach's reply, a message it starts, or an admin alert); returns the platform's id
+        of it when the platform gives one."""
 
     # Optional, for button presses (channels without them just send): `edit` replaces the pressed message's text and
     # buttons in place; `clear` takes the buttons off it so it can't be pressed twice.
@@ -54,6 +55,7 @@ class Inbound:
     audio: Audio | None = None
     first_name: str | None = None
     pressed_on: object = None   # a button press: the platform's handle on the message it was on (edit / clear)
+    reply_to: object = None     # core.context.Quoted: the coach's message they replied to (its text and sent time)
 
 
 def command_of(text: str | None) -> str | None:
@@ -103,6 +105,9 @@ async def _reply_for(coach, inbound: Inbound, user, status) -> str | Reply | Non
             del audio                         # the audio is never kept (core/voice.py)
     if inbound.text:
         log.info("message received (%d chars, user %d)", len(inbound.text), user.id)
+        if inbound.reply_to is not None:
+            return await asyncio.to_thread(coach.handle_text, user, inbound.text, inbound.sent_at, "text",
+                                           inbound.reply_to)
         return await asyncio.to_thread(coach.handle_text, user, inbound.text, inbound.sent_at)
     log.info("a message with no text or voice (user %d)", user.id)
     return NON_TEXT                           # a photo, a sticker, a file: say what works
@@ -139,7 +144,9 @@ async def receive(coach, channel: Channel, inbound: Inbound, status=None) -> str
         else:
             if inbound.pressed_on is not None and hasattr(channel, "clear"):
                 await channel.clear(inbound)                                   # no pressing it twice
-            await channel.send(inbound.address, text, buttons_of(reply) or None)
+            sent_id = await channel.send(inbound.address, text, buttons_of(reply) or None)
+            if isinstance(sent_id, str):               # its id on its messages row: a reply quoting it is known
+                await asyncio.to_thread(db.set_platform_id, user.id, sent_id)
     except Exception as error:
         log.error("sending a reply failed: %s", type(error).__name__)
         await asyncio.to_thread(alerts.exception, error, f"sending a {inbound.channel} reply")

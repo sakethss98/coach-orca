@@ -160,7 +160,8 @@ def _save(goal: dict, days: list[dict]) -> None:
     t = template_of(goal)
     their = answers(goal)
     p = profiles.build(t, their, {}, days[0]["date"] if days else date.today(), [])
-    db.save_program_days(goal["id"], content.fill(t, days, p, their.get("equipment"), their.get("strength_goal")))
+    db.save_program_days(goal["id"], content.fill(t, days, p, their.get("equipment"), their.get("strength_goal"),
+                                                  their.get("run_walk")))
 
 
 def _start(day: date) -> date:

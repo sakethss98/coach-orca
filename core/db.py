@@ -152,7 +152,8 @@ CREATE TABLE IF NOT EXISTS messages (
     ts               TEXT NOT NULL,
     role             TEXT NOT NULL,      -- user / assistant
     text             TEXT NOT NULL,      -- a voice note is kept as its transcript (the audio never is)
-    source           TEXT                -- voice for a transcribed voice note, else NULL (typed)
+    source           TEXT,               -- voice for a transcribed voice note, else NULL (typed)
+    platform_id      TEXT                -- the chat app's id of a message the coach sent (a reply to it quotes it)
 );
 
 CREATE TABLE IF NOT EXISTS oura_cache (
@@ -793,7 +794,7 @@ def _m4_migrate(conn, steps: list[str]) -> None:
 SETTINGS_M5_COLUMNS = {"ask_before_changes": "INTEGER NOT NULL DEFAULT 1", "wearable": "TEXT", "ical_url_enc": "TEXT"}
 # Part B columns: (table, column, type)
 # Fix pass 1 adds the cache token columns of runs (Responses API usage).
-M5_COLUMNS = [("messages", "source", "TEXT"), ("runs", "audio_seconds", "REAL"),
+M5_COLUMNS = [("messages", "source", "TEXT"), ("messages", "platform_id", "TEXT"), ("runs", "audio_seconds", "REAL"),
               ("runs", "cached_input_tokens", "INTEGER"), ("runs", "cache_write_tokens", "INTEGER")]
 
 
@@ -1890,6 +1891,44 @@ def previous_session_last_message(user_id: int, chat_session_id: int) -> dict | 
             "WHERE user_id = ? AND id < ?) ORDER BY ts DESC, id DESC LIMIT 1",
             (user_id, user_id, chat_session_id)).fetchone()
     return dict(row) if row else None
+
+
+def messages_since(user_id: int, since: datetime, before_session: int | None = None, scan: int = 500) -> list[dict]:
+    """Their messages (both ways) from `since` on, oldest first; only chat sessions before `before_session` when
+    given (the current one is the agent's own thread). One person's rows only. Times are compared as times (rows
+    may carry different UTC offsets), over their newest `scan` rows."""
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM messages WHERE user_id = ? AND (? IS NULL OR chat_session_id < ?) "
+                            "ORDER BY id DESC LIMIT ?", (user_id, before_session, before_session, scan)).fetchall()
+    found = [dict(r) for r in rows if datetime.fromisoformat(r["ts"]) >= since]
+    return sorted(found, key=lambda r: (datetime.fromisoformat(r["ts"]), r["id"]))
+
+
+def set_platform_id(user_id: int, platform_id: str, text: str | None = None) -> None:
+    """The chat app's id of the coach's message just sent: on its newest row without one (that text, when given)."""
+    with connect() as conn:
+        row = conn.execute("SELECT id FROM messages WHERE user_id = ? AND role = 'assistant' AND platform_id IS NULL "
+                           "AND (? IS NULL OR text = ?) ORDER BY id DESC LIMIT 1", (user_id, text, text)).fetchone()
+        if row:
+            conn.execute("UPDATE messages SET platform_id = ? WHERE id = ?", (str(platform_id), row["id"]))
+
+
+def message_by_platform_id(user_id: int, platform_id: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM messages WHERE user_id = ? AND platform_id = ? ORDER BY id DESC LIMIT 1",
+                           (user_id, str(platform_id))).fetchone()
+    return dict(row) if row else None
+
+
+def messages_around(user_id: int, message_id: int) -> list[dict]:
+    """The message before it, it, and the one after (theirs or the coach's), oldest first. One person's rows only."""
+    with connect() as conn:
+        before = conn.execute("SELECT * FROM messages WHERE user_id = ? AND id < ? ORDER BY id DESC LIMIT 1",
+                              (user_id, message_id)).fetchone()
+        it = conn.execute("SELECT * FROM messages WHERE user_id = ? AND id = ?", (user_id, message_id)).fetchone()
+        after = conn.execute("SELECT * FROM messages WHERE user_id = ? AND id > ? ORDER BY id LIMIT 1",
+                             (user_id, message_id)).fetchone()
+    return [dict(r) for r in (before, it, after) if r]
 
 
 def session_messages(chat_session_id: int, limit: int | None = None) -> list[dict]:

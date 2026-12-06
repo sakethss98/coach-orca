@@ -490,6 +490,9 @@ def undo_plan_change(config: RunnableConfig) -> tuple[str, dict]:
     before = [dict(d, date=date.fromisoformat(d["date"])) for d in json.loads(snap["days_json"])]
     kept = [d for d in now_days if d["date"] <= t.day] + [d for d in before if d["date"] > t.day]
     db.save_program_days(goal["id"], kept)
+    undo_mix = service.answers(goal).get("mix_undo")
+    if undo_mix and undo_mix.get("at") == snap["created_at"] and service.answers(goal).get("mix"):
+        db.set_goal_answer(goal["id"], "mix", {**service.answers(goal)["mix"], "weights": undo_mix["weights"]}, "user")
     db.clear_plan_undo(t.user.id)
     return _sent({"undone": True}, f"Undone: your plan is back as it was.\n"
                                    f"{plan_view.view(users.get(t.user.id), t.now, 3, t.use_fixtures)}")
@@ -769,7 +772,7 @@ def _content_of(goal, template, days, x, on):
              for y in d["sessions"] if y["discipline"] == "strength"]
     return content.session_content(template, x, on, p, service.answers(goal).get("equipment"), len(lifts),
                                    next((i for i, y in enumerate(lifts) if y is x), 0),
-                                   service.answers(goal).get("strength_goal"))
+                                   service.answers(goal).get("strength_goal"), service.answers(goal).get("run_walk"))
 
 
 @access(READ)
@@ -842,9 +845,69 @@ def set_rest_days(days: list[Weekday], config: RunnableConfig) -> tuple[str, dic
                                                      f"around them.")
 
 
+def _latest_words(messages: list) -> str:
+    """Their latest message, as they wrote it."""
+    return next((str(m.content) for m in reversed(messages or []) if isinstance(m, HumanMessage)), "")
+
+
+@access(WRITE)
+@tool(response_format="content_and_artifact")
+def adjust_mix(messages: Messages, config: RunnableConfig) -> tuple[str, dict]:
+    """Their own words steering the mix of their plan ("more flexibility", "fewer runs", "I want a surfer's
+    physique"): code reads more or less of which block from their message and moves each one step, within its
+    limits; the coming days are rebuilt through the safety checks and the next 3 days are shown with [Undo]. Only
+    when they ask for it; never offered unprompted."""
+    from core import plan_view, users
+    from modules.goals import mix as mixes
+    t = turn(config)
+    found = service.active(t.user)
+    if not found:
+        return _no_plan()
+    goal, _, days = found
+    current = service.answers(goal).get("mix")
+    if not current:
+        return as_json({"changed": False, "reason": "their plan isn't a mix of blocks"}), {}
+    moves = mixes.read_steer(_latest_words(messages))
+    if not moves:
+        return as_json({"changed": False, "could_not_read": "which block to have more or less of"}), {}
+    week_days = int(service.answers(goal).get("days_per_week") or 3)
+    weights, done = mixes.steer(current["weights"], moves, week_days)
+    if not done:
+        return _sent({"changed": False}, "That's already as far as your plan goes that way, so nothing changed.")
+    before = [dict(d, date=d["date"].isoformat()) for d in days]
+    db.set_goal_answer(goal["id"], "mix", {**current, "weights": weights}, "user")
+    problem = service.replan_future(users.get(t.user.id), db.get_goal(goal["id"]), t.day, t.now, t.use_fixtures,
+                                    "mix: " + ", ".join(f"{'more' if s > 0 else 'less'} {n}" for n, s in done))
+    if problem:
+        db.set_goal_answer(goal["id"], "mix", current, "user")
+        return _sent({"changed": False}, f"I can't make that change: {problem}. Nothing changed.")
+    db.set_plan_undo(t.user.id, goal["id"], before, t.now)
+    db.set_goal_answer(goal["id"], "mix_undo", {"weights": current["weights"], "at": t.now.isoformat(timespec="seconds")}, "code")
+    said = " and ".join(f"{'more' if s > 0 else 'less'} {mixes.blocks()[n]['label']}" for n, s in done)
+    said += f". Your week: {mixes.describe(weights, week_days)}"
+    text = f"Done: {said}.\n{plan_view.view(users.get(t.user.id), t.now, 3, t.use_fixtures)}"
+    return as_json({"changed": True, **SENT}), {"verbatim": text, "buttons": UNDO_BUTTON}
+
+
+@access(READ)
+@tool(response_format="content_and_artifact")
+def mix_why(config: RunnableConfig) -> tuple[str, dict]:
+    """Why their plan has the mix it has ("why so much mobility?", "why no runs?"): the stored reason and its
+    source (or that it's a starting mix from their goal), and their week in blocks."""
+    from modules.goals import mix as mixes
+    t = turn(config)
+    found = service.active(t.user) or None
+    goal = found[0] if found else db.current_goal(t.user.id)
+    m = service.answers(goal).get("mix") if goal else None
+    if not m:
+        return as_json({"mix": None, "reason": "their plan isn't a mix of blocks"}), {}
+    days = int(service.answers(goal).get("days_per_week") or 3)
+    return _sent({"mix": m.get("title")}, f"{mixes.why(m)}\nYour week: {mixes.describe(m['weights'], days)}.")
+
+
 TOOLS = [create_goal, answer_goal, confirm_goal, goal_today, goal_status, save_limit, end_limit, choose_plan_option,
          set_direction_goal, confirm_direction_rules, direction_check, add_session, edit_session, remove_session,
-         edit_goal, end_goal, set_rest_days, session_details, swap_exercise, undo_plan_change]
+         edit_goal, end_goal, set_rest_days, session_details, swap_exercise, undo_plan_change, adjust_mix, mix_why]
 
 
 # --- the bedtime offer on a program day: through the program's own sessions (moved, never missed) -----------------

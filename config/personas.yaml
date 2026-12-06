@@ -13,6 +13,8 @@ personas:
   strength: {label: "Get stronger", builder: steady, close: "We'll build your strength week by week."}
   new:      {label: "New to exercise", builder: steady,
              close: "We'll start gently and build up, then keep you steady."}
+  mix:      {label: "Your own goal", builder: steady,
+             close: "We'll keep the mix steady week by week."}
   other:    {label: "Something else", builder: targets}
 
 # Their typed goal -> a persona (first match wins); a race word alone ("marathon") is a race.

@@ -1,0 +1,9 @@
+# What the agent sees of the conversation (onboarding v3 follow-ups, 2026-12-05; core/context.py). Built from the
+# messages table across chat sessions, so someone who comes back 2 hours later with "and what about Saturday?" keeps
+# the thread. Anything older is covered by the system message (saved facts, today so far, open questions, the last
+# question across sessions). The current session's own thread (with this session's tool results) comes after it.
+context_hours: 24          # a rolling window
+context_messages: 30       # at most, the current session's messages included; the oldest drop first
+context_tokens: 3000       # about (4 characters a token); the oldest drop first
+long_chars: 300            # a coach message longer than this (or with a table) is a code-built text: first line only
+sent_in_full: "(sent in full)"

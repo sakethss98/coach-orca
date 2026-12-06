@@ -72,9 +72,20 @@ def scenarios(today) -> dict:
                                    ["Get stronger", "3–4", "Lose fat", "Skip", "Yes, easy runs", *SHARED]),
         "new": ("New to exercise: no data", ({}, [], False),
                 ["New to exercise", "2–3", "30 min", *SHARED]),
-        "own_words": ("A goal in their own words", ({}, [], False),
-                      ["learn to surf", "paddle out and catch waves without getting wrecked", "2–3", "30 min",
-                       *SHARED]),
+        "mix_surf": ("A goal in their own words: learn to surf (a curated mix), then steering it in chat", NONE,
+                     ["learn to surf", "3–4", "45 min", *SHARED, "Looks right", "<tomorrow>",
+                      "more flexibility, less running", "why so much mobility?"]),
+        "mix_climbing": ("A goal in their own words: rock climbing (no curated mix: a drafted one), then steering it",
+                         NONE, ["rock climbing", "climb harder routes without my forearms giving out", "3–4",
+                                "45 min", *SHARED, "Looks right", "<tomorrow>", "more flexibility, less running"]),
+        "mix_general": ("A goal in their own words: general fitness (a curated mix), then steering it", some_runs,
+                        ["general fitness", "3–4", "45 min", *SHARED, "Looks right", "<tomorrow>",
+                         "more flexibility, less running"]),
+        "pause": ("Chat context across a pause: a question, the same topic 2 hours later, then a reply to the first "
+                  "answer 3 hours after that", some_runs,
+                  ["Run to stay fit", "3–4", "45 min", "<keep>", "Stay consistent", *SHARED, "Looks right", "<tomorrow>",
+                   "<+0>what should I eat before tomorrow's long run?", "<+120>and what about Saturday?",
+                   "<+180><quote>is that still right if I run in the evening?"]),
         "fit_not_new": ("Run to stay fit, no runs recorded, then \"I'm not new, I do 15 mi a week\"", NONE,
                         ["Run to stay fit", "3–4", "45 min", "10 mi", "Stay consistent", *SHARED,
                          "I'm not new, I do 15 mi a week"]),
@@ -82,7 +93,7 @@ def scenarios(today) -> dict:
 
 
 def _buttons(reply) -> str:
-    if not reply.buttons:
+    if not getattr(reply, "buttons", None):
         return ""
     if any((b.row or "").startswith("w") for b in reply.buttons):
         return "\n  [calendar] [‹ ›] (typed dates work too)"
@@ -114,22 +125,45 @@ def run(key: str, title: str, data, presses: list, code_words: bool) -> str:
     weather._get = down
     if code_words:
         onboarding_review.worded = lambda user, f, code: code
+        onboarding._draft_weights = lambda user, words: {"strength_full": 2, "strength_upper": 2, "core": 1,
+                                                         "mobility": 2, "conditioning": 1}
     coach = Coach(InMemorySaver(), use_fixtures=False)
     lines = [f"### {title}", ""]
     reply = coach.handle_command(person, "start", now, args="INVITE")
     lines += [f"Coach: {reply.text}{_buttons(reply)}", ""]
     minute = 0
+    answers = []                              # the coach's replies after onboarding (a <quote> quotes the first)
     for press in presses:
+        quoted, timed = None, press.startswith("<+")
+        if press.startswith("<+"):            # "<+120>text": this many minutes after the message before
+            gap, press = press[2:].split(">", 1)
+            minute += int(gap) - 1
+        if press.startswith("<quote>"):       # a reply (Telegram swipe) to the coach's first answer after onboarding
+            from core.context import Quoted
+            press = press[len("<quote>"):]
+            quoted = Quoted(answers[0][0], answers[0][1]) if answers else None
         if press == "<keep>":                 # the miles question's own suggestion, from their runs
             press = reply.buttons[0].label if reply.buttons else "10 mi"
+        if press == "<tomorrow>":             # [Start tomorrow] when offered
+            found = next((b for b in reply.buttons if "tomorrow" in b.label.lower()), None)
+            if found is None:
+                continue
+            press = found.label
         if press == "<pick>":                 # the coach's pick of the race options
             pick = next((b for b in reply.buttons if reply.text.find(f"My pick: {b.label}") >= 0), None)
             if pick is None:
                 continue
             press = pick.label if not pick.label.startswith("Race on") else pick.data
         minute += 1
-        reply = coach.handle_text(person, press, now + timedelta(minutes=minute))
-        lines += [f"Them: {press}", f"Coach: {reply.text}{_buttons(reply)}", ""]
+        when = now + timedelta(minutes=minute)
+        reply = coach.handle_text(person, press, when, "text", quoted) if quoted else \
+            coach.handle_text(person, press, when)
+        if isinstance(reply, str):            # an agent reply after onboarding
+            from core.replies import Reply
+            reply = Reply(reply)
+            answers.append((reply.text, when))
+        shown = f"Them (replying to \"{quoted.text[:60]}…\"): {press}" if quoted else f"Them: {press}"
+        lines += [f"[{when:%-I:%M%p}] {shown}" if timed else shown, f"Coach: {reply.text}{_buttons(reply)}", ""]
     db.set_db_path(ROOT / "oura_coach.db")
     return "\n".join(lines)
 

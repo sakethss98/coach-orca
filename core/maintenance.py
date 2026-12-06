@@ -9,7 +9,7 @@ Restore (README "Restore", scripts/restore.py): `check_restore` restores a night
 works (integrity, rows, the pending migration, every stored secret decrypts with this key, chats read back), never
 touching the live files; `apply_restore` (process stopped) keeps the live files aside and copies the night in.
 
-Pruning: chat checkpoints (LangGraph threads) of sessions idle for over 30 days are deleted; the messages table
+Pruning: chat checkpoints (LangGraph threads) of sessions idle for over 7 days are deleted; the messages table
 keeps the transcript.
 """
 import hashlib
@@ -26,7 +26,7 @@ from core.config import CHECKPOINT_DB_PATH, ROOT, env_optional
 
 BACKUP_DIR = ROOT / "data" / "backups"
 KEEP = 7
-PRUNE_AFTER = timedelta(days=30)
+PRUNE_AFTER = timedelta(days=7)          # was 30: the agent's context now comes from the messages table (2026-12-05)
 log = logging.getLogger(__name__)
 
 
@@ -77,7 +77,7 @@ def backup(now: datetime | None = None, checkpoints: Path = CHECKPOINT_DB_PATH, 
 
 
 def prune_checkpoints(checkpoints: Path = CHECKPOINT_DB_PATH, now: datetime | None = None) -> int:
-    """Delete the LangGraph checkpoints of chat sessions idle for over 30 days. Returns how many threads."""
+    """Delete the LangGraph checkpoints of chat sessions idle for over 7 days. Returns how many threads."""
     now = now or datetime.now(timezone.utc)
     threads = db.chat_threads_idle_since(now - PRUNE_AFTER)
     if not threads or not checkpoints.exists():

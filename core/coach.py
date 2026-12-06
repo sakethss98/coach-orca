@@ -59,14 +59,17 @@ class Coach:
         chat_sessions.log(user, session, now, "assistant", reply)
         return reply
 
-    def handle_text(self, user, text: str, msg_time: datetime, source: str = "text") -> str | Reply:
+    def handle_text(self, user, text: str, msg_time: datetime, source: str = "text", quoted=None) -> str | Reply:
         """Their message (typed, or a voice note's transcript with source "voice") through the agent. While
         onboarding is open, code reads it as the answer first (a Reply with buttons); a message that isn't an
         answer goes to the agent, and the open question follows its reply."""
         def ask_agent(session, now):
             config = {"configurable": {"thread_id": session["thread_id"], "user_id": user.id,
                                        "now": now.isoformat(), "session_id": session["id"],
-                                       "use_fixtures": self.use_fixtures, "source": source},
+                                       "use_fixtures": self.use_fixtures, "source": source,
+                                       "quoted": {"text": quoted.text, "platform_id": quoted.platform_id,
+                                                  "sent_at": quoted.sent_at.isoformat() if quoted.sent_at else None}
+                                       if quoted is not None else None},
                       "recursion_limit": RECURSION_LIMIT}
             try:
                 result = self.agent.invoke({"messages": [HumanMessage(text)]}, config)

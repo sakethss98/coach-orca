@@ -1,0 +1,56 @@
+# Goals in their own words (onboarding v3 follow-ups, 2026-12-05): any goal = a mix of building blocks, not one plan
+# per sport. A mix = weights over the blocks (how much of the week each gets) + a short why + its source. Code turns
+# the weights into a week (modules/goals/mix.py), and the same generator and safety checks apply.
+#
+# blocks: each maps to a session type of the steady template (modules/goals/steady.py adds conditioning, mobility,
+#   core and full-body strength to the half-marathon template's run, cross and strength). `clamp`: the weight it may
+#   have (a drafted mix and their steering stay inside it). `words`: what they say to steer it ("more flexibility").
+# mixes: curated, matched by `match` (a regex on their goal). Sources were checked (2026-12-05) and are paraphrased.
+#   No curated mix: one structured call (job template_draft) proposes weights from the block list only; code clamps
+#   them and stores the mix as drafted, with their words, and credits no source.
+
+blocks:
+  run:            {session: run.easy, label: running, unit: [run, runs], clamp: [0, 4],
+                   words: "run|running|runs|jog|jogging|cardio"}
+  strength_upper: {session: strength.upper, label: upper-body strength, unit: [upper-body lift, upper-body lifts], clamp: [0, 3],
+                   words: "upper body|upper-body|arms?|shoulders?|chest|back strength|paddling strength"}
+  strength_lower: {session: strength.lower, label: lower-body strength, unit: [lower-body lift, lower-body lifts], clamp: [0, 3],
+                   words: "legs?|lower body|lower-body|glutes?"}
+  strength_full:  {session: strength.full, label: full-body strength, unit: [full-body lift, full-body lifts], clamp: [0, 3],
+                   words: "strength|strong|stronger|weights|lifting|lifts?|muscle|physique|toned"}
+  conditioning:   {session: conditioning.intervals, label: conditioning intervals, unit: [conditioning session, conditioning sessions], clamp: [0, 2],
+                   words: "conditioning|hiit|intervals?|endurance|stamina|engine"}
+  mobility:       {session: mobility.mobility, label: mobility and flexibility, unit: [mobility session, mobility sessions], clamp: [0, 3],
+                   words: "flexibility|flexible|mobility|stretch(ing)?|yoga"}
+  core:           {session: mobility.core, label: core and balance, unit: [core and balance session, core and balance sessions], clamp: [0, 2],
+                   words: "core|balance|abs|stability"}
+
+# How many sessions a week each weight gets: their days a week shared out by weight (largest remainder, ties to the
+# heavier block, then this file's order), the hard ones (conditioning, the long run) at most the template's
+# max_hard_per_week. Session lengths: their session time, else these (ours).
+minutes: {strength: 40, conditioning: 25, mobility: 30, core: 25}
+
+# A body or look in their words ("a surfer's physique") steers toward strength: the closest block in `words`.
+mixes:
+  general_fitness:
+    title: "General fitness"
+    match: "general fitness|overall fitness|get (fit|in shape)|be (fit|healthy)|stay healthy|healthier|all.?round"
+    weights: {run: 2, strength_full: 2, conditioning: 1, mobility: 1, core: 1}
+    why: "A balanced week: cardio, strength for every major muscle group, flexibility, and balance work, each on its own days."
+    # ACSM position stand, Garber et al., Med Sci Sports Exerc 2011;43(7):1334-59 (PMID 21694556): for healthy
+    # adults, regular cardiorespiratory exercise, resistance training for the major muscle groups, flexibility
+    # exercise, and neuromotor (balance, coordination) work, each on several days a week.
+    source: "ACSM position stand on exercise for healthy adults (Garber et al., 2011)"
+  surf_paddle:
+    title: "Surfing and paddle sports"
+    match: "surf|paddl|kayak|canoe|\\bsup\\b|stand.?up paddle|rowing|wave"
+    weights: {strength_upper: 2, core: 2, mobility: 2, conditioning: 1, run: 1}
+    why: "Paddling takes up about half of a surf session, so upper-body endurance, core and balance, and mobility lead; short intervals match the bursts of effort, and a little running keeps your base."
+    # Mendez-Villanueva & Bishop, Sports Med 2005;35(1):55-70 (PMID 15651913): time-motion studies show arm
+    # paddling takes about half of surfing time, sitting still about 40%, and riding waves only 4-5%; surfing is
+    # intermittent, with short high-intensity efforts.
+    source: "Mendez-Villanueva and Bishop, Physiological aspects of surfboard riding performance (2005)"
+
+# Their steering words: "more" / "less" + a block's words moves its weight one step inside its clamp.
+more: "more|extra|add|increase|bigger|focus on|want (a |an )?"
+less: "less|fewer|reduce|cut( down)?( on)?|drop|no more|not so much|too much"
