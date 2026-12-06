@@ -1,0 +1,10 @@
+# Finish strong: their race date kept when the full program doesn't fit (modules/goals/steady.py race_weeks).
+# Numbers we chose ourselves say so in an `ours:` comment.
+
+# ours (2026-12-05): run-walk from week 1 for a newer runner keeping a close date: run 4 min, walk 1 min, repeated.
+# A common beginner ratio, not from a source we checked; every run's content and the plan text name it.
+run_walk: {run_min: 4, walk_min: 1}
+
+# ours: under about this many miles a week (or no runs recorded and nothing told) counts as a newer runner, who gets
+# run-walk and the "finish strong" pick.
+newer_mi_a_week: 10

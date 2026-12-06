@@ -1086,7 +1086,8 @@ def _plan_message(user, now: datetime, use_fixtures: bool = False, said: str = "
         rf["gentler"] = gentler + _fewer_than_asked(a, rf["plan"])
         m = _service().answers(goal).get("mix")
         if m:                    # a goal in their own words: why this mix (its reason, or a starting mix)
-            rf["mix"] = {"why": m["why"] if not m.get("drafted") else
+            from modules.goals import mix as mixes
+            rf["mix"] = {"why": mixes.config()["mixes"][m["name"]]["why"] if not m.get("drafted") else
                          "No published plan fits it exactly, so I weighted the blocks from your goal.",
                          "runs": bool(m["weights"].get("run"))}
         if builder == "race":
@@ -1103,7 +1104,11 @@ def _plan_message(user, now: datetime, use_fixtures: bool = False, said: str = "
     db.set_profile(user.id, REVIEW_FACTS, {"plan": rf.get("plan"), "race": rf.get("race")}, "code", now)
     text = review.worded(user, rf, code) + "\n\n" + plan_text(facts, review=True).replace(
         BLOCK, facts.get("block") or "").replace("\n\n", "\n")
-    return Reply("\n\n".join(x for x in (said, text.strip()) if x), REVIEW_BUTTONS)
+    buttons = REVIEW_BUTTONS
+    if facts.get("later"):                      # their date kept: the full program's later date, one tap away
+        later = facts["later"]
+        buttons = REVIEW_BUTTONS + (Button(f"Race on {later:%b} {later.day}", f"race {later:%b} {later.day}"),)
+    return Reply("\n\n".join(x for x in (said, text.strip()) if x), buttons)
 
 
 OPTION_KEY = "race_option"           # their tap on a race date that comes too soon: finish | conditioning
@@ -1163,13 +1168,25 @@ def _fewer_than_asked(a: dict, plan: dict) -> list[str]:
                    (f"{lifts} lift {'day' if lifts == 1 else 'days'} and " if lifts else "") +
                    f"a rest day each week, {plan['runs']} runs fit for now.")
     days = _days_asked(a)
-    if days and plan.get("days") is not None and plan["days"] < days:
-        out.append(f"A usual week has {plan['days']} training days, not {days}: another run would grow your "
-                   f"running faster than is safe, so that day stays off for now.")
-    elif days and plan.get("first_days") is not None and plan["first_days"] < days:
-        out.append(f"Week 1 has {plan['first_days']} training days, not {days}: another run would grow your running "
-                   f"faster than is safe, so that day stays off for now.")
+    which = "usual" if days and plan.get("days") is not None and plan["days"] < days else \
+        "first" if days and plan.get("first_days") is not None and plan["first_days"] < days else None
+    if which:
+        n = plan["days"] if which == "usual" else plan["first_days"]
+        easy = plan.get("optional_days" if which == "usual" else "first_optional") or 0
+        what = "A usual week" if which == "usual" else "Week 1"
+        if easy:            # the day isn't empty: an optional easy walk or mobility session, no run load
+            out.append(f"{what} has {n} training days and {easy} optional {_n_min()}-min walk or mobility "
+                       f"{'session' if easy == 1 else 'sessions'}: another run would grow your running faster than "
+                       f"is safe, so that day stays easy for now.")
+        else:
+            out.append(f"{what} has {n} training days, not {days}: another run would grow your running faster than "
+                       f"is safe, so that day stays off for now.")
     return out
+
+
+def _n_min() -> int:
+    from modules.goals import generator
+    return generator.SPARE_EASY_MIN
 
 
 def _days_asked(a: dict) -> int | None:
@@ -1314,7 +1331,7 @@ def _run_walk(user, a: dict, day: date, now: datetime, use_fixtures: bool) -> di
 
 OPTION_LINES = {
     "finish": "{label}: the long run builds first, only as far as is safe, to about {long} mi by race week; midweek "
-              "runs stay short and easy.{walk} Race at an easy pace, and finishing strong is the goal.",
+              "runs stay short and easy.{walk} {gap}",
     "conditioning": "{label}: the same running, plus easy bike, elliptical, strength and mobility work that adds no "
                     "running load, with a short second session on days that allow it. More running in a short time "
                     "raises injury risk, more so for newer runners, so the extra work is off your feet.",
@@ -1322,7 +1339,7 @@ OPTION_LINES = {
 PICK_WHY = {"finish": "you're newer to running, so finishing comfortably comes first",
             "conditioning": "you're close to the level the program needs, so the extra fitness can come off your feet",
             "later": "your date is less than half the time the program needs"}
-NEWER_MI = 10                       # ours: under about 10 mi a week counts as newer to running for the pick
+NEWER_MI = __import__("modules.goals.steady", fromlist=["NEWER_MI"]).NEWER_MI   # config/finish_strong.yaml
 
 
 def _race_options(user, a: dict, day: date, now: datetime, use_fixtures: bool, said: str = "",
@@ -1346,10 +1363,12 @@ def _race_options(user, a: dict, day: date, now: datetime, use_fixtures: bool, s
         rw = _run_walk(user, a, day, now, use_fixtures)
         walk = f" Runs are run-walk from the start: {content_words(rw)}." if rw else ""
         shown["finish"] = OPTION_LINES["finish"].format(label=OPTIONS["finish"], long=f"{finish['long_mi']:g}",
-                                                        walk=walk)
+                                                        walk=walk, gap=gap_line(finish["long_mi"]) or
+                                                        "Race at an easy pace, and finishing strong is the goal.")
     if _preview_kept(user, a, day, now, use_fixtures, True):
         shown["conditioning"] = OPTION_LINES["conditioning"].format(label=OPTIONS["conditioning"])
     later = f"Race on {earliest:%b} {earliest.day}"
+    db.set_profile(user.id, RACE_EARLIEST, earliest.isoformat(), "code", now)    # the later date, beside a kept one
     shown["later"] = OPTION_LINES["later"].format(label=later)
     told = data.get("told") or {}
     weekly = told.get("weekly_mi") or data["weekly_mi"]
@@ -1366,6 +1385,19 @@ def _race_options(user, a: dict, day: date, now: datetime, use_fixtures: bool, s
                     for k in shown) + (Button(CHANGE, CHANGE),)
     db.set_profile(user.id, REVIEW_FACTS, {"race": rf["race"]}, "code", now)
     return Reply("\n\n".join(x for x in (said, text) if x), buttons)
+
+
+RACE_EARLIEST = "race_earliest"     # the earliest date the full program fits (offered again beside a kept date)
+HALF_MI = 13.1
+
+
+def gap_line(long_mi: float | None, race_mi: float = HALF_MI) -> str | None:
+    """"Your longest run before race day is about 4.6 mi; the race is 13.1 mi. Run-walk the whole race; finishing
+    is the goal." when the plan's longest run is shorter than the race (finish strong), else None."""
+    if not long_mi or long_mi >= race_mi:
+        return None
+    return (f"Your longest run before race day is about {long_mi:g} mi; the race is {race_mi:g} mi. Run-walk the "
+            f"whole race; finishing is the goal.")
 
 
 def content_words(rw: dict) -> str:
@@ -1410,6 +1442,11 @@ def _save_range(goal_id: int, p: str, a: dict) -> None:
         db.set_goal_answer(goal_id, "range_key", key, "user")
         db.set_goal_answer(goal_id, "range_low", int(found["low"]), "user")
         db.set_goal_answer(goal_id, "range_high", int(found["high"]), "user")
+
+
+def mixes_starting(words: str) -> str:
+    from modules.goals import mix as mixes
+    return mixes.starting(words)
 
 
 def _service():
@@ -1505,7 +1542,7 @@ def _steady_facts(user, a: dict, built, day: date, now: datetime, use_fixtures: 
     if m:
         from modules.goals import mix as mixes
         mix_facts = {"week": mixes.describe_sessions(sessions),
-                     "source": m.get("source"), "words": m.get("words") if m.get("drafted") else None}
+                     "supports": mixes.supports(m), "words": m.get("words") if m.get("drafted") else None}
     return {"kind": "steady", "persona": persona(a), "shaped": _shaped(a), "runs": len(runs), "mix": mix_facts,
             "miles": units.distance(sum(x.get("amount") or 0 for x in runs)), "lifts": len(lifts),
             "focus": a.get("focus"), "build_weeks": build,
@@ -1617,8 +1654,16 @@ def _program_facts(user, a: dict, built, day: date, now: datetime, use_fixtures:
                            "strength": sum(1 for x in these if x["discipline"] == "strength")})
     from core import onboarding_review as review
     rw = _service().answers(goal).get("run_walk")
+    from modules.goals import steady
+    gap = later = None
+    if event and goal["template"] in steady.RACE_OPTIONS:      # their date kept: the gap said plainly, the later date
+        gap = gap_line(review.longest_by(t, days, event))
+        found = db.profile_answers(user.id).get(RACE_EARLIEST)
+        later = date.fromisoformat(found) if gap and found else None
+    span = review.race_time(days, event) if event else None
     return {"kind": "program", "shaped": _shaped(a), "event": event, "days_left": (event - day).days if event else None,
-            "race_time": review.race_time(days, event)["words"] if event else None,
+            "race_time": (span["words"] if span["short_first"] else f"{span['words']} away") if span else None,
+            "gap": gap, "later": later,
             "run_walk": content_words(rw) if rw else None,
             "training_days": sum(1 for d in scope if any(not t.session_type(x["discipline"], x["type"]).event
                                                          for x in d["sessions"])),
@@ -1759,7 +1804,7 @@ def plan_text(f: dict, review: bool = False) -> str:
     lines = [f"{f['shaped']}."] if f["shaped"] and not review else []
     if f["kind"] == "program":
         if f["event"]:
-            lines.append(f"Race day is {f['event']:%a %b} {f['event'].day}, {f['race_time']} from now. "
+            lines.append(f"Race day is {f['event']:%a %b} {f['event'].day}: {f['race_time']}. "
                          f"We're aiming for about {f['training_days']} training days: roughly {f['runs']} runs "
                          f"({f['long']} of them long)" + (f" and {f['strength']} strength sessions." if f["strength"]
                                                           else "."))
@@ -1771,6 +1816,10 @@ def plan_text(f: dict, review: bool = False) -> str:
                       (f", {w['strength']} strength" if w["strength"] else "") for w in f["weekly"]]
         if f.get("run_walk"):
             lines.append(f"Runs are run-walk from the start: {f['run_walk']}.")
+        if f.get("gap"):
+            lines.append(f["gap"])
+            if f.get("later"):
+                lines.append(f"Or race on {f['later']:%b} {f['later'].day}, with the time to build up properly.")
         r = f.get("recovery")
         if r:
             lines.append(f"It starts with {r} easy recovery week{'s' if r > 1 else ''} after your race (easy runs "
@@ -1794,10 +1843,10 @@ def plan_text(f: dict, review: bool = False) -> str:
         lines.append(CLOSE if f["event"] else CLOSE_NO_DATE)
     elif f["kind"] == "steady" and f.get("mix"):            # a goal in their own words: the mix, and its basis
         lines.append(f"Your week: {f['mix']['week']}.")
-        if f["mix"].get("source"):
-            lines.append(f"Based on {f['mix']['source']}.")
+        if f["mix"].get("supports"):            # what the source supports; the weights are ours (never "Based on")
+            lines.append(f["mix"]["supports"])
         elif f["mix"].get("words"):
-            lines.append(f"It's a starting mix for {f['mix']['words']}.")
+            lines.append(mixes_starting(f["mix"]["words"]))
         if f.get("capped_at") and f["runs"]:
             lines.append(f"Midweek runs are capped at your {f['capped_at']} min.")
         lines.append(BLOCK)

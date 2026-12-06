@@ -1,7 +1,7 @@
 ---
 name: goal_program
 description: >-
-  A dated goal (a race, an event, a belt) or their long-term direction (running and lifting together, building muscle, getting leaner): setting it up, on track or not, the current phase, whether it's feasible, keeping it going through a missed session or a trip.
+  A dated goal (a race, an event, a belt) or their long-term direction (running and lifting together, building muscle, getting leaner): setting it up, on track or not, the current phase, whether it's feasible, keeping it going through a missed session or a trip. Also their plan's schedule: what the coming days or this week hold, what's in a planned session, and moving, adding, dropping, resizing or swapping a planned session or an exercise in it.
 examples:
   - "I want to run a 10k in the spring, can I?"
   - "Can I do a long hike in May with my knee?"
@@ -10,6 +10,10 @@ examples:
   - "I want to be a runner who also lifts"
   - "Can my week have a bit more stretching and fewer runs?"
   - "How come my plan has so much yoga in it?"
+  - "push Thursday's easy run to Friday"
+  - "replace the deadlifts with something else"
+  - "cut Wednesday's lift this week"
+  - "what have I got over the weekend?"
 tools: [adjust_mix, mix_why, create_goal, answer_goal, confirm_goal, goal_today, goal_status, choose_plan_option, save_limit, set_rest_days, session_details, swap_exercise, plan_ahead, undo_plan_change,
         set_direction_goal, confirm_direction_rules, direction_check, workouts, food_totals, health_range, get_today,
         remember, list_memory, search_gssi, start_checkin, plan_workout, add_session, edit_session, remove_session,

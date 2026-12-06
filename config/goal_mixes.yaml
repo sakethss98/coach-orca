@@ -5,7 +5,8 @@
 # blocks: each maps to a session type of the steady template (modules/goals/steady.py adds conditioning, mobility,
 #   core and full-body strength to the half-marathon template's run, cross and strength). `clamp`: the weight it may
 #   have (a drafted mix and their steering stay inside it). `words`: what they say to steer it ("more flexibility").
-# mixes: curated, matched by `match` (a regex on their goal). Sources were checked (2026-12-05) and are paraphrased.
+# mixes: curated, matched by `match` (a regex on their goal). Sources were checked (2026-12-05) and are paraphrased:
+#   `supports` says only what the source supports and that the mix (the weights) is ours; never "Based on …".
 #   No curated mix: one structured call (job template_draft) proposes weights from the block list only; code clamps
 #   them and stores the mix as drafted, with their words, and credits no source.
 
@@ -36,7 +37,8 @@ mixes:
     title: "General fitness"
     match: "general fitness|overall fitness|get (fit|in shape)|be (fit|healthy)|stay healthy|healthier|all.?round"
     weights: {run: 2, strength_full: 2, conditioning: 1, mobility: 1, core: 1}
-    why: "A balanced week: cardio, strength for every major muscle group, flexibility, and balance work, each on its own days."
+    why: "A balanced week, each part on its own days."
+    supports: "Healthy adults do best with cardio, strength work for the major muscle groups, flexibility and balance work every week (ACSM position stand, Garber et al., 2011); the mix is ours."
     # ACSM position stand, Garber et al., Med Sci Sports Exerc 2011;43(7):1334-59 (PMID 21694556): for healthy
     # adults, regular cardiorespiratory exercise, resistance training for the major muscle groups, flexibility
     # exercise, and neuromotor (balance, coordination) work, each on several days a week.
@@ -45,7 +47,8 @@ mixes:
     title: "Surfing and paddle sports"
     match: "surf|paddl|kayak|canoe|\\bsup\\b|stand.?up paddle|rowing|wave"
     weights: {strength_upper: 2, core: 2, mobility: 2, conditioning: 1, run: 1}
-    why: "Paddling takes up about half of a surf session, so upper-body endurance, core and balance, and mobility lead; short intervals match the bursts of effort, and a little running keeps your base."
+    why: "Upper-body endurance, core and balance, and mobility lead; short intervals match the bursts of effort, and a little running keeps your base."
+    supports: "Paddling is about half of a surf session (Mendez-Villanueva & Bishop, 2005); the mix is ours."
     # Mendez-Villanueva & Bishop, Sports Med 2005;35(1):55-70 (PMID 15651913): time-motion studies show arm
     # paddling takes about half of surfing time, sitting still about 40%, and riding waves only 4-5%; surfing is
     # intermittent, with short high-intensity efforts.

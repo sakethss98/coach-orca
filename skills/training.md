@@ -1,7 +1,7 @@
 ---
 name: training
 description: >-
-  A workout now or a question about how to train: the check-in and its answer, a plan, "still want X?", "why?" about a plan, which workout or exercises to do.
+  A workout now or a question about how to train: the check-in and its answer, a plan for now, "still want X?", "why?" about a plan, which workout or exercises to do. Not their program's schedule (moving, adding, dropping or resizing a planned session, swapping an exercise in one, what the coming days hold): that is goal_program.
 examples:
   - "something easy today, what do you suggest?"
   - "Plan me a run and then a gym session after it."

@@ -229,7 +229,7 @@ def test_a_goal_in_their_own_words_asks_once_more_then_gets_a_mix(coach):
     assert a["persona"] == "mix" and a["mix"]["drafted"] and asked[0] == "days_per_week"
     assert a["goal_text"] == "rock climbing; climb harder routes"
     assert labels(plan)[:2] == [onboarding.LOOKS_RIGHT, onboarding.CHANGE]
-    assert "It's a starting mix for climb harder routes." in plan.text
+    assert "It's a starting mix for your goal: \u201cclimb harder routes\u201d." in plan.text
 
 
 def test_a_goal_in_their_own_words_that_names_one_maps_to_it(coach):
@@ -269,9 +269,10 @@ def test_a_dated_race_shows_the_plan_in_numbers_from_the_program(coach, runs):
               sum(1 for x in sessions if t.session_type(x["discipline"], x["type"]).long),
               sum(1 for x in sessions if x["discipline"] == "strength"))
     from core import onboarding_review as review
-    span = review.race_time(days, race)["words"]
+    found = review.race_time(days, race)
+    span = found["words"] if found["short_first"] else f"{found['words']} away"
     assert "days from now" not in plan.text and "120" not in plan.text
-    assert (f"Race day is {race:%a %b} {race.day}, {span} from now. We're aiming for about {counts[0]} training days: "
+    assert (f"Race day is {race:%a %b} {race.day}: {span}. We're aiming for about {counts[0]} training days: "
             f"roughly {counts[1]} runs ({counts[2]} of them long)"
             + (f" and {counts[3]} strength sessions." if counts[3] else ".")) in plan.text
     lines = plan.text.splitlines()

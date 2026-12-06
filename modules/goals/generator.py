@@ -57,7 +57,8 @@ class _Week:
         return [self.anchor - timedelta(days=6 - i) for i in range(7)]
 
     def training_days(self) -> int:
-        return sum(1 for d in self.window() if self.days.get(d))
+        """Days with a session that counts (an optional one is no training day)."""
+        return sum(1 for d in self.window() if any(not x.get("optional") for x in self.days.get(d, [])))
 
 
 def _strength_ok(t: Template, week: _Week, day: date, x: dict, max_days: int, profile: Profile | None = None) -> bool:
@@ -447,8 +448,23 @@ def _refill(t: Template, weeks: list, max_days: int, profile: Profile) -> list[s
             week.days[day] = [{k: v for k, v in easy[0].items() if k != "capped_from"}]
             room -= 1
             added.append(f"week {week.n} {day:%a %b %-d}: {easy[0]['discipline']}.{easy[0]['type']} on a spare day")
+        if getattr(week, "kept_off", False) and room > 0 and "cross" in t.disciplines:
+            # a day the growth limit keeps free of a run: an optional easy walk or mobility session (no run load,
+            # no training day), not an empty day (follow-ups, 2026-12-05)
+            for day in sorted(week.window(), key=lambda d: (d.weekday() >= 5, d)):
+                if room <= 0:
+                    break
+                if week.days.get(day) or day == week.anchor or day.weekday() in week.rest_days:
+                    continue
+                week.days[day] = [_session(t, "cross", "cross", float(SPARE_EASY_MIN), optional=True)]
+                week.spare_easy = getattr(week, "spare_easy", 0) + 1
+                room -= 1
+                added.append(f"week {week.n} {day:%a %b %-d}: an optional easy session on a spare day")
         loads.append(load(week))
     return added
+
+
+SPARE_EASY_MIN = 25          # ours: an optional 20-30 min walk or mobility session on a day a run can't go
 
 
 def _run_day_ok(week: _Week, day: date) -> bool:
@@ -472,7 +488,7 @@ def _spare(t: Template, weeks: list, max_days: int) -> list[dict]:
         free = min(max_days, 7 - _rest_needed(t)) - week.training_days()
         if free > 0:
             out.append({"week": week.n, "free": free, "why": "growth" if getattr(week, "kept_off", False) else
-                        "short"})
+                        "short", "optional": getattr(week, "spare_easy", 0)})
     return out
 
 

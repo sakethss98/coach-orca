@@ -1,12 +1,16 @@
 ---
 name: memory
 description: >-
-  Only explicit requests to remember or forget something, telling the coach their body weight, "what do you know about me?", or which of their devices to use for one kind of data. Not habits or patterns.
+  Only explicit requests to remember or forget something, telling the coach their body weight, "what do you know about me?", which of their devices to use for one kind of data, stopping a device, or a change to their own setup (work hours, ZIP, how many days a week they can train, where they train, whether to check with them before changing things). Not habits or patterns.
 examples:
   - "remember I'm traveling Thu-Sat, keep it light"
   - "forget the eggs thing"
   - "what do you know about me?"
   - "take my sleep from the watch instead of the ring"
+  - "my hours are 7 to 3 now"
+  - "I moved, my zip is 10001"
+  - "I'm not using the ring anymore"
+  - "don't ask me before tweaking my plan"
 tools: [remember, forget, list_memory, save_body_weight, set_data_source, set_rest_days, update_my_answer, stop_device]
 sources: [saved facts]
 rubric:

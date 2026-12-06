@@ -260,7 +260,14 @@ SECOND_MIN = 20                # ours: a second short session beside an easy run
 
 
 MID_MAX_KM = 5.0               # ours: finish strong keeps midweek runs short (about 3 mi at most)
-RUN_WALK = {"run": 4, "walk": 1}  # ours: run-walk intervals for a newer runner keeping a close date (minutes)
+def _finish_config() -> dict:
+    import yaml
+    from core.config import ROOT
+    return yaml.safe_load((ROOT / "config" / "finish_strong.yaml").read_text())
+
+
+_FINISH = _finish_config()
+RUN_WALK = {"run": _FINISH["run_walk"]["run_min"], "walk": _FINISH["run_walk"]["walk_min"]}  # ours: config
 
 
 def race_weeks(a: dict, history: dict, weeks_left: int, race_km: float, conditioning: bool = False) -> list[Week]:
@@ -311,7 +318,7 @@ def run_walk_for(weekly_mi: float, no_runs: bool) -> dict | None:
     return dict(RUN_WALK) if no_runs or weekly_mi < NEWER_MI else None
 
 
-NEWER_MI = 10                   # ours: under about 10 mi a week counts as a newer runner
+NEWER_MI = _FINISH["newer_mi_a_week"]      # ours: config/finish_strong.yaml
 
 
 def race_template(a: dict, history: dict, weeks_left: int, conditioning: bool = False) -> Template:

@@ -148,3 +148,25 @@ def test_search_gssi_is_offered_only_where_a_skill_lists_it(temp_db):
     for name in skills.load():
         offered = {t.name for t in agent.turn_setup(turn(config()), [name])[0]}
         assert ("search_gssi" in offered) == (name in listing), name
+
+
+def test_skill_examples_never_copy_a_labeled_message_and_own_the_tuned_routes():
+    """Commit A, item 6 (2026-12-05 tuning): descriptions and examples only, no relabeling. An example that copies a
+    message of the labeled set would tune against it; schedule edits belong to goal_program, setup changes to
+    memory."""
+    import json
+    from pathlib import Path
+    from core import skills
+    labeled = {json.loads(line)["text"].strip().lower()
+               for line in Path("tests/data/classifier_set.jsonl").read_text().splitlines() if line.strip()}
+    found = skills.load()
+    added = {"goal_program": ["push Thursday's easy run to Friday", "replace the deadlifts with something else",
+                              "cut Wednesday's lift this week", "what have I got over the weekend?"],
+             "memory": ["my hours are 7 to 3 now", "I moved, my zip is 10001", "I'm not using the ring anymore",
+                        "don't ask me before tweaking my plan"]}
+    for name, examples in added.items():
+        for example in examples:
+            assert example in found[name].examples and example.lower() not in labeled, (name, example)
+    assert "moving, adding, dropping, resizing or swapping a planned session" in found["goal_program"].description
+    assert "a change to their own setup" in found["memory"].description
+    assert "that is goal_program" in found["training"].description

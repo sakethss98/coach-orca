@@ -2,6 +2,7 @@
 their words, a drafted one clamped by code, the week placed by the rules, steering by their words with [Undo], and
 "why so much mobility?" from the stored why."""
 import itertools
+import re
 from datetime import date, timedelta
 
 import pytest
@@ -39,7 +40,7 @@ def test_a_drafted_mix_is_clamped_and_credits_no_source():
     m = mix.drafted({"run": 9, "conditioning": 7, "mobility": -2, "juggling": 3}, "rock climbing")
     assert m["weights"]["run"] == 4 and m["weights"]["conditioning"] == 2 and m["weights"]["mobility"] == 0
     assert "juggling" not in m["weights"] and m["source"] is None and m["drafted"]
-    assert mix.why(m).startswith("It's a starting mix for rock climbing")
+    assert mix.why(m).startswith("It's a starting mix for your goal: \u201crock climbing\u201d.")
     assert any(mix.drafted({}, "x")["weights"].values())                       # never an empty week
 
 
@@ -126,7 +127,8 @@ def test_learn_to_surf_gets_the_surf_mix_not_a_running_plan(temp_db, empty_calen
     person = users.get(db.add_user("9301", "Surfer"))
     reply = _onboard(person, at(9), "learn to surf")
     assert onboarding.LOOKS_RIGHT in [b.label for b in reply.buttons]
-    assert "Based on Mendez-Villanueva and Bishop" in reply.text
+    assert "Paddling is about half of a surf session (Mendez-Villanueva & Bishop, 2005); the mix is ours." in reply.text
+    assert "Based on" not in reply.text
     goal = db.current_goal(person.id)
     m = service.answers(goal)["mix"]
     assert m["name"] == "surf_paddle"
@@ -144,7 +146,11 @@ def test_a_goal_with_no_curated_mix_gets_a_drafted_one_said_as_a_starting_mix(te
     reply = _onboard(person, at(9), "rock climbing")
     m = service.answers(db.current_goal(person.id))["mix"]
     assert m["drafted"] and m["source"] is None and m["weights"]["strength_upper"] == 3
-    assert "It's a starting mix for climb harder routes" in reply.text and "Based on" not in reply.text
+    # their first-person words are quoted, never pasted into our sentence ("…my forearms…" read as ours)
+    quoted = "\u201cclimb harder routes without my forearms giving out\u201d"
+    assert f"It's a starting mix for your goal: {quoted}." in reply.text and "Based on" not in reply.text
+    assert f"Your goal, in your words: {quoted}." in reply.text
+    assert not re.search(r"(?<!\u201c)climb harder routes without my forearms(?![^\u201d]*\u201d)", reply.text)
 
 
 @needs_fixtures
@@ -192,7 +198,8 @@ def test_why_so_much_mobility_is_answered_from_the_stored_why(coach, chat_model,
     person, _ = surf_plan
     chat = Chat(coach, person, chat_model)
     said = chat.send("why so much mobility?", 9, 0, [call("mix_why"), say("")])
-    assert said.startswith("Paddling takes up about half of a surf session") and "Mendez-Villanueva" in said
+    assert said.startswith("Paddling is about half of a surf session (Mendez-Villanueva & Bishop, 2005); the mix is "
+                           "ours. Upper-body endurance")
 
 
 @needs_fixtures
@@ -216,4 +223,4 @@ def test_live_fp1_33_their_words_steer_the_mix(coach, surf_plan):
     why = chat.send("why so much mobility?", 9, 2)
     chat.print("FP1-33: their words steer the mix")
     assert done.startswith("Done: less running and more mobility and flexibility. Your week: "), done
-    assert "Paddling takes up about half of a surf session" in why, why
+    assert "Paddling is about half of a surf session" in why, why

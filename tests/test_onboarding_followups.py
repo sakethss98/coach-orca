@@ -121,7 +121,48 @@ def test_time_to_the_race_is_one_count_and_says_a_short_first_week():
     assert review.race_time(whole, race)["words"] == "10 weeks"
     partial = _days(date(2026, 12, 10), date(2026, 12, 20), 10)
     assert review.race_time(partial, race)["words"] == "a short first week, then 10 full weeks"
-    f = {"kind": "program", "shaped": "", "event": race, "race_time": "10 weeks", "training_days": 40, "runs": 40,
-         "long": 10, "strength": 0, "weekly": []}
+    f = {"kind": "program", "shaped": "", "event": race, "race_time": "a short first week, then 10 full weeks",
+         "training_days": 40, "runs": 40, "long": 10, "strength": 0, "weekly": []}
     text = onboarding.plan_text(f, review=True)
-    assert "10 weeks from now" in text and "days" not in text.split("Race day")[1].split(".")[0]
+    assert "Race day is Sun Feb 21: a short first week, then 10 full weeks." in text       # tidied (commit A)
+    assert "from now" not in text and "days" not in text.split("Race day")[1].split(".")[0]
+
+
+def test_finish_strong_says_the_gap_and_offers_the_later_date():
+    """Commit A, item 1: a kept date whose longest run is shorter than the race says so plainly, beside the later
+    date."""
+    assert onboarding.gap_line(4.6) == ("Your longest run before race day is about 4.6 mi; the race is 13.1 mi. "
+                                        "Run-walk the whole race; finishing is the goal.")
+    assert onboarding.gap_line(13.5) is None and onboarding.gap_line(None) is None
+    f = {"kind": "program", "shaped": "", "event": date(2027, 2, 20), "race_time": "11 weeks away",
+         "training_days": 29, "runs": 29, "long": 9, "strength": 0, "weekly": [], "gap": onboarding.gap_line(4.6),
+         "later": date(2027, 4, 24)}
+    text = onboarding.plan_text(f, review=True)
+    gap = text.index("Your longest run before race day is about 4.6 mi")
+    assert text.index("Or race on Apr 24, with the time to build up properly.") == text.index("\n", gap) + 1
+
+
+def test_a_blocked_hybrid_day_is_an_optional_easy_session_not_an_empty_day():
+    """Commit A, item 4: zero runs recorded, 6 run days + 2 lift days: a day the growth limit keeps free of a run
+    holds an optional walk or mobility session (no run load, no training day), said in one line."""
+    from modules.goals import generator
+    a, asked, plan = _hybrid(6, 2, 45, HISTORIES["zero"])
+    optional = [x for d in plan["days"] for x in d["sessions"] if x.get("optional")]
+    assert optional and all(x["discipline"] == "cross" and 20 <= x["amount"] <= 30 for x in optional)
+    for w in {d["week"] for d in plan["days"]}:
+        used = [d for d in plan["days"] if d["week"] == w and d["sessions"]]
+        assert len(used) <= asked and len(used) <= 6
+    facts = review.plan_facts(T, plan["days"], None)
+    lines = onboarding._fewer_than_asked({**a, "persona": "both"}, facts)
+    if facts["optional_days"]:
+        assert any(f"optional {generator.SPARE_EASY_MIN}-min walk or mobility session" in x for x in lines), lines
+    assert all("plan's usual week" not in x for x in lines)
+
+
+def test_run_walk_and_the_newer_runner_line_live_in_config_marked_ours():
+    """Commit A, item 5: 4:1 is our choice, in config with an `ours:` label, and the code reads it from there."""
+    from core.config import ROOT
+    text = (ROOT / "config" / "finish_strong.yaml").read_text()
+    head = text.split("run_walk:")[0].strip().splitlines()[-2]
+    assert head.startswith("# ours") and "run_walk: {run_min: 4, walk_min: 1}" in text
+    assert steady.RUN_WALK == {"run": 4, "walk": 1} and steady.NEWER_MI == onboarding.NEWER_MI == 10

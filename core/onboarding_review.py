@@ -38,6 +38,11 @@ def _day(d: date) -> str:
     return f"{d:%a %b} {d.day}"
 
 
+def quoted(words: str) -> str:
+    """Their own words, quoted as said (never pasted into a sentence of ours: "…my forearms…" reads as ours)."""
+    return "\u201c" + words.strip().rstrip(".").replace("\u201c", "").replace("\u201d", "") + "\u201d"
+
+
 def _hm(minutes: float) -> str:
     h, m = divmod(round(minutes), 60)
     return f"{h}:{m:02d}"
@@ -164,7 +169,11 @@ def plan_facts(t, days: list[dict], p) -> dict:
 
     def training_days(w):
         return sum(1 for d in days if d["week"] == w and any(not x.get("optional") for x in d["sessions"]))
-    return {"days": training_days(usual), "first_days": training_days(first), "runs": len(runs), "miles": _mi(sum(x.get("amount") or 0 for x in runs)), "lifts": len(lifts),
+
+    def optional_days(w):
+        return sum(1 for d in days if d["week"] == w and d["sessions"] and all(x.get("optional") for x in d["sessions"]))
+    return {"days": training_days(usual), "first_days": training_days(first), "optional_days": optional_days(usual),
+            "first_optional": optional_days(first), "runs": len(runs), "miles": _mi(sum(x.get("amount") or 0 for x in runs)), "lifts": len(lifts),
             "build_weeks": len({d["week"] for d in days if d["phase"] == "build_up"}),
             "first_week_mi": _mi(sum(x.get("amount") or 0 for x in first_runs)),
             "first_long_mi": _mi(max((x.get("amount") or 0 for x in longs), default=0)) if longs else None,
@@ -201,7 +210,7 @@ def code_text(f: dict) -> str:
     if f.get("changed"):
         lines.append(f["changed"])
     if f.get("goal_words"):
-        lines.append(f"You want to {f['goal_words'].rstrip('.')}, so I'll start you on a plan you can keep.")
+        lines.append(f"Your goal, in your words: {quoted(f['goal_words'])}. I'll start you on a plan you can keep.")
     if (told.get("weekly_mi") or told.get("longest_mi")) and f.get("told_ack"):
         pass                                  # their words were just acknowledged in one line above the review
     elif told.get("weekly_mi") or told.get("longest_mi"):
@@ -240,12 +249,10 @@ def code_text(f: dict) -> str:
                          f"over {_pl(p['build_weeks'], 'week')} to about {_num(p['miles'])} mi a week before adding "
                          f"anything harder.")
         elif usual:
-            lines.append(f"The plan's usual week: {usual}" + (f", about {_num(p['miles'])} mi" if p["runs"] else "")
-                         + ".")
+            lines.append(f"Your week: {usual}" + (f", about {_num(p['miles'])} mi" if p["runs"] else "") + ".")
     if kept:
         lines.append(f"Keeping {race['date']}, the long run builds first and gets to about "
-                     f"{_num(kept['long_mi'] or 0)} mi by race week, with short, easy midweek runs. Race at an easy "
-                     f"pace: finishing strong is the goal.")
+                     f"{_num(kept['long_mi'] or 0)} mi by race week, with short, easy midweek runs.")
         if kept.get("conditioning"):
             lines.append("On top of the running, easy bike, elliptical and mobility sessions are there on days that "
                          "allow them, off your feet.")

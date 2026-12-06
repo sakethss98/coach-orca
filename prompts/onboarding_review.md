@@ -8,7 +8,7 @@ Rules:
   time, distance, pace or percentage of your own, and drop none.
 - Keep every point code made, in the same order; add no new advice, no new claim about their body or their data, and
   no reason or "because" that code's review doesn't give.
-- "The plan's usual week" is the plan, not what they did: never say "for you" or "you've been" about it.
+- "Your week: …" is the plan's week, not what they did: never say "you've been" or "you do" about it.
 - 2 to 5 sentences. No greeting, no sign-off, no question at the end.
 - Never name a device, an app or a data source. Never say "safety check", "the system", "the algorithm" or "code".
 - Only where code's review says a target should wait: say it kindly and clearly. Nowhere else.

@@ -190,9 +190,23 @@ def describe_sessions(sessions: list[dict]) -> str:
     return ", ".join(_unit(k, v) for k, v in sorted(n_of.items(), key=lambda kv: -kv[1]))
 
 
+def starting(words: str) -> str:
+    """A drafted mix's line: their goal quoted as they said it, never pasted into our sentence."""
+    w = (words or "").strip().rstrip(".").replace("\u201c", "").replace("\u201d", "")
+    return f"It's a starting mix for your goal: \u201c{w}\u201d." if w else "It's a starting mix for your goal."
+
+
+def supports(mix: dict) -> str | None:
+    """A curated mix's source line: what the source supports, and that the mix (the weights) is ours."""
+    if mix.get("drafted") or not mix.get("name") or mix["name"] not in config()["mixes"]:
+        return None
+    return config()["mixes"][mix["name"]]["supports"]
+
+
 def why(mix: dict) -> str:
-    """The stored why, said plainly: the curated reason and its source, or a drafted mix's starting point."""
+    """The stored why, said plainly: what the source supports and the mix's reason, or a drafted mix's starting
+    point."""
     if mix.get("drafted"):
-        return f"It's a starting mix for {mix.get('words') or 'your goal'}: no published plan fits it exactly, so I " \
-               f"weighted the blocks from your goal and we'll adjust as you go."
-    return f"{mix['why']} (Based on {mix['source']}.)"
+        return f"{starting(mix.get('words') or '')} No published plan fits it exactly, so I weighted the blocks " \
+               f"from your goal; we'll adjust as you go."
+    return f"{supports(mix)} {config()['mixes'][mix['name']]['why']}"
