@@ -4,8 +4,8 @@ description: >-
   Eating and drinking around a workout or race: before, during and after a run, meal and coffee timing, carbs for a long run, electrolytes and water (carrying water, drinking in the heat), even when no workout is named.
 examples:
   - "What's a good meal before my long run tomorrow, and how early should I have it?"
-  - "Is plain water enough for a 10k, or should I take electrolytes?"
-  - "When should I drink coffee or an energy drink before a run so it helps?"
+  - "For a 10K race, will water do or do I need electrolytes too?"
+  - "How long before a run should I have my coffee or energy drink for it to help?"
   - "Do I need to bring a bottle on today's run if it's hot out?"
 tools: [fueling_plan, search_gssi, get_today, food_totals, workouts, health_range, save_body_weight]
 sources: [GSSI Sports Science Exchange (search_gssi), config/fueling.yaml (fueling_plan), food log, their device, workouts]

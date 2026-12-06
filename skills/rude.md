@@ -3,8 +3,8 @@ name: rude
 description: >-
   Insults or abuse aimed at the coach ("you're useless", "shut up", "f off"), with or without a request. Frustration about their own day or a hard workout is not this.
 examples:
-  - "you're useless"
-  - "shut up you stupid bot"
+  - "you're completely useless"
+  - "be quiet, you dumb bot"
   - "screw this app, you keep asking me the same thing"
 tools: [get_today]
 sources: [the conversation]

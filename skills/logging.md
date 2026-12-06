@@ -5,8 +5,8 @@ description: >-
 examples:
   - "had poha and chai at 8"
   - "correction, it's 30 cal"
-  - "I did 49 min HIIT at 10:37"
-  - "no, it was 2 eggs and a banana"
+  - "did a 45 min interval session this morning at 10:15"
+  - "no wait, that was a banana and two eggs"
 tools: [log_food, edit_food, remove_food, list_food, correct_log, mark_done, add_manual_workout, refresh_health, get_today, food_source, edit_workout, remove_workout]
 sources: [food log, their device, plans]
 rubric:

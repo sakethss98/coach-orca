@@ -3,9 +3,9 @@ name: off_topic
 description: >-
   Nothing to do with training, food, sleep, health or their goals (poems, sports scores, taxes, coding).
 examples:
-  - "write me a poem"
-  - "who won the game last night?"
-  - "help me with my taxes"
+  - "can you write a short poem for me"
+  - "what was the score in last night's game?"
+  - "can you sort out my tax return"
 tools: []
 sources: []
 decline: >-

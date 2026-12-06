@@ -3,7 +3,7 @@ name: trends_patterns
 description: >-
   More than one day or a past day: totals, averages, comparisons, patterns and habits ("which days do I usually..."), a past day's summary or food, follow-ups about other days, and how today is going ("how's my day").
 examples:
-  - "What was my protein intake across the past 7 days?"
+  - "How much protein did I get over the last week?"
   - "Give me a recap of Oct 3."
   - "Was this week better or worse than the one before?"
 tools: [food_totals, workouts, health_range, day_summary, get_score, list_food, get_today, training_load]

@@ -7,7 +7,7 @@ examples:
   - "Can I do a long hike in May with my knee?"
   - "Which phase of my plan am I in this week?"
   - "Could I be ready for a triathlon by next summer?"
-  - "I want to be a runner who also lifts"
+  - "I'd like to run and lift weights as one long-term thing"
   - "Can my week have a bit more stretching and fewer runs?"
   - "How come my plan has so much yoga in it?"
   - "push Thursday's easy run to Friday"

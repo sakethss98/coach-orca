@@ -5,7 +5,7 @@ description: >-
 examples:
   - "I feel wiped out this morning, why?"
   - "Any tips to get deeper sleep?"
-  - "how hard can I go today?"
+  - "how much can I push it today?"
 tools: [get_today, health_range, refresh_health, workouts, save_bedtime]
 sources: [their device]
 rubric:

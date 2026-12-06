@@ -4,8 +4,8 @@ description: >-
   Pain, an injury, or feeling sick: what might cause it, what to do about training, and when to see a doctor or physio.
 examples:
   - "My toes hurt when I run, what's wrong? How do I train them?"
-  - "my knee hurts after long runs"
-  - "I have a cold, should I run?"
+  - "my knee aches after my longer runs"
+  - "I've got a cold, is running a bad idea?"
 tools: [get_today, workouts, remember, save_limit, end_limit]
 sources: [workouts, their device]
 rubric:

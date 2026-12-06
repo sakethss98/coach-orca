@@ -167,6 +167,9 @@ def test_skill_examples_never_copy_a_labeled_message_and_own_the_tuned_routes():
     for name, examples in added.items():
         for example in examples:
             assert example in found[name].examples and example.lower() not in labeled, (name, example)
+    for name, skill in found.items():                     # none at all (the 17 older copies paraphrased 2026-12-06)
+        for example in skill.examples:
+            assert example.strip().lower() not in labeled, (name, example)
     assert "moving, adding, dropping, resizing or swapping a planned session" in found["goal_program"].description
     assert "a change to their own setup" in found["memory"].description
     assert "that is goal_program" in found["training"].description
