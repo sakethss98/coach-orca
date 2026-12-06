@@ -42,11 +42,13 @@ def decide(current: int, low: int, high: int, weeks: list[dict]) -> int:
     return current
 
 
-def line(before: int, after: int, what: str = "training days") -> str | None:
-    """The one line under the next day plan, or None when nothing changed. Neutral words only."""
+def line(before: int, after: int, what: str = "training days", next_week: bool = False) -> str | None:
+    """The one line under the next day plan, or None when nothing changed. Neutral words only. `next_week`: this week
+    couldn't change safely, so the change starts next week."""
+    when = "Next week" if next_week else "This week"
     if after < before:
-        return (f"This week has {after} {what} instead of {before}, to fit how last week went. We'll add one back "
+        return (f"{when} has {after} {what} instead of {before}, to fit how last week went. We'll add one back "
                 f"once the weeks feel steady.")
     if after > before:
-        return f"Two steady weeks in a row, so this week goes up to {after} {what}."
+        return f"Two steady weeks in a row, so {when.lower()} goes up to {after} {what}."
     return None

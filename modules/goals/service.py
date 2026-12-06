@@ -57,14 +57,49 @@ def profile_for(user, goal: dict, t: Template, start: date, now: datetime, use_f
 
 def replan_future(user, goal: dict, day: date, now: datetime, use_fixtures: bool, reason: str,
                   dry_run: bool = False, extra: dict | None = None, keep_this_week: bool = False) -> str | None:
-    """The coming days built again from today (their level now, their saved days off), the days already past kept;
-    saved only if the whole plan passes every check. None when saved, else why not (nothing changed). `dry_run`:
-    checked, never saved; `extra`: standing changes to try on top of theirs (`tweaks`; "days_per_week").
-    `keep_this_week`: the rest of the current plan week stays as planned and the change starts with the next week (a
-    rebuild mid-week otherwise starts at the next week's anchor and leaves the rest of this week empty)."""
+    """`replan` (below), saying only why it couldn't (None when it did). Callers that tell them what happened read
+    `replan` itself (the long run's new day, "from next week")."""
+    return replan(user, goal, day, now, use_fixtures, reason, dry_run, extra, keep_this_week)["problem"]
+
+
+def replan(user, goal: dict, day: date, now: datetime, use_fixtures: bool, reason: str, dry_run: bool = False,
+           extra: dict | None = None, keep_this_week: bool = False) -> dict:
+    """The coming days built again (their level now, their saved days off, their answers), saved only if the whole
+    plan passes every check. Returns {"problem": None or why not (nothing changed), "from_next_week": bool,
+    "long_moved": (from_day, to_day) or None}.
+
+    Mid-week (follow-ups, 2026-12-06): the new plan is built from the start of the current plan week, so the rest of
+    this week is filled from it: days already past (and today, when something on it is done) stay as they were,
+    today onward is rebuilt, and every check runs on the whole plan, this week included. This week's long run never
+    just disappears: it stays on its day or moves (`long_moved`, said in one line). When this week can't pass the
+    checks (or would lose its long run), the old remaining sessions stay and the change starts with next week
+    (`from_next_week`). `keep_this_week` asks for that directly (the weekly suggestion). `dry_run`: checked, never
+    saved; `extra`: standing changes to try on top of theirs (`tweaks`; "days_per_week")."""
+    old = db.program_days(goal["id"])
+    this_week = next((d["week"] for d in old if d["date"] == day), None)
+    if not keep_this_week and this_week is not None:
+        week_start = min(d["date"] for d in old if d["week"] == this_week)
+        found = _rebuild(user, goal, day, now, use_fixtures, extra, old, keep_until=None, build_from=week_start)
+        if found.get("merged") is not None and not found["problem"]:
+            long_from, long_to = _long_this_week(old, found["merged"], day, this_week)
+            if long_from is None or long_to is not None:
+                return _commit(goal, found, day, reason, dry_run, False,
+                               (long_from, long_to) if long_from and long_to and long_from != long_to else None)
+    last = max((d["date"] for d in old if d["week"] == this_week), default=day) if this_week is not None else day
+    found = _rebuild(user, goal, day, now, use_fixtures, extra, old, keep_until=max(day, last), build_from=None)
+    if found["problem"]:
+        return {"problem": found["problem"], "from_next_week": False, "long_moved": None}
+    return _commit(goal, found, max(day, last), reason, dry_run, this_week is not None and last > day, None)
+
+
+def _rebuild(user, goal: dict, day: date, now: datetime, use_fixtures: bool, extra: dict | None, old: list[dict],
+             keep_until: date | None, build_from: date | None) -> dict:
+    """A new plan merged with the days kept: {"problem", "merged", "best"}. `build_from`: the plan is built from the
+    start of this week and taken from today on (past days, and today when something on it is done, kept);
+    `keep_until`: every old day through it is kept and the plan is built from the day after (the old way)."""
     import dataclasses
     t = template_of(goal)
-    start = _start(day)
+    start = build_from or _start(keep_until or day)
     event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
     p, _ = profile_for(user, goal, t, start, now, use_fixtures)
     if extra and extra.get("days_per_week"):
@@ -74,32 +109,74 @@ def replan_future(user, goal: dict, day: date, now: datetime, use_fixtures: bool
     best = best_plan(t, p, start, event, strength_for(user, goal), direction.days_by_discipline(rules),
                      recovery_for(goal, start))
     if best["plan"] is None:
-        return "the plan wouldn't fit before your race that way" if not best["a"]["feasible"] else \
-            "it wouldn't pass the plan's safety checks"
+        return {"problem": "the plan wouldn't fit before your race that way" if not best["a"]["feasible"] else
+                "it wouldn't pass the plan's safety checks", "merged": None, "best": best}
     plan = best["plan"]
-    if not dry_run:
-        db.update_goal(goal["id"], variant=best["variant"], preview_json=best["a"])
-    old = db.program_days(goal["id"])
-    if keep_this_week:
-        this_week = next((d["week"] for d in old if d["date"] == day), None)
-        last = max((d["date"] for d in old if d["week"] == this_week), default=day)
-        day = max(day, last)                       # the old days through this week's last day are kept
-    past = [d for d in old if d["date"] <= day]
-    offset = max((d["week"] for d in past), default=0)
-    coming = tweaks(goal, [{**d, "week": d["week"] + offset} for d in plan["days"] if d["date"] > day], extra)
+    if build_from is not None:
+        today = next((d for d in old if d["date"] == day), None)
+        today_done = bool(today) and any(x.get("status") in ("done", "skipped") for x in today["sessions"])
+        cut = day if today_done else day - timedelta(days=1)        # kept: through yesterday, or today when done
+        past = [d for d in old if d["date"] <= cut]
+        first_new = next((d for d in plan["days"] if d["date"] > cut), None)
+        old_week = next((d["week"] for d in old if first_new and d["date"] == first_new["date"]), None)
+        if first_new is None or old_week is None:
+            return {"problem": "it wouldn't pass the plan's safety checks", "merged": None, "best": best}
+        offset = old_week - first_new["week"]
+        coming = tweaks(goal, [{**d, "week": d["week"] + offset} for d in plan["days"] if d["date"] > cut], extra)
+        weeks_before = {d["week"] for d in past if d["week"] < old_week}
+    else:
+        past = [d for d in old if d["date"] <= keep_until]
+        offset = max((d["week"] for d in past), default=0)
+        coming = tweaks(goal, [{**d, "week": d["week"] + offset} for d in plan["days"] if d["date"] > keep_until],
+                        extra)
+        weeks_before = {d["week"] for d in past}
     merged = past + coming
-    # The days already past were planned under their days a week then (fewer now must not fail them); the coming
-    # days were checked against the new count when they were made (plan["errors"]).
-    before = max((sum(1 for d in past if d["week"] == w and d["sessions"]) for w in {d["week"] for d in past}),
-                 default=0)
+    # Weeks already finished were planned under their days a week then (fewer now must not fail them); the week in
+    # progress and the coming ones are checked against the new count.
+    before = max((sum(1 for d in past if d["week"] == w and d["sessions"]) for w in weeks_before), default=0)
     held = dataclasses.replace(p, days_per_week=max(p.days_per_week, before))
-    if plan["errors"] or validate_plan(merged, held, t, goal["variant"]):
-        return "it wouldn't pass the plan's safety checks"
-    if dry_run:
-        return None
-    _save(goal, merged)
-    db.add_program_adjustments(goal["id"], [{"day": day, "kind": "replanned", "reason": reason}])
-    return None
+    finished = max(weeks_before, default=0)          # weeks wholly past were checked when they were planned
+    errors = [e for e in validate_plan(merged, held, t, goal["variant"]) if _week_of_error(e) is None
+              or _week_of_error(e) > finished]
+    if plan["errors"] or errors:
+        return {"problem": "it wouldn't pass the plan's safety checks", "merged": None, "best": best}
+    return {"problem": None, "merged": merged, "best": best}
+
+
+def _week_of_error(error: str) -> int | None:
+    """The plan week a validator error is about ("plan week 3: …"), or None."""
+    import re
+    m = re.match(r"plan week (\d+)\b", error)
+    return int(m.group(1)) if m else None
+
+
+def _long_this_week(old: list[dict], merged: list[dict], day: date, week: int) -> tuple[date | None, date | None]:
+    """This week's long run still to come: (its day in the old plan, its day in the new one, or None when it's
+    gone). (None, None) when this week had none left."""
+    def long_day(days):
+        return next((d["date"] for d in days if d["week"] == week and d["date"] >= day for x in d["sessions"]
+                     if x["discipline"] == "run" and x["type"] == "long"
+                     and x.get("status", "planned") == "planned"), None)
+    return long_day(old), long_day(merged)
+
+
+def _commit(goal: dict, found: dict, day: date, reason: str, dry_run: bool, from_next_week: bool,
+            long_moved) -> dict:
+    if not dry_run:
+        db.update_goal(goal["id"], variant=found["best"]["variant"], preview_json=found["best"]["a"])
+        _save(goal, found["merged"])
+        db.add_program_adjustments(goal["id"], [{"day": day, "kind": "replanned", "reason": reason}])
+    return {"problem": None, "from_next_week": from_next_week, "long_moved": long_moved}
+
+
+def replan_line(result: dict) -> str:
+    """The one line a rebuild adds: where this week's long run went, or that the change starts next week."""
+    if result.get("from_next_week"):
+        return "This week stays as planned; the change starts from next week."
+    moved = result.get("long_moved")
+    if moved:
+        return f"Your long run this week moves from {moved[0]:%A} to {moved[1]:%A}."
+    return ""
 
 
 def recovery_for(goal: dict, start: date) -> list[float]:
@@ -463,13 +540,15 @@ def adapt_range(user, goal: dict, day: date, now: datetime, use_fixtures: bool) 
     if key != "days_per_week" and goal["template"] == steady.NAME:          # their total days follow
         total = int(a.get("days_per_week") or current) + new - current
         db.set_goal_answer(goal["id"], "days_per_week", max(1, min(6, total)), "code")
-    problem = replan_future(user, db.get_goal(goal["id"]), day, now, use_fixtures, f"{key} {current} -> {new}")
-    if problem:                                                    # it didn't pass: their days stay as they were
+    result = replan(user, db.get_goal(goal["id"]), day, now, use_fixtures, f"{key} {current} -> {new}")
+    if result["problem"]:                                                    # it didn't pass: their days stay as they were
         db.set_goal_answer(goal["id"], key, current, "code")
         if key != "days_per_week" and goal["template"] == steady.NAME:
             db.set_goal_answer(goal["id"], "days_per_week", a.get("days_per_week"), "code")
         return None
-    said = range_adapt.line(current, new, RANGE_KEYS[key])
+    said = range_adapt.line(current, new, RANGE_KEYS[key], next_week=result["from_next_week"])
+    moved = replan_line(result) if result.get("long_moved") else ""
+    said = f"{said} {moved}".strip()
     from core import users
     users.update_rules(user, {"range_note": {"text": said, "day": day.isoformat()}})
     return said

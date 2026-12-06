@@ -273,19 +273,24 @@ def test_yes_to_a_shorter_version_caps_the_coming_sessions_and_a_rebuild_keeps_i
 
 
 def test_a_suggestion_that_would_break_a_safety_check_is_never_asked(planned):
-    """Skipped (not missed) lifts aren't load, so the coming weeks would read as a jump: the shorter version is checked
-    first, fails, and isn't asked (no yes met with "I couldn't")."""
+    """Their Wednesday lower-body lift landed on Saturday twice, but a leg lift the day before the long run breaks the
+    template's rule: the move is checked first (a dry run, nothing saved), fails, and isn't asked."""
     user, goal = planned
 
     def change(days):
+        by = {d["date"]: d for d in days}
         for n in (0, 1):
             start, end = _windows()[n]
-            d, x = _first(days, start, end, lambda d, x: x["discipline"] == "strength" and x["type"] == "lower")
-            x["status"] = "skipped"
+            d, x = _first(days, start, end, lambda d, x: x["discipline"] == "strength" and x["type"] == "lower"
+                          and d["date"].weekday() == 2 and not by[d["date"] + timedelta(days=3)]["sessions"])
+            d["sessions"].remove(x)
+            by[d["date"] + timedelta(days=3)]["sessions"].append({**x, "status": "done",
+                                                                  "moved_from": d["date"].isoformat()})
     _edit(goal, change)
-    found = suggestions.skipped_type(user, TODAY)
-    assert found and not suggestions.passes(user, found["change"], TODAY, at(9), True)
-    assert suggestions.check(user, TODAY, at(9), True) is None or \
-        suggestions.check(user, TODAY, at(9), True)["rule"] != "skipped_type"
+    found = suggestions.same_move(user, TODAY)
+    assert found and found["change"]["move"] == {"type": "strength.lower", "from": 2, "to": 5}
     before = _days(goal)
+    assert not suggestions.passes(user, found["change"], TODAY, at(9), True)
+    found_now = suggestions.check(user, TODAY, at(9), True)
+    assert found_now is None or found_now["key"] != found["key"]
     assert _days(goal) == before                                                      # the check saved nothing

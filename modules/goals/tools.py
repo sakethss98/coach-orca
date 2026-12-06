@@ -842,13 +842,13 @@ def set_rest_days(days: list[Weekday], config: RunnableConfig) -> tuple[str, dic
     found = service.active(t.user)
     if not found:
         return _sent({"saved": True}, f"Saved: {names} off from now on.")
-    problem = service.replan_future(users.get(t.user.id), found[0], t.day, t.now, t.use_fixtures,
-                                    f"days off: {names}")
-    if problem:
+    result = service.replan(users.get(t.user.id), found[0], t.day, t.now, t.use_fixtures, f"days off: {names}")
+    if result["problem"]:
         return _sent({"saved": True, "replanned": False},
-                     f"Saved: {names} off. Your plan stays as it was for now: {problem}.")
+                     f"Saved: {names} off. Your plan stays as it was for now: {result['problem']}.")
+    line = service.replan_line(result)
     return _sent({"saved": True, "replanned": True}, f"Saved: {names} off from now on. Your coming days are rebuilt "
-                                                     f"around them.")
+                                                     f"around them." + (f" {line}" if line else ""))
 
 
 def _latest_words(messages: list) -> str:
@@ -882,15 +882,17 @@ def adjust_mix(messages: Messages, config: RunnableConfig) -> tuple[str, dict]:
         return _sent({"changed": False}, mixes.not_moved(current["weights"], moves, week_days))
     before = [dict(d, date=d["date"].isoformat()) for d in days]
     db.set_goal_answer(goal["id"], "mix", {**current, "weights": weights}, "user")
-    problem = service.replan_future(users.get(t.user.id), db.get_goal(goal["id"]), t.day, t.now, t.use_fixtures,
-                                    "mix: " + ", ".join(f"{'more' if s > 0 else 'less'} {n}" for n, s in done))
-    if problem:
+    result = service.replan(users.get(t.user.id), db.get_goal(goal["id"]), t.day, t.now, t.use_fixtures,
+                            "mix: " + ", ".join(f"{'more' if s > 0 else 'less'} {n}" for n, s in done))
+    if result["problem"]:
         db.set_goal_answer(goal["id"], "mix", current, "user")
-        return _sent({"changed": False}, f"I can't make that change: {problem}. Nothing changed.")
+        return _sent({"changed": False}, f"I can't make that change: {result['problem']}. Nothing changed.")
     db.set_plan_undo(t.user.id, goal["id"], before, t.now)
     db.set_goal_answer(goal["id"], "mix_undo", {"weights": current["weights"], "at": t.now.isoformat(timespec="seconds")}, "code")
     said = " and ".join(f"{'more' if s > 0 else 'less'} {mixes.blocks()[n]['label']}" for n, s in done)
     said += f". Your week: {mixes.describe(weights, week_days)}"
+    line = service.replan_line(result)
+    said += f". {line[:-1]}" if line else ""
     text = f"Done: {said}.\n{plan_view.view(users.get(t.user.id), t.now, 3, t.use_fixtures)}"
     return as_json({"changed": True, **SENT}), {"verbatim": text, "buttons": UNDO_BUTTON}
 

@@ -492,10 +492,12 @@ def update_my_answer(text: str, config: RunnableConfig) -> tuple[str, dict]:
                         "longest_session_min"):
                 if a.get(key) is not None:
                     db.set_goal_answer(goal["id"], key, a[key], "user")
-            problem = service.replan_future(user, db.get_goal(goal["id"]), t.day, t.now, t.use_fixtures,
-                                            f"their answers changed: {', '.join(found)}")
-            said += (f" Your plan stays as it was: {problem}." if problem else
-                     "\n" + plan_view.view(users.get(user.id), t.now, 3, t.use_fixtures))
+            result = service.replan(user, db.get_goal(goal["id"]), t.day, t.now, t.use_fixtures,
+                                    f"their answers changed: {', '.join(found)}")
+            line = service.replan_line(result)
+            said += (f" Your plan stays as it was: {result['problem']}." if result["problem"] else
+                     (f" {line}" if line else "") + "\n" + plan_view.view(users.get(user.id), t.now, 3,
+                                                                         t.use_fixtures))
     return as_json({"changed": True, **SENT}), {"verbatim": said, "wrote": True}
 
 
