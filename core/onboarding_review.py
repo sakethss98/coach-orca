@@ -301,7 +301,17 @@ def worded(user, f: dict, code: str) -> str:
     except Exception:
         return code
     same = sorted(NUMBERS.findall(text)) == sorted(NUMBERS.findall(code))
-    return text if text and same else code
+    return text if text and same and not picks(text, code) else code
+
+
+PICK = re.compile(r"\binstead\b|\b(I['’]d|I would|you should|let['’]s)\s+(set|pick|go|choose|recommend|suggest|aim|"
+                  r"move|switch|target)\b|\bset your sights\b", re.I)
+
+
+def picks(text: str, code: str) -> bool:
+    """The model's wording picks or recommends for them where code's review doesn't (the options and the coach's
+    pick come after the review; a date too soon is never decided for them): "I'd set your sights on Apr 24 instead"."""
+    return bool(PICK.search(text)) and not PICK.search(code)
 
 
 def _told_words(told: dict) -> str:

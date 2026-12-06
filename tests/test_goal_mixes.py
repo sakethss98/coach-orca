@@ -224,3 +224,13 @@ def test_live_fp1_33_their_words_steer_the_mix(coach, surf_plan):
     chat.print("FP1-33: their words steer the mix")
     assert done.startswith("Done: less running and more mobility and flexibility. Your week: "), done
     assert "Paddling is about half of a surf session" in why, why
+
+
+def test_words_that_change_nothing_say_why():
+    """Rock climbing's drafted mix has no running and mobility at its most for 4 days: said plainly (Commit A)."""
+    w = mix.clamp({"strength_upper": 3, "strength_full": 2, "mobility": 3, "conditioning": 1, "core": 1})
+    moves = mix.read_steer("more flexibility, less running")
+    after, done = mix.steer(w, moves, 4)
+    assert done == []
+    assert mix.not_moved(w, moves, 4) == ("Your plan has no running, and mobility and flexibility is already as much "
+                                          "as your 4 days hold, so nothing changed.")

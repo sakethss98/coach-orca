@@ -164,6 +164,23 @@ def steer(weights: dict, moves: list[tuple[str, int]], days: int) -> tuple[dict,
     return clamp(out), done
 
 
+def not_moved(weights: dict, moves: list[tuple[str, int]], days: int) -> str:
+    """Why their words changed nothing, block by block: "Your plan has no runs to cut, and mobility and flexibility is
+    already as much as your 4 days hold, so nothing changed." """
+    n_of = counts(weights, days)
+    why = []
+    for name, sign in sorted(moves, key=lambda m: m[1]):
+        label = blocks()[name]["label"]
+        if sign < 0 and not n_of.get(name):
+            why.append(f"your plan has no {label}")
+        elif sign < 0:
+            why.append(f"{label} is already as little as the plan keeps")
+        else:
+            why.append(f"{label} is already as much as your {days} days hold")
+    text = ", and ".join(why) or "that's already as far as your plan goes"
+    return f"{text[0].upper()}{text[1:]}, so nothing changed."
+
+
 def _unit(name: str, n: int) -> str:
     one, many = blocks()[name]["unit"]
     return f"{n} {one if n == 1 else many}"

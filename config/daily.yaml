@@ -43,6 +43,7 @@ limits:
   # Lower number = more important. A message goes only if, after it, there's still room for the more important ones
   # still due today (core/daily.reserve).
   priority: {daily_question: 0, day_plan: 0, signal_question: 0, reminder: 1, post_workout: 2, activity_check: 2,
-             food_checkin: 3, weight_check: 3}     # weight_check: Lose fat / Lean and toned, once a week
+             food_checkin: 3, weight_check: 3, weekly_suggestion: 2}   # weight_check: Lose fat / Lean and toned,
+  # once a week; weekly_suggestion: Sunday evening, below the morning message and the reminder (config/suggestions.yaml)
   min_gap_min: 90
   skip_if_they_wrote_within_min: 60

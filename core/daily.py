@@ -298,6 +298,9 @@ def tick(user, now: datetime, deliver, use_fixtures: bool = False) -> list[str]:
     if _sent(user, day, "day_plan") and not _sent(user, day, "weight_check") and deficit.weight_due(user, day) and \
             nudges.send(user, "weight_check", Reply(deficit.settings()["weekly"]["ask"]), now, deliver):
         out.append("weight_check")
+    from core import suggestions                     # Sunday evening: the week's one suggestion, asked (Commit C)
+    if suggestions.send(user, now, deliver, use_fixtures):
+        out.append(suggestions.KIND)
     return out
 
 

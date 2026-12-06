@@ -2292,12 +2292,14 @@ def decide_change(change_id: int, status: str, now: datetime) -> None:
         conn.execute("UPDATE pending_changes SET status = ?, decided_at = ? WHERE id = ?", (status, _iso(now), change_id))
 
 
-def expire_changes(user_id: int, now: datetime, ttl: timedelta) -> int:
-    """Changes left unanswered for `ttl` expire: nothing is changed. Returns how many."""
+def expire_changes(user_id: int, now: datetime, ttl: timedelta, ttl_by_kind: dict | None = None) -> int:
+    """Changes left unanswered for `ttl` (or their kind's own, `ttl_by_kind`) expire: nothing is changed. Returns how
+    many."""
     with connect() as conn:
-        rows = conn.execute("SELECT id, created_at FROM pending_changes WHERE user_id = ? AND status = 'waiting'",
+        rows = conn.execute("SELECT id, kind, created_at FROM pending_changes WHERE user_id = ? AND status = 'waiting'",
                             (user_id,)).fetchall()
-        old = [r["id"] for r in rows if now - datetime.fromisoformat(r["created_at"]) >= ttl]
+        old = [r["id"] for r in rows
+               if now - datetime.fromisoformat(r["created_at"]) >= (ttl_by_kind or {}).get(r["kind"], ttl)]
         for change_id in old:
             conn.execute("UPDATE pending_changes SET status = 'expired', decided_at = ? WHERE id = ?",
                          (_iso(now), change_id))

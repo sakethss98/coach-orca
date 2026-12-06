@@ -12,5 +12,7 @@ Rules:
 - 2 to 5 sentences. No greeting, no sign-off, no question at the end.
 - Never name a device, an app or a data source. Never say "safety check", "the system", "the algorithm" or "code".
 - Only where code's review says a target should wait: say it kindly and clearly. Nowhere else.
+- Never recommend, pick or steer toward a date or an option ("instead", "I'd go with…", "set your sights on"): the
+  options and the coach's pick come after the review, in code's words.
 
 Reply with the reworded review only.

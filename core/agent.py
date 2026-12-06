@@ -27,7 +27,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 
 from connectors.health import Health
 from core import bedtime, changes, changesets, chat_sessions, citations, classifier, context, db, freshness, memory, models
-from core import reply_rules, score, today_so_far, tone, units
+from core import reply_rules, score, suggestions, today_so_far, tone, units
 from core import skills as skill_files
 from core.config import CONSULT_TTL_MIN
 from core.day import day_of
@@ -250,7 +250,10 @@ def _change_answer(t, messages: list, message: str) -> str | None:
 def decide_change(state: AgentState, config) -> dict:
     """Apply or cancel the waiting change: code only, no model call."""
     result = changes.decide(turn(config), state["decide_change"])
-    return {"messages": [AIMessage(result["text"])], "code_reply": True}
+    out = {"messages": [AIMessage(result["text"])], "code_reply": True}
+    if result["applied"] and result["decided"] == suggestions.KIND and result["text"].startswith("Done"):
+        out["buttons"] = suggestions.UNDO                   # the weekly suggestion's change, one tap from undone
+    return out
 
 
 def greet(state: AgentState, config) -> dict:
@@ -824,6 +827,8 @@ def respond(state: AgentState, config) -> dict:
                          and isinstance(m.artifact, dict) and m.artifact.get("buttons")), None)   # [Undo] after an edit
     buttons = question_buttons(t, reply) or ([{"label": a, "data": b} for a, b in tool_buttons] if tool_buttons
                                              else None)
+    if state.get("code_reply") and state.get("buttons") and not buttons:    # code's own buttons (a decided yes)
+        buttons = state["buttons"]
     return {"messages": [AIMessage(content=reply, id=final.id)], "buttons": buttons}
 
 

@@ -128,3 +128,24 @@ def test_live_fp1_34_a_two_hour_gap_keeps_the_topic(coach, user):
     print(f"\n--- FP1-34 ---\n[09:00] you: {FIRST}\n        coach: {first}\n[11:00] you: {AGAIN}\n        coach: {again}")
     verdict = judge(f"{FIRST} (then, 2 hours later) {AGAIN}", again)
     assert verdict.answered, verdict
+
+
+def test_checkpoints_are_pruned_after_7_idle_days(temp_db, tmp_path):
+    """The agent's context comes from the messages table now, so LangGraph threads go after 7 idle days (was 30)."""
+    import sqlite3
+    from datetime import datetime, timezone
+    from langgraph.checkpoint.sqlite import SqliteSaver
+    from core import maintenance
+    assert maintenance.PRUNE_AFTER == timedelta(days=7)
+    path = tmp_path / "checkpoints.db"
+    conn = sqlite3.connect(path, check_same_thread=False)
+    SqliteSaver(conn).setup()
+    now = datetime(2026, 12, 6, 9, tzinfo=timezone.utc)
+    eight = db.add_chat_session(1, now - timedelta(days=8), "session-1-eight")
+    six = db.add_chat_session(1, now - timedelta(days=6), "session-1-six")
+    for thread in (eight["thread_id"], six["thread_id"]):
+        conn.execute("INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id) VALUES (?, '', 'x')", (thread,))
+    conn.commit()
+    assert maintenance.prune_checkpoints(path, now) == 1
+    assert [r[0] for r in conn.execute("SELECT thread_id FROM checkpoints")] == ["session-1-six"]
+    conn.close()

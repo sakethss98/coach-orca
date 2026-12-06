@@ -249,3 +249,12 @@ def test_live_the_review_keeps_codes_numbers(temp_db, empty_calendar, data, real
     code = __import__("json").loads(row["input_json"])["code"]
     assert sorted(review.NUMBERS.findall(first)) == sorted(review.NUMBERS.findall(code))
     print("\n" + reply.text)
+
+
+def test_the_models_words_never_pick_for_them():
+    """A date too soon: the review says what the options are; the model may not decide for them ("I'd set your
+    sights on Apr 24 instead"). Its words are dropped for code's."""
+    code = "Sat Feb 20 is 10 weeks away, and building up safely takes 19. The earliest date that fits is Sat Apr 24."
+    assert review.picks("…19 to build up safely. I'd set your sights on Sat Apr 24 instead.", code)
+    assert not review.picks("Sat Feb 20 is 10 weeks away; building up safely takes 19. The earliest that fits is "
+                            "Sat Apr 24.", code)

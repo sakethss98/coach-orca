@@ -55,13 +55,20 @@ def profile_for(user, goal: dict, t: Template, start: date, now: datetime, use_f
     return profiles.build(t, their, sig, start, db.active_limits(user.id)), sig
 
 
-def replan_future(user, goal: dict, day: date, now: datetime, use_fixtures: bool, reason: str) -> str | None:
+def replan_future(user, goal: dict, day: date, now: datetime, use_fixtures: bool, reason: str,
+                  dry_run: bool = False, extra: dict | None = None, keep_this_week: bool = False) -> str | None:
     """The coming days built again from today (their level now, their saved days off), the days already past kept;
-    saved only if the whole plan passes every check. None when saved, else why not (nothing changed)."""
+    saved only if the whole plan passes every check. None when saved, else why not (nothing changed). `dry_run`:
+    checked, never saved; `extra`: standing changes to try on top of theirs (`tweaks`; "days_per_week").
+    `keep_this_week`: the rest of the current plan week stays as planned and the change starts with the next week (a
+    rebuild mid-week otherwise starts at the next week's anchor and leaves the rest of this week empty)."""
+    import dataclasses
     t = template_of(goal)
     start = _start(day)
     event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
     p, _ = profile_for(user, goal, t, start, now, use_fixtures)
+    if extra and extra.get("days_per_week"):
+        p = dataclasses.replace(p, days_per_week=int(extra["days_per_week"]))
     t = _with_history(goal, t, p)
     rules = db.confirmed_direction_rules(user.id)
     best = best_plan(t, p, start, event, strength_for(user, goal), direction.days_by_discipline(rules),
@@ -70,19 +77,26 @@ def replan_future(user, goal: dict, day: date, now: datetime, use_fixtures: bool
         return "the plan wouldn't fit before your race that way" if not best["a"]["feasible"] else \
             "it wouldn't pass the plan's safety checks"
     plan = best["plan"]
-    db.update_goal(goal["id"], variant=best["variant"], preview_json=best["a"])
+    if not dry_run:
+        db.update_goal(goal["id"], variant=best["variant"], preview_json=best["a"])
     old = db.program_days(goal["id"])
+    if keep_this_week:
+        this_week = next((d["week"] for d in old if d["date"] == day), None)
+        last = max((d["date"] for d in old if d["week"] == this_week), default=day)
+        day = max(day, last)                       # the old days through this week's last day are kept
     past = [d for d in old if d["date"] <= day]
     offset = max((d["week"] for d in past), default=0)
-    merged = past + [{**d, "week": d["week"] + offset} for d in plan["days"] if d["date"] > day]
+    coming = tweaks(goal, [{**d, "week": d["week"] + offset} for d in plan["days"] if d["date"] > day], extra)
+    merged = past + coming
     # The days already past were planned under their days a week then (fewer now must not fail them); the coming
     # days were checked against the new count when they were made (plan["errors"]).
     before = max((sum(1 for d in past if d["week"] == w and d["sessions"]) for w in {d["week"] for d in past}),
                  default=0)
-    import dataclasses
     held = dataclasses.replace(p, days_per_week=max(p.days_per_week, before))
     if plan["errors"] or validate_plan(merged, held, t, goal["variant"]):
         return "it wouldn't pass the plan's safety checks"
+    if dry_run:
+        return None
     _save(goal, merged)
     db.add_program_adjustments(goal["id"], [{"day": day, "kind": "replanned", "reason": reason}])
     return None
@@ -144,13 +158,52 @@ def roll_forward(user, day: date, now: datetime, use_fixtures: bool) -> bool:
     p.history = {**p.history, **history}
     plan = generate(t, steady.NAME, p, start, None, 1, 0, steady.lifts_wanted(a))
     offset = max(d["week"] for d in days)
-    merged = days + [{**d, "week": d["week"] + offset} for d in plan["days"] if d["date"] > days[-1]["date"]]
+    merged = days + tweaks(goal, [{**d, "week": d["week"] + offset} for d in plan["days"]
+                                  if d["date"] > days[-1]["date"]])
     if plan["errors"] or validate_plan(merged, p, t, steady.NAME):
         log.warning("a steady plan couldn't roll forward (%s)", (plan["errors"] or ["checks"])[0][:60])
         return False
     _save(goal, merged)
     db.add_program_adjustments(goal["id"], [{"day": day, "kind": "rolled", "reason": "the next weeks added"}])
     return True
+
+
+def tweaks(goal: dict, days: list[dict], extra: dict | None = None) -> list[dict]:
+    """Their standing changes from a weekly suggestion they said yes to (core/suggestions.py), applied to newly
+    built days, so every rebuild keeps them (the caller validates the result):
+    - `weekday_moves` [{"type": "run.easy", "from": 1, "to": 2}]: that session lands on the other weekday of its
+      plan week when that day holds nothing of its discipline;
+    - `shorter` {"strength.lower": 30}: that session at most this long (its measure: minutes or km). Lower load only."""
+    import copy
+    a = answers(goal)
+    moves = (a.get("weekday_moves") or []) + ([extra["move"]] if extra and extra.get("move") else [])
+    shorter = {**(a.get("shorter") or {}), **((extra or {}).get("shorter") or {})}
+    if not moves and not shorter:
+        return days
+    days = copy.deepcopy(days)
+    by_date = {d["date"]: d for d in days}
+    for m in moves:
+        discipline, type_ = m["type"].split(".")
+        for d in days:
+            if d["date"].weekday() != m["from"]:
+                continue
+            target = by_date.get(d["date"] + timedelta(days=m["to"] - m["from"]))
+            if target is None or target["week"] != d["week"] or \
+                    any(x["discipline"] == discipline for x in target["sessions"]):
+                continue
+            found = [x for x in d["sessions"] if x["discipline"] == discipline and x["type"] == type_]
+            for x in found:
+                d["sessions"].remove(x)
+                target["sessions"].append(x)
+    for key, cap in shorter.items():
+        discipline, type_ = key.split(".")
+        for d in days:
+            for x in d["sessions"]:
+                if x["discipline"] == discipline and x["type"] == type_ and (x.get("amount") or 0) > cap:
+                    x.setdefault("capped_from", x["amount"])
+                    x["amount"] = float(cap)
+                    x.pop("content", None)              # its content is filled again for the new length
+    return days
 
 
 def _save(goal: dict, days: list[dict]) -> None:

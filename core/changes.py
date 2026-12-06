@@ -26,6 +26,9 @@ NOTHING_WAITING = "There's no change waiting for a yes."
 EXPIRED = "That question expired, so nothing was changed."
 
 APPLY: dict[str, Callable] = {}
+# A change asked in a coach-first message waits longer: the weekly suggestion goes out Sunday evening and may be
+# answered the next morning (core/suggestions.py, config/suggestions.yaml `answer_within_hours`).
+TTL_BY_KIND: dict[str, timedelta] = {}
 # Deletes and ending a goal: always asked first (2026-12-03). Plan changes aren't.
 ALWAYS_ASK = {"forget", "remove_food", "remove_workout", "end_goal"}
 
@@ -68,7 +71,7 @@ def asked(change: dict) -> str:
 
 def waiting(user, now) -> dict | None:
     """The change waiting for their yes (expired ones are closed first)."""
-    db.expire_changes(user.id, now, CHANGE_TTL)
+    db.expire_changes(user.id, now, CHANGE_TTL, TTL_BY_KIND)
     return db.waiting_change(user.id)
 
 

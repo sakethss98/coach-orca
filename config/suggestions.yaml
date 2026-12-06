@@ -1,0 +1,18 @@
+# One weekly suggestion (Commit C, 2026-12-06; core/suggestions.py): once a week, Sunday evening, code checks the last
+# 3 weeks of how they follow the plan (core/patterns.py) and, when a rule fires, asks one question with [Yes] [No].
+# Yes applies it through the plan's rebuild (every safety check first) and shows the next 3 days with [Undo]; nothing
+# is ever applied without their yes. Numbers we chose ourselves say so in an `ours:` comment.
+
+send: {weekday: 6, after: "18:00"}   # ours: Sunday (Monday = 0), from 6pm, through the coach-first limits and quiet hours
+start_after_days: 14                 # nothing before 2 full weeks on the plan
+look_back_weeks: 3
+cooldown_weeks: 4                    # a "no" blocks the same suggestion this long
+answer_within_hours: 24              # ours: the question waits this long (a Sunday-evening one answered next morning)
+
+# In priority order (the first that fires is the week's one suggestion). All ours.
+rules:
+  same_move: {weeks: 2}                        # the same session moved to the same other weekday in 2 of 3 weeks
+  time_off: {off_min: 120, share: 0.5, min_days: 3}   # most sessions 2 h+ off the planned time, over 3+ days
+  skipped_type: {weeks: 2, shorter_min: 30, shorter_km_share: 0.75}   # a type slipped in 2 of 3 weeks
+  fewer_days: {weeks: 3}                       # fewer training days done than planned, 3 weeks running
+  more_done: {weeks: 2, quiet_days: 14}        # more done than planned 2 weeks running, no pain, illness or easier days in 14

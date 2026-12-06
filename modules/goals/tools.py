@@ -490,6 +490,12 @@ def undo_plan_change(config: RunnableConfig) -> tuple[str, dict]:
     before = [dict(d, date=date.fromisoformat(d["date"])) for d in json.loads(snap["days_json"])]
     kept = [d for d in now_days if d["date"] <= t.day] + [d for d in before if d["date"] > t.day]
     db.save_program_days(goal["id"], kept)
+    undo_answers = service.answers(goal).get("undo_answers")        # a weekly suggestion's stored change
+    if undo_answers and undo_answers.get("at") == snap["created_at"]:
+        for key, value in (undo_answers.get("goal") or {}).items():
+            db.set_goal_answer(goal["id"], key, value, "user")
+        for key, value in (undo_answers.get("profile") or {}).items():
+            db.set_profile(t.user.id, key, value, "user", t.now)
     undo_mix = service.answers(goal).get("mix_undo")
     if undo_mix and undo_mix.get("at") == snap["created_at"] and service.answers(goal).get("mix"):
         db.set_goal_answer(goal["id"], "mix", {**service.answers(goal)["mix"], "weights": undo_mix["weights"]}, "user")
@@ -873,7 +879,7 @@ def adjust_mix(messages: Messages, config: RunnableConfig) -> tuple[str, dict]:
     week_days = int(service.answers(goal).get("days_per_week") or 3)
     weights, done = mixes.steer(current["weights"], moves, week_days)
     if not done:
-        return _sent({"changed": False}, "That's already as far as your plan goes that way, so nothing changed.")
+        return _sent({"changed": False}, mixes.not_moved(current["weights"], moves, week_days))
     before = [dict(d, date=d["date"].isoformat()) for d in days]
     db.set_goal_answer(goal["id"], "mix", {**current, "weights": weights}, "user")
     problem = service.replan_future(users.get(t.user.id), db.get_goal(goal["id"]), t.day, t.now, t.use_fixtures,
