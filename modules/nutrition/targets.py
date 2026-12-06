@@ -21,26 +21,45 @@ TARGET_KEYS = ["calories", "protein_g", "carbs_g", "fat_g", "fiber_g"]
 SEX_OFFSET = {"male": 5, "female": -161}
 
 
-def nutrition_settings(user) -> dict:
-    """goals.yaml `nutrition`, with protein from a confirmed direction rule (modules/goals) when they have one;
-    calories never change."""
-    from core import db
+def nutrition_settings(user, day: date | None = None) -> dict:
+    """goals.yaml `nutrition`, with protein from a confirmed direction rule (modules/goals) when they have one.
+    Get stronger's Lose fat / Lean and toned (onboarding v3, part E: modules/nutrition/deficit.py) set the deficit
+    and protein; `day` decides the day's share of it (half on a hard day, none when sick, half after feeling unwell).
+    What they told us about their body fills in what their device doesn't give."""
+    from core import db, memory
+    from modules.nutrition import deficit
     settings = dict(user.goals()["nutrition"])
     rules = db.confirmed_direction_rules(user.id) if "goals" in user.enabled_modules else {}
     if "protein_g_per_kg" in rules:
         settings["protein_g_per_kg"] = rules["protein_g_per_kg"]
+    goal = deficit.goal_of(user)
+    if goal:
+        settings["protein_g_per_kg"] = deficit.settings()["goals"][goal]["protein_g_per_kg"]
+        factor = 1.0
+        if day is not None:
+            factor = 0.0 if deficit.sick(user, day) else (0.5 if deficit.eased(user, day) else 1.0) * \
+                (deficit.settings()["hard_day_share"] if deficit.hard_day(user, day) else 1.0)
+        settings["deficit_plan"] = {"goal": goal, "factor": factor,
+                                    "adjust": int(settings.get("deficit_adjust_kcal") or 0)}
+    told = dict(user.goals().get("body") or {})
+    if memory.body_weight(user) and not told.get("weight_kg"):
+        told["weight_kg"] = memory.body_weight(user)
+    if told:
+        settings["body_told"] = told
     return settings
 
 
 def daily_targets(body: dict, goals_nutrition: dict) -> dict:
     """{"targets": {...} or None, "inputs": {...}, "reason": str | None}."""
-    weight = goals_nutrition.get("weight_kg") or body.get("weight_kg")
+    told = goals_nutrition.get("body_told") or {}          # what they told us, where their device has nothing
+    weight = goals_nutrition.get("weight_kg") or body.get("weight_kg") or told.get("weight_kg")
     inputs = {
-        "age": body.get("age"),
+        "age": body.get("age") or told.get("age"),
         "weight_kg": weight,
-        "weight_source": "goals.yaml" if goals_nutrition.get("weight_kg") else "device",
-        "height_cm": body.get("height_cm"),
-        "sex": body.get("sex"),
+        "weight_source": "goals.yaml" if goals_nutrition.get("weight_kg") else
+        "device" if body.get("weight_kg") else "them",
+        "height_cm": body.get("height_cm") or told.get("height_cm"),
+        "sex": body.get("sex") or told.get("sex"),
     }
     missing = [k for k in ("age", "weight_kg", "height_cm") if inputs[k] is None]
     if inputs["sex"] not in SEX_OFFSET:
@@ -50,7 +69,14 @@ def daily_targets(body: dict, goals_nutrition: dict) -> dict:
                 "reason": f"Their profile is missing {', '.join(missing)}, so no food targets today."}
 
     bmr = 10 * weight + 6.25 * inputs["height_cm"] - 5 * inputs["age"] + SEX_OFFSET[inputs["sex"]]
-    calories = max(bmr * goals_nutrition["activity_factor"] - goals_nutrition["deficit_kcal"], bmr)
+    maintenance = bmr * goals_nutrition["activity_factor"]
+    cut = goals_nutrition["deficit_kcal"]
+    plan = goals_nutrition.get("deficit_plan")
+    if plan:                                  # Lose fat / Lean and toned: config/fat_loss.yaml's share and cap
+        from modules.nutrition.deficit import clamp
+        cut = round(clamp(plan["goal"], maintenance, plan["adjust"]) * plan["factor"])
+    calories = max(maintenance - cut, bmr)
+    inputs["deficit_kcal"] = round(maintenance - calories)
     protein = weight * goals_nutrition["protein_g_per_kg"]
     fat = calories * goals_nutrition["fat_pct"] / 100 / 9
     carbs = max(calories - protein * 4 - fat * 9, 0) / 4

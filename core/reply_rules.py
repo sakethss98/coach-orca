@@ -62,7 +62,7 @@ ADVICE_OFFER = re.compile(r"\b(want|would\s+you\s+like|need|interested\s+in)\s+(
 # never "will" or "still"), and training soreness ("sore legs", "4 2 sore") is not pain: only a sore throat is.
 ILLNESS = re.compile(r"\b((a|my|the|this|head|chest) cold|flu|fever\w*|sick|ill|illness|injur(y|ies|ed)|pain(ful|s)?|"
                      r"hurts?|hurting|sore throat|sprain(ed)?|strain(ed)?|swollen|swelling|cough(ing)?|covid|nause\w*|"
-                     r"migraine|headache)\b", re.I)
+                     r"migraine|headache|dizzy|dizziness|light-?headed|faint(ed|ing)?|unwell)\b", re.I)
 NEGATED = re.compile(r"\b(no|not|without|zero|any)\s+(\w+\s+)?$", re.I)     # "no injuries", "not in pain"
 
 

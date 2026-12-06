@@ -4,8 +4,11 @@
     python scripts/reset_onboarding.py --user 1 --yes      # backs up, deletes, prints the counts
 
 Deleted: their onboarding answers (profile), the onboarding state, their goals with each goal's answers, program days
-and adjustments, their direction goals and rules, and sessions added for a later day (scheduled_sessions). Kept:
-everything else (wearable connections, food, workouts, plans, chats, saved facts, settings). Stop the server first.
+and adjustments, their direction goals and rules, sessions added for a later day (scheduled_sessions), the facts and
+limits onboarding saved from their injuries answer ("Injury or limit to plan around: …"), the day adjustments and the
+undo copy, and today's coach-first log (so today's messages can go again). In their rules: the waiting body-signal
+question, the range note, the fat-loss settings and the body numbers onboarding set. Kept: everything else (wearable
+connections, food, workouts, plans, chats, other saved facts, settings). Stop the server first.
 """
 import argparse
 import sys
@@ -26,7 +29,15 @@ ROWS = [
     ("scheduled_sessions", "user_id = ?"),
     ("profile", "user_id = ?"),
     ("onboarding", "user_id = ?"),
+    ("memory", "user_id = ? AND text LIKE 'Injury or limit to plan around:%'"),
+    ("limits", "user_id = ?"),
+    ("day_adjust", "user_id = ?"),
+    ("plan_undo", "user_id = ?"),
+    ("nudge_log", "user_id = ? AND day >= date('now', 'localtime')"),
 ]
+RULES_CLEARED = {"signal_pending": None, "range_note": None, "body": None,
+                 "nutrition": {"goal_deficit": None, "deficit_adjust_kcal": None, "deficit_checked": None,
+                               "deficit_eased_until": None}}
 
 
 def counts(user_id: int) -> dict[str, int]:
@@ -53,6 +64,8 @@ def main() -> None:
         for table, where in ROWS:
             if table in tables:
                 conn.execute(f"DELETE FROM {table} WHERE {where}", (a.user,))
+    from core import users
+    users.update_rules(users.get(a.user), RULES_CLEARED)
     print("Deleted: " + ", ".join(f"{t} {n}" for t, n in found.items() if n) + ". Now send /onboard in Telegram.")
 
 

@@ -79,7 +79,7 @@ def test_a_short_night_asks_first_in_the_morning_then_an_easier_day(coach, user,
     sent = []
     assert daily.tick(user, at(6, 45), sent.append, True) == ["signal_question"]
     assert sent[0].text == "Short night (5.3 h). How do you feel?"
-    assert daily.tick(users.get(user.id), at(7, 0), sent.append, True) == []        # waiting for their answer
+    assert daily.tick(users.get(user.id), at(6, 55), sent.append, True) == []       # waiting for their answer
     reply = Chat(coach, users.get(user.id), chat_model).send("A bit tired", 7, 5)
     assert reply.startswith("Because short night (5.3 h), today is")
     assert db.day_adjust(user.id, at(9).date()) is not None

@@ -34,7 +34,13 @@ def save_body_weight(user, kg: float) -> dict:
     old = [f["id"] for f in db.list_memory(user.id) if f["kind"] == "body"]
     if old:
         db.delete_memory(user.id, old)
-    return db.add_memory(user.id, BODY_WEIGHT.format(kg=round(kg, 1)), "body")
+    from datetime import datetime
+    today = datetime.now(user.tz).date()
+    db.add_body_weight(user.id, today, kg, "them")                  # the weekly fat-loss check reads these
+    fact = db.add_memory(user.id, BODY_WEIGHT.format(kg=round(kg, 1)), "body")
+    from modules.nutrition import deficit
+    deficit.weekly_check(user, today)                               # once a week, when there's a goal deficit
+    return fact
 
 
 def body_weight(user) -> float | None:

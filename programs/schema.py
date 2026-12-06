@@ -48,6 +48,8 @@ class SessionRef(BaseModel):
     amount: float | None = None   # in the discipline's measure (km sessions in the variant's unit)
     minutes: int | None = None    # stated by the template when the measure isn't time (a hike's hours)
     at: int = 0                   # days from the week's anchor (0 = the anchor day, -5 = five days before)
+    optional: bool = False        # an extra easy session, done only when their day and readiness allow: no load, no
+                                  # training day, not timed with the day's session (onboarding v3's conditioning)
 
 
 class Week(BaseModel):

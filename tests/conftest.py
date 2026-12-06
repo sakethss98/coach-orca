@@ -223,6 +223,20 @@ def stated_bedtime(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def review_in_code_words(request, monkeypatch):
+    """Scripted tests: the onboarding review is code's own text (no model call); `real_review` tests use the model."""
+    if "real_review" in request.fixturenames:
+        return
+    from core import onboarding_review
+    monkeypatch.setattr(onboarding_review, "worded", lambda user, facts, code: code)
+
+
+@pytest.fixture
+def real_review():
+    """Live tests: the onboarding review is worded by the real model (job review)."""
+
+
+@pytest.fixture(autouse=True)
 def fake_gssi(request, monkeypatch):
     """search_gssi gets FAKE_SOURCES (no server, no embeddings) in scripted tests; yields the calls made.
     Live tests and @real_mcp tests use the real server."""

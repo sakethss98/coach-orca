@@ -48,6 +48,10 @@ def refresh_data_answers(goal: dict, t: Template, sig: dict, start: date) -> Non
 def profile_for(user, goal: dict, t: Template, start: date, now: datetime, use_fixtures: bool):
     sig = signals_for(user, use_fixtures, start - timedelta(days=PROFILE_DAYS), start - timedelta(days=1), now)
     their = {**answers(goal), "rest_days": user.goals().get("rest_days") or []}     # days they keep off (saved)
+    from core import onboarding_review
+    told = onboarding_review.told_history(db.profile_answers(user.id).get(onboarding_review.TOLD))
+    if told:                                      # their runs as they told it (onboarding v3's review)
+        their["told_run"] = told
     return profiles.build(t, their, sig, start, db.active_limits(user.id)), sig
 
 
@@ -71,7 +75,13 @@ def replan_future(user, goal: dict, day: date, now: datetime, use_fixtures: bool
     past = [d for d in old if d["date"] <= day]
     offset = max((d["week"] for d in past), default=0)
     merged = past + [{**d, "week": d["week"] + offset} for d in plan["days"] if d["date"] > day]
-    if plan["errors"] or validate_plan(merged, p, t, goal["variant"]):
+    # The days already past were planned under their days a week then (fewer now must not fail them); the coming
+    # days were checked against the new count when they were made (plan["errors"]).
+    before = max((sum(1 for d in past if d["week"] == w and d["sessions"]) for w in {d["week"] for d in past}),
+                 default=0)
+    import dataclasses
+    held = dataclasses.replace(p, days_per_week=max(p.days_per_week, before))
+    if plan["errors"] or validate_plan(merged, held, t, goal["variant"]):
         return "it wouldn't pass the plan's safety checks"
     _save(goal, merged)
     db.add_program_adjustments(goal["id"], [{"day": day, "kind": "replanned", "reason": reason}])
@@ -86,10 +96,12 @@ def recovery_for(goal: dict, start: date) -> list[float]:
 
 
 def template_of(goal: dict) -> Template:
-    """The goal's template: a library one by name, or a steady plan's, built again from its answers
-    (modules/goals/steady.py)."""
+    """The goal's template: a library one by name, a steady plan's, built again from its answers
+    (modules/goals/steady.py), or a race date kept with a gentler build (its weeks stored when it was made)."""
     if goal["template"] == steady.NAME:
         return steady.template(answers(goal))
+    if goal["template"] in steady.RACE_OPTIONS:
+        return steady.race_template_of(goal["template"], answers(goal)["finish_weeks"])
     return library.load(goal["template"])
 
 
@@ -148,7 +160,7 @@ def _save(goal: dict, days: list[dict]) -> None:
     t = template_of(goal)
     their = answers(goal)
     p = profiles.build(t, their, {}, days[0]["date"] if days else date.today(), [])
-    db.save_program_days(goal["id"], content.fill(t, days, p, their.get("equipment")))
+    db.save_program_days(goal["id"], content.fill(t, days, p, their.get("equipment"), their.get("strength_goal")))
 
 
 def _start(day: date) -> date:
@@ -361,8 +373,52 @@ def adjust_quietly(user, now: datetime, day: date, use_fixtures: bool) -> None:
             db.add_program_adjustments(goal["id"], result["changes"])
         elif result["days"] != days:
             _save(goal, result["days"])
+        adapt_range(user, db.get_goal(goal["id"]), day, now, use_fixtures)
     except Exception as e:
         log.warning("goal adjustments skipped (%s)", type(e).__name__)
+
+
+RANGE_KEYS = {"days_per_week": "training days", "run_days": "run days", "lift_days": "lift days"}
+
+
+def adapt_range(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> str | None:
+    """Once a week, their days within the range they picked (modules/goals/range_adapt.py): fewer after a short
+    week, one back after two steady ones. The coming days are rebuilt and checked (nothing changes when they don't
+    pass); never inside a race's last week. Returns the line for their next day plan (also saved for it), or None."""
+    from modules.goals import range_adapt
+    a = answers(goal)
+    key = a.get("range_key")
+    if key not in RANGE_KEYS or a.get("range_low") is None or a.get(key) is None:
+        return None
+    monday = day - timedelta(days=day.weekday())
+    if a.get("range_checked") == monday.isoformat():
+        return None                                               # already decided this week
+    days = db.program_days(goal["id"])
+    if goal["event_date"] and date.fromisoformat(goal["event_date"]) - day <= timedelta(days=7):
+        return None
+    weeks = []
+    for back in range(range_adapt.STEADY_WEEKS_UP, 0, -1):
+        first, last = range_adapt.week_of(day - timedelta(days=7 * (back - 1)))
+        weeks.append(range_adapt.tally(days, first, last))
+    current = int(a[key])
+    new = range_adapt.decide(current, int(a["range_low"]), int(a["range_high"]), weeks)
+    db.set_goal_answer(goal["id"], "range_checked", monday.isoformat(), "code")
+    if new == current:
+        return None
+    db.set_goal_answer(goal["id"], key, new, "code")
+    if key != "days_per_week" and goal["template"] == steady.NAME:          # their total days follow
+        total = int(a.get("days_per_week") or current) + new - current
+        db.set_goal_answer(goal["id"], "days_per_week", max(1, min(6, total)), "code")
+    problem = replan_future(user, db.get_goal(goal["id"]), day, now, use_fixtures, f"{key} {current} -> {new}")
+    if problem:                                                    # it didn't pass: their days stay as they were
+        db.set_goal_answer(goal["id"], key, current, "code")
+        if key != "days_per_week" and goal["template"] == steady.NAME:
+            db.set_goal_answer(goal["id"], "days_per_week", a.get("days_per_week"), "code")
+        return None
+    said = range_adapt.line(current, new, RANGE_KEYS[key])
+    from core import users
+    users.update_rules(user, {"range_note": {"text": said, "day": day.isoformat()}})
+    return said
 
 
 def today_of(days: list[dict], day: date) -> dict | None:
@@ -391,7 +447,7 @@ def today_request(user, day: date) -> list[dict] | None:
     blocks = []
     for x in today["sessions"]:
         st = t.session_type(x["discipline"], x["type"])
-        if x.get("status", "planned") != "planned" or not st.plan_as:
+        if x.get("status", "planned") != "planned" or not st.plan_as or x.get("optional"):
             continue
         minutes = x.get("minutes") or (x["amount"] if t.disciplines[x["discipline"]].measure == "min" else None)
         if minutes is None and x.get("amount") and t.disciplines[x["discipline"]].measure == "km":
@@ -399,6 +455,17 @@ def today_request(user, day: date) -> list[dict] | None:
             minutes = round(x["amount"] * pace) if pace else None
         blocks.append({"workout_type": st.plan_as, "duration_min": round(minutes) if minutes else None})
     return blocks or None
+
+
+def optional_today(user, day: date) -> list[dict]:
+    """Today's optional sessions (extra conditioning, off their feet): [{"minutes", "label"}]."""
+    found = active(user)
+    if not found:
+        return []
+    goal, t, days = found
+    today = today_of(days, day)
+    return [{"minutes": round(x.get("amount") or 30), "label": t.session_type(x["discipline"], x["type"]).label}
+            for x in (today or {}).get("sessions", []) if x.get("optional") and x.get("status", "planned") == "planned"]
 
 
 def copy_days(days: list[dict]) -> list[dict]:

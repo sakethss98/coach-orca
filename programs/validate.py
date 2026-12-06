@@ -183,7 +183,9 @@ def _event_day(t: Template, weeks: list[dict]) -> int | None:
 
 def _placement(t: Template, weeks: list[dict], dated: bool, where: str, variant: str) -> list[str]:
     """The variant's placement rules, on the days as placed."""
-    anchors = [w["anchor"] for w in weeks]
+    # (a week cut short when the coming days are rebuilt mid-week has no anchor day in it: its placement was checked
+    # when it was planned, and the days around the next anchor are checked here)
+    anchors = [w["anchor"] for w in weeks if w["anchor"] is not None]
     day_sessions = {d: xs for w in weeks for d, xs in w["days"].items()}
     event_day = _event_day(t, weeks)
     errors = []
@@ -310,7 +312,7 @@ def plan_weeks(days: list[dict]) -> list[dict]:
     weeks: dict[int, dict] = {}
     for d in days:
         w = weeks.setdefault(d["week"], {"n": d["week"], "phase": d["phase"], "anchor": None, "days": {}})
-        sessions = [x for x in d["sessions"] if x.get("status") not in NOT_DONE]
+        sessions = [x for x in d["sessions"] if x.get("status") not in NOT_DONE and not x.get("optional")]
         if sessions:
             w["days"][d["date"].toordinal()] = sessions
         if d.get("anchor"):
@@ -321,7 +323,8 @@ def plan_weeks(days: list[dict]) -> list[dict]:
 def _calendar_rest(days: list[dict], t: Template) -> list[str]:
     """Every full Monday-Sunday week inside the plan has its rest days."""
     rest_needed = max(t.shared.min_rest_days, safety()["min_rest_days_per_week"])
-    by_date = {d["date"]: [x for x in d["sessions"] if x.get("status") not in NOT_DONE] for d in days}
+    by_date = {d["date"]: [x for x in d["sessions"] if x.get("status") not in NOT_DONE and not x.get("optional")]
+               for d in days}
     errors = []
     for d in days:
         if d["date"].weekday() == 0 and all(d["date"].toordinal() + i in {x.toordinal() for x in by_date}
@@ -349,8 +352,9 @@ def minutes_of(x: dict, t: Template, profile: Profile) -> float | None:
 def _time_and_limits(days: list[dict], t: Template, profile: Profile) -> list[str]:
     errors = []
     for d in days:
-        sessions = [x for x in d["sessions"] if x.get("status") not in NOT_DONE]
-        if not sessions:
+        every = [x for x in d["sessions"] if x.get("status") not in NOT_DONE]
+        sessions = [x for x in every if not x.get("optional")]          # an optional one isn't timed with the day's
+        if not every:
             continue
         label = f"{d['date']:%a %b %-d}"
         event = any(_type(t, x) and _type(t, x).event for x in sessions)
@@ -362,7 +366,7 @@ def _time_and_limits(days: list[dict], t: Template, profile: Profile) -> list[st
         elif limit and not event and sum(times) > limit * (1 + safety().get("time_slack", 0)) + EPS:
             errors.append(f"{label}: {sum(times):.0f} min of training, more than the {limit} min they have")
         for limit_ in (lim for lim in profile.limits if lim.active(d["date"])):
-            for x in sessions:
+            for x in every:
                 st = _type(t, x)
                 hit = set(st.movements if st else []) & set(limit_.avoid)
                 if hit:
@@ -376,7 +380,9 @@ def _time_and_limits(days: list[dict], t: Template, profile: Profile) -> list[st
 
 def validate_plan(days: list[dict], profile: Profile, t: Template, variant: str) -> list[str]:
     weeks = plan_weeks(days)
-    start = weeks[0]["anchor"] - 6 if weeks else 0           # the first program week's first day
+    first = next((w for w in weeks if w["anchor"] is not None), None)
+    start = first["anchor"] - 6 if first else min((d["date"].toordinal() for d in days), default=0)   # the first
+    # program week's first day
     max_days = min(profile.days_per_week, t.shared.max_sessions_per_week)
     why = "their days a week" if profile.days_per_week <= t.shared.max_sessions_per_week else "the template's maximum"
     errors = (_growth(t, weeks, profile.history, "plan") + _long_growth(t, weeks, profile.history, start, True, "plan")

@@ -38,7 +38,7 @@ def _food_lines(user, day: date, now: datetime, body: dict) -> list[str]:
              f"- So far: ~{_num(t['calories'])} kcal, {_num(t['protein_g'])} g protein, {_num(t['carbs_g'])} g carbs, "
              f"{_num(t['fiber_g'])} g fiber, {_num(t['caffeine_mg'])} mg caffeine"
              + (f", {t['alcohol_drinks']:g} alcoholic drinks" if t["alcohol_drinks"] else "") + "."]
-    targets = daily_targets(body, nutrition_settings(user))["targets"]
+    targets = daily_targets(body, nutrition_settings(user, day))["targets"]
     left = remaining(targets, t)
     if left is not None:
         lines.append(f"- Left today: {left['protein_g']} g protein and {left['calories']:,} kcal (targets "

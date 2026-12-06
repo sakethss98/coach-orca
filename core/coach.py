@@ -142,7 +142,7 @@ class Coach:
                 if built["reply"] is not None:
                     return built["reply"].text
                 agent_reply = ask_agent(session, now)
-                question = onboarding.question_now(user)
+                question = onboarding.question_now(user, after_reply=True)
                 built["reply"] = Reply(f"{agent_reply}\n\n{question.text}" if question else agent_reply,
                                        question.buttons if question else ())
                 return built["reply"].text

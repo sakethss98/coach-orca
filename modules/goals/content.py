@@ -30,7 +30,7 @@ def split_for(kind: str, lifts_per_week: int, index: int) -> str:
 
 
 def session_content(t: Template, x: dict, day: date, profile, equipment: str | None,
-                    lifts_per_week: int = 2, index: int = 0) -> dict:
+                    lifts_per_week: int = 2, index: int = 0, goal: str | None = None) -> dict:
     """The stored content of one session: {"kind": run | strength | other, "type", "minutes", "effort",
     "split", "exercises"}."""
     st = t.session_type(x["discipline"], x["type"])
@@ -39,7 +39,7 @@ def session_content(t: Template, x: dict, day: date, profile, equipment: str | N
         split = split_for(x["type"], lifts_per_week, index)
         return {"kind": "strength", "type": f"{SPLIT_WORDS[split]} strength", "split": split,
                 "minutes": round(x.get("amount") or st.default_min or 40),
-                "exercises": exercises.strength(split, day, equipment)}
+                "exercises": exercises.strength(split, day, equipment, goal=goal)}
     if t.disciplines[x["discipline"]].measure == "km":
         return {"kind": "run", "type": st.label, "minutes": round(minutes) if minutes else None,
                 "effort": EFFORT.get(x["type"], "easy")}
@@ -47,7 +47,7 @@ def session_content(t: Template, x: dict, day: date, profile, equipment: str | N
             "effort": EFFORT.get(x["type"], "easy")}
 
 
-def fill(t: Template, days: list[dict], profile, equipment: str | None) -> list[dict]:
+def fill(t: Template, days: list[dict], profile, equipment: str | None, goal: str | None = None) -> list[dict]:
     """Every planned session without content gets it (content already stored stays as it is)."""
     weeks: dict[int, list] = {}
     for d in days:
@@ -60,7 +60,7 @@ def fill(t: Template, days: list[dict], profile, equipment: str | None) -> list[
                 continue
             lifts = weeks.get(d["week"], [])
             index = next((i for i, y in enumerate(lifts) if y is x), 0)
-            x["content"] = session_content(t, x, d["date"], profile, equipment, len(lifts), index)
+            x["content"] = session_content(t, x, d["date"], profile, equipment, len(lifts), index, goal)
     return days
 
 

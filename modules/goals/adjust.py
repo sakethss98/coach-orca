@@ -53,6 +53,8 @@ def _mark_done(days: list[dict], signals_by_day: dict, today: date, t: Template)
             if left[x["discipline"]] >= DONE_SHARE * _target(x) > 0:
                 x["status"] = "done"
                 left[x["discipline"]] -= _target(x)
+            elif x.get("optional"):              # an optional session not done: nothing follows from it
+                x["status"] = "skipped"
             else:
                 x["status"] = "missed"
                 missed.append((d, x))

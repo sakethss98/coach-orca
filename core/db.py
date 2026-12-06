@@ -322,6 +322,16 @@ CREATE TABLE IF NOT EXISTS day_adjust (
     created_at    TEXT NOT NULL,
     PRIMARY KEY (user_id, day)
 );
+-- Their body weight over time (onboarding v3, part E): each saved weight, from them or their device. The weekly
+-- fat-loss check reads it (modules/nutrition/deficit.py).
+CREATE TABLE IF NOT EXISTS body_weights (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    day         TEXT NOT NULL,
+    kg          REAL NOT NULL,
+    source      TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
 -- The plan's days as they were before their last schedule edit, for [Undo] (one per person, replaced each edit).
 CREATE TABLE IF NOT EXISTS plan_undo (
     user_id     INTEGER PRIMARY KEY,
@@ -2340,3 +2350,19 @@ def delete_user_data(user_id: int) -> list[str]:
         conn.execute("DELETE FROM invites WHERE used_by = ?", (user_id,))
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     return threads
+
+
+def add_body_weight(user_id: int, day: date, kg: float, source: str) -> None:
+    """One weight for one day (a second one that day replaces it)."""
+    with connect() as conn:
+        conn.execute("DELETE FROM body_weights WHERE user_id = ? AND day = ?", (user_id, day.isoformat()))
+        conn.execute("INSERT INTO body_weights (user_id, day, kg, source, created_at) VALUES (?, ?, ?, ?, ?)",
+                     (user_id, day.isoformat(), round(kg, 2), source, _stamp()))
+
+
+def body_weights(user_id: int, since: date) -> list[dict]:
+    """[{"day", "kg", "source"}] from `since` on, oldest first."""
+    with connect() as conn:
+        rows = conn.execute("SELECT day, kg, source FROM body_weights WHERE user_id = ? AND day >= ? ORDER BY day",
+                            (user_id, since.isoformat())).fetchall()
+    return [{"day": date.fromisoformat(r["day"]), "kg": r["kg"], "source": r["source"]} for r in rows]

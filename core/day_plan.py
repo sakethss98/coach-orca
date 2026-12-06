@@ -256,4 +256,32 @@ def build(user, now: datetime, use_fixtures: bool = False, no_answer: bool = Fal
         db.set_daily_checkin(user.id, date.fromisoformat(f["day"]),
                              plan_json={"type": f["session"]["type"], "session": f["session"]["label"],
                                         "start": f["start"].isoformat(), "minutes": f["session"]["minutes"]})
-    return Reply(hype + (_worded(code_text, user) if word else code_text) + primer, BUTTONS)
+    return Reply(hype + (_worded(code_text, user) if word else code_text) + primer + _optional_note(user, now, f, use_fixtures)
+                 + _range_note(user), BUTTONS)
+
+
+OPTIONAL_LINE = ("Optional if you feel good: {minutes} min of easy {label} (bike, elliptical or mobility), off your "
+                 "feet.")
+
+
+def _optional_note(user, now: datetime, f: dict, use_fixtures: bool) -> str:
+    """Today's optional conditioning (a race date kept with extra conditioning), only when today's band is
+    maintain or push and today's session found its time: code's line."""
+    if "goals" not in user.enabled_modules or not f.get("start"):
+        return ""
+    from modules.goals import service
+    extra = service.optional_today(user, day_of(user, now))
+    if not extra or _band(user, day_of(user, now), now, use_fixtures)[0] not in ("maintain", "push"):
+        return ""
+    return "\n" + OPTIONAL_LINE.format(minutes=extra[0]["minutes"], label=extra[0]["label"])
+
+
+def _range_note(user) -> str:
+    """The line about this week's days when the coach moved them within their range (modules/goals/range_adapt.py):
+    once, under the next day plan, code's words."""
+    from core import users
+    note = (user.goals().get("range_note") or {}).get("text")
+    if not note:
+        return ""
+    users.update_rules(user, {"range_note": None})
+    return f"\n{note}"

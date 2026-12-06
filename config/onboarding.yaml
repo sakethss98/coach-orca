@@ -5,11 +5,16 @@
 # without a default is skipped then, except `required` ones.
 #
 # kind: choice (a button or the same words), choice_or_text (a button, or their own words), number (min..max),
+#       range ("3-4": stored as the top under the key, the range as <key>_range), strength_goal (a button or words),
 #       date (an inline calendar, a typed future date, or a button), weekday, minutes, zip (US, 5 digits),
 #       work (days and hours in one: "Mon-Fri 9-5"), notes (injuries and food in one), multi (tap several, then Done),
 #       time (a morning time), bedtime (8pm-3am)
+# A number outside `range` gets the step's `too_high` / `too_low` line (why, in one line), then the question again.
+# `follow_up: true`: a question an earlier answer adds; it has no counter, so "4 of 12" never changes its total.
 # A typed answer is read against every question still to come, not only this one: each one it answers is saved and
 # skipped ("Got it: 5 days a week."). Caffeine tips (on) are not asked: the plan says so in a line.
+
+heads_up: "Quick setup, about 2 minutes. Tap an option, or just type your answer in your own words anytime."
 
 just_the_plan: "just give me the plan|give me the plan|skip the rest|skip these|use the defaults|whatever you think"
 
@@ -17,27 +22,42 @@ steps:
   - key: persona                    # config/personas.yaml: each one's questions (below, `when: {persona}`) + plan builder
     ask: "What are you here for?"
     kind: choice_or_text
-    buttons: {"Race on a date": race, "Run to stay fit": fit, "Get stronger": strength, "Both: run + lift": both,
-              "New to exercise": new, "Something else": other}
+    buttons: {"Race on a date": race, "Run to stay fit": fit, "Get stronger": strength, "Hybrid style: Run + Lift": both,
+              "New to exercise": new}
     default: fit
     required: true
 
-  # --- Race on a date: the date (required: no undated race plans), level, days, minutes, long-run day
+  # A goal in their own words that maps to no persona: asked once; then their words pick one, else their data does
+  # (runs recorded: Run to stay fit; none: New to exercise). Their words are kept for the review.
+  - key: goal_more
+    when: {persona: [other]}
+    follow_up: true
+    ask: "Tell me a bit more: what would you like to be able to do?"
+    kind: choice_or_text
+    default: ""
+
+  # --- Race on a date: the date (required: no undated race plans), days, minutes, long-run day. How much they run
+  # now comes from their data (and what they tell the review), not a question.
   - key: event_date
     when: {persona: [race]}
     ask: "When's the race? Pick the date, or type it (like Mar 1)."
     kind: date
     required: true
 
-  - key: level
-    when: {persona: [race]}
-    ask: "How often do you train now?"
-    kind: choice
-    buttons: {"Not yet": new, "1–2 days": some, "3–4": regular, "5+": regular_5}
-    default: some
+  # Ranges (kind: range): a button is "low-high", a typed "4" is 4-4 and "3 or 4" is 3-4. The plan uses the top; the
+  # coach moves toward the bottom after short weeks and back up after steady ones (modules/goals/range_adapt.py).
+  - key: days_per_week
+    when: {persona: [race, new]}
+    ask: "How many days a week can you train?"
+    kind: range
+    range: [1, 6]
+    too_high: "I keep at least one rest day a week, so 6 is the most."
+    buttons: {"2–3": "2-3", "3–4": "3-4", "4–5": "4-5", "5–6": "5-6"}
+    default: "3-4"
 
   - key: recent_race                # experienced runners: easy recovery weeks first (about a week per 10 km raced)
-    when: {level: [regular_5]}
+    when: {days_per_week: {min: 5}}
+    follow_up: true
     ask: "Did you race in the last 3 weeks?"
     kind: choice
     buttons: {"No": none, "10K or shorter": 10, "Half marathon": 21.1, "Marathon or longer": 42.2}
@@ -47,21 +67,36 @@ steps:
     when: {recent_race: {not: [none]}}
     ask: "When was it? Tap, or type the date."
     kind: past_date
+    follow_up: true
     buttons: {"Last weekend": weekend_1, "2 weekends ago": weekend_2, "3 weekends ago": weekend_3}
 
-  - key: days_per_week
-    when: {persona: [race, new, other]}
-    ask: "How many days a week can you train?"
-    kind: number
-    range: [1, 7]
-    buttons: {"3": 3, "4": 4, "5": 5, "6": 6}
-    default: 4
+  # --- Run to stay fit, and Hybrid: run days, miles a week (suggested from their data only with real runs), what
+  # to work on; Hybrid also its lift days
+  - key: run_days
+    when: {persona: [fit, both]}
+    ask: "How many days a week do you want to run?"
+    kind: range
+    range: [1, 6]
+    too_high: "I keep at least one rest day a week, so 6 is the most."
+    buttons: {"2–3": "2-3", "3–4": "3-4", "4–5": "4-5", "5–6": "5-6"}
+    default: "3-4"
+
+  - key: lift_days
+    when: {persona: [strength, both]}
+    ask: "How many days a week do you want to lift?"
+    kind: range
+    range: [1, 5]
+    too_high: "5 lift days is the most I plan, so your muscles get a day to recover."
+    buttons: {"1–2": "1-2", "2–3": "2-3", "3–4": "3-4"}
+    default: "2-3"
 
   - key: minutes_per_session
-    when: {persona: [race, new, other]}
+    when: {persona: [race, new, fit, both]}
     ask: "How long can a usual session be?"
     kind: minutes
     range: [15, 240]
+    too_high: "4 hours is the longest session I plan."
+    too_low: "15 min is the shortest session I plan."
     buttons: {"30 min": 30, "45 min": 45, "60 min": 60, "90 min": 90}
     default: 45
 
@@ -72,53 +107,49 @@ steps:
     buttons: {"Saturday": saturday, "Sunday": sunday}
     default: saturday
 
-  # --- Run to stay fit, and Both: run days, miles a week (suggested from their data), what to work on
-  - key: run_days
-    when: {persona: [fit, both]}
-    ask: "How many days a week do you want to run?"
-    kind: number
-    range: [1, 6]
-    buttons: {"2": 2, "3": 3, "4": 4, "5": 5}
-    default: 3
-
-  - key: weekly_miles               # the buttons come from their last 4 weeks when there are any (onboarding.ask)
+  - key: weekly_miles               # a suggestion from their last 4 weeks only with 2+ runs (onboarding.ask)
     when: {persona: [fit, both]}
     ask: "About how many miles a week?"
     kind: distance
-    range: [2, 100]
-    buttons: {"5 mi": 5, "10 mi": 10, "15 mi": 15, "20 mi": 20}
+    range: [0, 100]
+    too_high: "100 mi a week is the most I plan for."
+    buttons: {"Not running yet": 0, "5 mi": 5, "10 mi": 10, "15 mi": 15, "20 mi": 20}
     default: 10
 
-  - key: focus
-    when: {persona: [fit]}
+  - key: focus                      # Hybrid too (2026-12-05), without Feel stronger: it already lifts
+    when: {persona: [fit, both]}
     ask: "What do you want to work on?"
     kind: choice
     buttons: {"Stay consistent": consistent, "Get faster": faster, "Run longer": longer, "Feel stronger": stronger}
+    buttons_for: {both: {"Stay consistent": consistent, "Get faster": faster, "Run longer": longer}}
     default: consistent
 
   - key: long_cap
     when: {focus: [longer]}
     ask: "How long should your long run get?"
+    follow_up: true
     kind: distance
     range: [3, 26]
     buttons: {"6 mi": 6, "8 mi": 8, "10 mi": 10, "13 mi": 13}
     default: 8
 
-  # --- Get stronger: lift days, the focus, easy runs only if they want them
-  - key: lift_days
+  # --- Get stronger: lift days (above), the goal, easy runs only if they want them
+  - key: strength_goal              # sets × reps in each lift; Lose fat and Lean and toned also set the food targets
     when: {persona: [strength]}
-    ask: "How many days a week do you want to lift?"
-    kind: number
-    range: [1, 5]
-    buttons: {"2": 2, "3": 3, "4": 4}
-    default: 3
+    ask: "What's the goal?"
+    kind: strength_goal
+    buttons: {"Build muscle": muscle, "Lose fat": lose_fat, "Lean and toned": lean, "Lift heavier": heavier}
+    default: muscle
 
-  - key: strength_focus
-    when: {persona: [strength]}
-    ask: "What's the focus?"
-    kind: choice
-    buttons: {"Overall strength": overall, "Upper body": upper, "Lower body": lower, "Build muscle": muscle}
-    default: overall
+  # Lose fat / Lean and toned with no weight, height, age and sex to compute from (no device profile): asked once,
+  # read by code (modules/nutrition/deficit.read_inputs); skipped = no calorie target, said in the review.
+  - key: body_inputs
+    when: {body_needed: [true]}
+    follow_up: true
+    ask: "For the calorie math I need your weight, height, age and sex. Type them in one line, or skip."
+    kind: body
+    buttons: {"Skip": skip}
+    default: skip
 
   - key: easy_runs
     when: {persona: [strength]}
@@ -140,6 +171,7 @@ steps:
   - key: time_zone                 # only when their ZIP's time zone couldn't be looked up (after one retry)
     when: {time_zone_needed: [true]}
     ask: "I couldn't look up your time zone. Which is it?"
+    follow_up: true
     kind: choice
     buttons: {"Central": America/Chicago, "Eastern": America/New_York, "Mountain": America/Denver,
               "Pacific": America/Los_Angeles, "Other": other}
@@ -147,6 +179,7 @@ steps:
   - key: time_zone_other
     when: {time_zone: [other]}
     ask: "Which one?"
+    follow_up: true
     kind: choice
     buttons: {"Arizona": America/Phoenix, "Alaska": America/Anchorage, "Hawaii": Pacific/Honolulu}
 
@@ -156,16 +189,16 @@ steps:
     buttons: {"Mon–Fri 9–5": "mon-fri 09:00-17:00", "It varies": varies, "Not working": none}
     default: "mon-fri 09:00-17:00"
 
-  - key: wake_time
+  - key: wake_time                  # a range's end is the morning send time; a typed time wins
     ask: "What time do you usually wake up?"
     kind: time
-    buttons: {"6:00am": "06:00", "6:30am": "06:30", "7:00am": "07:00", "7:30am": "07:30"}
+    buttons: {"Before 5am": "05:00", "5–6am": "06:00", "6–7am": "07:00", "7–8am": "08:00"}
     default: "07:00"
 
-  - key: bedtime
-    ask: "And when do you usually go to bed?"
+  - key: bedtime                    # a range's start is the workout cutoff's bedtime (ours: "Before 10pm" = 9:30pm,
+    ask: "And when do you usually go to bed?"   # the range has no start); a typed time wins
     kind: bedtime
-    buttons: {"10:00pm": "22:00", "10:30pm": "22:30", "11:00pm": "23:00", "11:30pm": "23:30"}
+    buttons: {"Before 10pm": "21:30", "10–11pm": "22:00", "11pm–12am": "23:00", "After midnight": "00:00"}
     default: "23:00"
 
   - key: preferred_time

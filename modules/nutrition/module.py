@@ -42,7 +42,7 @@ class NutritionModule:
     def score(self, user, day: date, now: datetime | None = None) -> ScoreComponent:
         """Protein, calories and meals against the day's targets (modules/nutrition/score.py)."""
         body = (self.health or Health()).bundle(user, day, now=now, allow_stale=True)["body"]
-        targets = daily_targets(body, nutrition_settings(user))["targets"]
+        targets = daily_targets(body, nutrition_settings(user, day))["targets"]
         entries = db.food_between(user.id, *day_bounds(user, day))
         return score_day(entries, targets, load_rules(), user.goal_rigor, is_after_cutoff(user, day, now))
 

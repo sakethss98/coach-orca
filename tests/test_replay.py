@@ -2364,6 +2364,16 @@ COVERAGE = {
     "FP1-15": ("test_race_buttons_all_the_way_through_then_the_plan_and_settings", None),
     "FP1-16": ("test_a_message_later_is_never_promised", "test_live_fp1_16_no_promise_of_a_later_message"),
     "FP1-17": ("test_a_dated_race_shows_the_plan_in_numbers_from_the_program", None),
+    "FP1-19": ("test_my_exact_live_case_gives_a_gentle_plan", None),
+    "FP1-20": ("test_no_goal_setup_tools_while_onboarding_is_open", None),
+    "FP1-21": ("test_unclear_notes_ask_did_you_mean_no_injuries", None),
+    "FP1-22": ("test_seven_run_days_says_why_then_asks_again", None),
+    "FP1-23": ("test_a_late_start_skips_the_morning_question_and_sends_the_plan", None),
+    "FP1-24": ("test_a_short_week_moves_a_saved_plan_to_the_bottom_of_the_range_and_says_so_once", None),
+    "FP1-25": ("test_a_date_too_soon_gets_checked_options_and_a_pick_never_a_dead_end", None),
+    "FP1-26": ("test_im_not_new_redoes_the_review_and_says_what_changed", None),
+    "FP1-27": ("test_the_models_words_are_kept_only_with_codes_numbers", "test_live_the_review_keeps_codes_numbers"),
+    "FP1-28": ("test_targets_use_the_deficit_and_2_g_per_kg_never_under_bmr", None),
     "FP1-18": ("test_rude_out_of_nowhere", "test_live_fp1_18_rude_gets_a_calm_boundary_and_no_offer_to_stop"),
 }
 
@@ -2378,13 +2388,15 @@ def test_every_scenario_in_the_doc_has_a_scripted_and_a_live_test():
     code_only_fp1 = set(re.findall(r"^- \*\*(FP1-\d+[a-z]?)\*\* ★ \(code only\)", text, re.M))
     assert sorted(ids) == sorted(COVERAGE), set(ids) ^ set(COVERAGE)
     code_only = set(re.findall(r"^- \*\*(E-\d+[a-z]?)\*\* \(code only\)", text, re.M)) | code_only_fp1
-    from tests import (test_commands, test_finish_scenarios, test_fix_pass_1, test_food_scenarios, test_freshness,
-                       test_generator, test_goal_scenarios, test_onboarding, test_program_validate, test_tone,
+    from tests import (test_commands, test_fat_loss, test_finish_scenarios, test_fix_pass_1, test_food_scenarios,
+                       test_freshness, test_generator, test_goal_scenarios, test_onboarding, test_onboarding_review,
+                       test_onboarding_v3, test_plan_sweep, test_program_validate, test_range_adapt, test_tone,
                        test_tool_rules, test_voice)
     tests = {**vars(test_generator), **vars(test_program_validate), **vars(test_goal_scenarios),
              **vars(test_food_scenarios), **vars(test_finish_scenarios), **vars(test_tool_rules), **vars(test_voice),
              **vars(test_fix_pass_1), **vars(test_commands), **vars(test_freshness), **vars(test_onboarding),
-             **vars(test_tone), **globals()}
+             **vars(test_tone), **vars(test_onboarding_v3), **vars(test_onboarding_review), **vars(test_fat_loss),
+             **vars(test_range_adapt), **vars(test_plan_sweep), **globals()}
     for scenario, (scripted, live_name) in COVERAGE.items():
         assert scripted in tests and "live_llm" not in _marks(tests[scripted]), scenario
         if scenario in code_only:                   # an engine test: no model involved, so no live run

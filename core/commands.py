@@ -151,8 +151,8 @@ def memory_text(user, now: datetime) -> str:
     from core import onboarding
     facts = [memory.describe(f) for f in memory.current(user, now.date())]
     answers = db.profile_answers(user.id)
-    said = [onboarding.SAID[k](v) for k, v in answers.items() if k in onboarding.SAID and v is not None
-            and k not in ("consent",)]
+    said = [onboarding.SAID[k](answers.get(k + onboarding.RANGE_SUFFIX) or v) for k, v in answers.items()
+            if k in onboarding.SAID and v is not None and k not in ("consent", "goal_more")]
     parts = []
     if facts:
         parts.append("What I know about you:\n" + "\n".join(f"- {f}" for f in facts))

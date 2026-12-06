@@ -768,7 +768,8 @@ def _content_of(goal, template, days, x, on):
     lifts = [y for d in days if d["week"] == next(d["week"] for d in days if d["date"] == on)
              for y in d["sessions"] if y["discipline"] == "strength"]
     return content.session_content(template, x, on, p, service.answers(goal).get("equipment"), len(lifts),
-                                   next((i for i, y in enumerate(lifts) if y is x), 0))
+                                   next((i for i, y in enumerate(lifts) if y is x), 0),
+                                   service.answers(goal).get("strength_goal"))
 
 
 @access(READ)

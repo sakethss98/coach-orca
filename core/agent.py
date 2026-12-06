@@ -163,6 +163,11 @@ def system_prompt(t, guidance: list[tuple[str, str]] = ()) -> str:
         lines.append(f"Your last message before this conversation (sent {previous['sent']:%a} "
                      f"{clock(previous['sent'])}): {previous['text'][:400]!r}. If their message answers it, act on "
                      "that answer.")
+    if _onboarding_open(t.user):           # their plan comes from onboarding: "why?" is answered from what it showed
+        from core import onboarding
+        shown = onboarding.shown_plan(t.user)
+        lines.append("Onboarding is open: their plan comes from onboarding's questions and review, not from goal "
+                     "tools." + (f" What onboarding last showed them: {shown[:1500]!r}" if shown else ""))
     facts = memory.facts(t.user, t.day)
     lines.append("Saved facts, oldest first (id: fact):" if facts else "Saved facts: none.")
     lines += [f"- {f['id']}: {memory.describe(f)}" for f in facts]
@@ -196,6 +201,11 @@ def ingest(state: AgentState, config) -> dict:
         db.abandon_pending(t.user.id)
         expired = pending["date"] == t.day.isoformat()
     message = _text(state["messages"][-1].content)
+    try:                                       # dizzy, faint, unwell on a fat-loss deficit: halved for 7 days (part E)
+        from modules.nutrition import deficit
+        deficit.note_unwell(t.user, message, t.day)
+    except Exception as e:
+        log.warning("deficit check skipped (%s)", type(e).__name__)
     first_message = sum(isinstance(m, HumanMessage) for m in state["messages"]) == 1
     previous = chat_sessions.previous_question(t.user, t.session_id, t.now) if t.session_id and first_message else None
     return {"greeting": bool(GREETING.match(message)), "expired_checkin": expired, "code_reply": False, "fresh": None,
@@ -297,9 +307,21 @@ def _program_active(t) -> bool:
     return bool(goal and goal["status"] == "active")
 
 
+# Goal setup tools: while onboarding is open (its questions, or its plan waiting for their yes), every goal is set up
+# there and only there (onboarding v3, 2026-12-05: live, the agent started the old goal questions beside it).
+GOAL_SETUP_TOOLS = {"create_goal", "answer_goal", "confirm_goal", "edit_goal", "choose_plan_option",
+                    "set_direction_goal", "confirm_direction_rules"}
+
+
+def _onboarding_open(user) -> bool:
+    from core import onboarding
+    return onboarding.active(user)
+
+
 def _waiting_for_goal(t) -> list[str]:
-    """Notes for the classifier: a goal question waiting for their answer."""
-    if "goals" not in t.user.enabled_modules:
+    """Notes for the classifier: a goal question waiting for their answer (none while onboarding is open: its own
+    questions are code's)."""
+    if "goals" not in t.user.enabled_modules or _onboarding_open(t.user):
         return []
     notes = []
     goal = db.current_goal(t.user.id)
@@ -391,6 +413,8 @@ def turn_setup(t, categories: list[str]) -> tuple[list, list[tuple[str, str]], s
         enabled = [tool for tool in enabled if tool.name != "get_score"]
     # While a change waits for their yes, its answer tool is offered whatever the route (core/changes.py).
     confirm = [CONFIRM_TOOL] if changes.waiting(t.user, t.now) else []
+    if _onboarding_open(t.user):
+        enabled = [tool for tool in enabled if tool.name not in GOAL_SETUP_TOOLS]
     picked = skill_files.chosen(skills, categories)
     if not picked:
         return ([tool for tool in enabled if tool.name not in KNOWLEDGE_TOOLS] + confirm,

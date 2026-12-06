@@ -34,9 +34,9 @@ def _matches(x: dict, name: str | None) -> bool:
     return x["discipline"] == discipline and (type_ is None or x["type"] == type_)
 
 
-def _session(t: Template, discipline: str, type_: str, amount, minutes=None) -> dict:
+def _session(t: Template, discipline: str, type_: str, amount, minutes=None, optional: bool = False) -> dict:
     return {"discipline": discipline, "type": type_, "amount": amount, "minutes": minutes,
-            "intensity": t.session_type(discipline, type_).intensity}
+            "intensity": t.session_type(discipline, type_).intensity, **({"optional": True} if optional else {})}
 
 
 def _rule(week, kind: str, session: dict | None = None):
@@ -348,6 +348,9 @@ def _smooth_growth(t: Template, weeks: list, profile: Profile) -> list[str]:
     growth, back = safety()["weekly_growth_max"], safety()["growth_lookback_weeks"]
     trimmed = []
     for name, d in t.disciplines.items():
+        if d.measure == "min":
+            trimmed += _smooth_minutes(t, name, weeks, profile, growth, back)
+            continue
         if d.measure != "km":
             continue
         loads = list((profile.history.get(name) or {}).get("weekly", []))
@@ -373,6 +376,44 @@ def _smooth_growth(t: Template, weeks: list, profile: Profile) -> list[str]:
                         x["amount"] = int((x["amount"] - cut) * 10) / 10
                 trimmed.append(f"week {week.n}: {name} trimmed to grow at most {growth * 100:.0f}%")
             loads.append(load())
+    return trimmed
+
+
+MIN_SESSION_MIN = 30          # ours: a lift trimmed for growth stays at least 30 min; fewer, longer lifts first
+
+
+def _smooth_minutes(t: Template, name: str, weeks: list, profile: Profile, growth: float, back: int) -> list[str]:
+    """The same for a discipline measured in minutes (strength): its sessions that week are shortened evenly until
+    the week fits, none under MIN_SESSION_MIN; when even that is too much, one goes (the last that week) and the rest
+    are spread again (onboarding v3, 2026-12-05: one 60-min lift in the weeks before made 2 lifts of 40 min "33%
+    over", while someone who had never lifted passed). Lower load only."""
+    from programs.validate import one_session
+    loads = list((profile.history.get(name) or {}).get("weekly", []))
+    smallest = one_session(t, name)
+    trimmed = []
+    for week in weeks:
+        def sessions():
+            return [(d, x) for d in sorted(week.days) for x in week.days[d] if x["discipline"] == name
+                    and x.get("amount") and not t.session_type(x["discipline"], x["type"]).recovery
+                    and not t.session_type(x["discipline"], x["type"]).event]
+        load = sum(x["amount"] for _, x in sessions())
+        base = max(loads[-back:], default=0)
+        limit = base * (1 + growth)
+        if base > 0 and base >= smallest - 1e-6 and load > limit + 1e-6:
+            while len(sessions()) > 1 and len(sessions()) * MIN_SESSION_MIN > limit + 1e-6:
+                d, x = sessions()[-1]
+                week.days[d].remove(x)
+                trimmed.append(f"{d:%a %b %-d}: {name}.{x['type']} dropped (lifts grow at most "
+                               f"{growth * 100:.0f}% a week)")
+            total = sum(x.get("capped_from") or x["amount"] for _, x in sessions())
+            for _, x in sessions():
+                cut = max(MIN_SESSION_MIN, int((x.get("capped_from") or x["amount"]) * limit / total))
+                if cut < x["amount"]:
+                    x.setdefault("capped_from", x["amount"])
+                    x["amount"] = float(cut)
+            trimmed.append(f"week {week.n}: {name} sessions shortened to grow at most {growth * 100:.0f}%")
+            load = sum(x["amount"] for _, x in sessions())
+        loads.append(load)
     return trimmed
 
 
@@ -433,9 +474,13 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
     for i, (w, anchor) in enumerate(zip(weeks, days_of)):
         week = _Week(i + 1, tweeks[i], w.phase, anchor, days_of[i - 1] if i else None, rules, race_day)
         week.rest_days = list(profile.rest_days or [])
+        optional = [s for s in w.sessions if s.optional]      # set aside: they're no training day and no load
         for s in w.sessions:
-            week.days.setdefault(anchor + timedelta(days=s.at), []).append(
-                _session(t, s.discipline, s.type, s.amount, s.minutes))
+            if not s.optional:
+                week.days.setdefault(anchor + timedelta(days=s.at), []).append(
+                    _session(t, s.discipline, s.type, s.amount, s.minutes))
+        week.optional = [(anchor + timedelta(days=s.at), _session(t, s.discipline, s.type, s.amount, s.minutes, True))
+                         for s in optional]
         changes += _off_days(t, week)
         wanted = 0 if w.phase == RECOVERY else per_phase.get("base" if w.phase == BUILD_UP else w.phase, 0)
         # Hybrid (lifts asked for): days set aside for them, keeping at least MIN_RUN_DAYS for the template.
@@ -454,6 +499,11 @@ def generate(t: Template, variant: str, profile: Profile, start: date, event: da
         if week.training_days() > 7 - rest_needed:
             changes += _drop_to_days(t, week, 7 - rest_needed)
     changes += _smooth_growth(t, built, profile)
+    for week in built:     # optional sessions back on their days: a second short one beside a session, or on a free
+        for day, x in getattr(week, "optional", []):          # day as long as another day stays empty
+            free = [d for d in week.window() if not week.days.get(d)]
+            if week.days.get(day) or (day in free and len(free) > 1):
+                week.days.setdefault(day, []).append(x)
     changes += _steady_lifts(t, built)
     changes += _taper_lifts(t, built, race_day)
     for week in built:

@@ -29,6 +29,10 @@ jobs:
     provider: openai
     model: gpt-6.2-sol
     params: {reasoning_effort: low}
+  review:                       # onboarding v3 (2026-12-05): the coach's review before the plan, one call per
+    provider: openai            # onboarding (a redo after "I'm not new" is one more); words code's numbers only
+    model: gpt-6.2-sol
+    params: {reasoning_effort: low}
   embeddings:                   # the GSSI index (M4 Part D)
     provider: openai
     model: text-embedding-3-small

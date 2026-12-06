@@ -159,7 +159,7 @@ def day_context(user, day: date, now: datetime, oura: dict, schedule: dict, band
     food_today = food_on(user, day)
     totals = {"yesterday": food_totals(food_on(user, day - timedelta(days=1))), "today": food_totals(food_today)}
     window, evening = evening_now(schedule, day, now, goals)
-    targets = daily_targets(oura["body"], nutrition_settings(user))
+    targets = daily_targets(oura["body"], nutrition_settings(user, day))
 
     return {
         "now": _hm(now),

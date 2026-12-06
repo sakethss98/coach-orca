@@ -43,7 +43,7 @@ def often_logged(user, now: datetime) -> list[str]:
 def _meal_size(user, day: date, now: datetime, use_fixtures: bool) -> dict | None:
     """One meal's share of what is left today (code math), or None without targets."""
     body = Health(use_fixtures).bundle(user, day, now=now, allow_stale=True)["body"]
-    targets = daily_targets(body, nutrition_settings(user))["targets"]
+    targets = daily_targets(body, nutrition_settings(user, day))["targets"]
     left = remaining(targets, food_totals(today.food_on(user, day)))
     size = meal_budget(targets, left, now)
     return {k: round(v) for k, v in size.items()} if size else None

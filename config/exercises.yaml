@@ -97,3 +97,11 @@ strength:
     - [{name: One-arm DB row, dose: "3 × 10/side", needs: dumbbells}, {name: Inverted row, dose: "3 × 8", needs: none}]
     - [{name: Reverse lunges, dose: "3 × 10/side", needs: none}]
     - [{name: Plank, dose: "3 × 40 s", needs: none}]
+
+# Get stronger's goal (onboarding v3, 2026-12-05) sets the sets × reps of the lifts counted in reps; the first lift is
+# the session's main one. Holds and per-side work keep their own dose. Our coaching choices, not a source's.
+goal_doses:
+  muscle: {main: "3–4 × 8–12", other: "3 × 10–12"}
+  heavier: {main: "4–5 × 3–6", other: "3 × 6–8"}
+  lean: {main: "3 × 12–15", other: "3 × 12–15"}
+  lose_fat: {main: "3 × 12–15", other: "3 × 12–15"}

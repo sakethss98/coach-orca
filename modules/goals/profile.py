@@ -84,13 +84,33 @@ def limits_of(rows: list[dict]) -> list[Limit]:
                   date.fromisoformat(r["end_date"]) if r["end_date"] else None) for r in rows]
 
 
+def no_runs(h: dict | None) -> bool:
+    """No runs recorded lately: nothing in the last 3 weeks (a discipline left out, or weeks of 0)."""
+    return not h or not sum(h.get("weekly") or [])
+
+
+def new_runner_floor(t: Template, history: dict, new: bool = False) -> dict:
+    """The plan starts from a short run (NEW_RUNNER), never from a template's week 1 or their target, when they're
+    new to it (`new`: onboarding sets it from their data when no runs are recorded) or when their device shows weeks
+    with no runs (onboarding v3, 2026-12-05: a wearable with no runs gave weeks of 0, and the plan had nothing to
+    grow from). With no device and their word that they run, their word stands. One run weeks ago keeps its length."""
+    out = dict(history)
+    for name, d in t.disciplines.items():
+        if d.measure == "km" and no_runs(out.get(name)) and (new or name in out):
+            longest = max((out.get(name) or {}).get("longest_30d") or 0, NEW_RUNNER["longest_30d"])
+            out[name] = {"weekly": list(NEW_RUNNER["weekly"]), "longest_30d": longest}
+    return out
+
+
 def build(t: Template, answers: dict, signals_by_day: dict, start: date, limit_rows: list[dict]) -> Profile:
     """The Profile from their answers ({key: value}) and data."""
-    history = signals.history(signals_by_day, start, t)
-    if answers.get("level") == "new":       # new to it and nothing recorded: start from a short run, not week 1
-        for name, d in t.disciplines.items():
-            if d.measure == "km" and not (history.get(name) or {}).get("longest_30d"):
-                history[name] = {**(history.get(name) or {}), **NEW_RUNNER}
+    history = new_runner_floor(t, signals.history(signals_by_day, start, t), answers.get("level") == "new")
+    told = answers.get("told_run")           # what they told the coach about their runs (onboarding v3): their
+    if told:                                 # word raises what their data shows, never lowers it
+        mine = history.get("run") or {"weekly": [0], "longest_30d": 0}
+        weekly = list(mine["weekly"]) or [0]
+        history["run"] = {"weekly": [max(w, told["weekly"][-1]) for w in weekly],
+                          "longest_30d": max(mine.get("longest_30d") or 0, told["longest_30d"])}
     pace_kinds = sorted({k for d in t.disciplines.values() if d.measure == "km" for k in d.kinds})
     runs = signals.runs(signals_by_day, pace_kinds, start - timedelta(weeks=PACE_WEEKS), start - timedelta(days=1))
     target = answers.get("target_time")

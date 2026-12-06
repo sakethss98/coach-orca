@@ -1,0 +1,34 @@
+# Food targets for Get stronger's "Lose fat" and "Lean and toned" (onboarding v3, part E, 2026-12-05;
+# modules/nutrition/deficit.py). Numbers are paraphrased from the sources as given by the user (not looked up again
+# here); lines marked `ours:` are our own choices.
+#
+# Maintenance = BMR (Mifflin-St Jeor) x activity factor, as for every food target (modules/nutrition/targets.py).
+# Helms et al. 2014 (PMID 25014731): a moderate deficit of about 500 kcal a day, with protein of 1.8-2.7 g/kg.
+# ISSN position stand on diets and body composition, 2017 (PMC5470183): leaner people keep more muscle losing slower.
+# Mettler et al. 2010 (PMID 19927027): 2.3 vs 1.0 g/kg of protein meant much less lean mass lost while dieting.
+# Resistance training protects fat-free mass during dieting (meta-analysis, PMC12406911): 2-3 lifts a week are kept.
+goals:
+  lose_fat: {share: 0.20, cap_kcal: 500, protein_g_per_kg: 2.0, words: "to lose fat"}
+  lean: {share: 0.10, cap_kcal: 250, protein_g_per_kg: 2.0, words: "to get lean and toned"}
+min_lifts: 2                    # the plan keeps at least 2 lifts a week with either goal (PMC12406911)
+
+hard_day_share: 0.5             # ours: long-run and hard days take half the deficit, so those sessions are fueled
+
+# The weekly check (ours): a weight from their device that week, else one question a week (nudge kind weight_check).
+weekly:
+  ask: "Quick weight check: what's your weight this week?"   # "your weight": their answer is saved by code
+  ask_weekday: monday           # ours: the start of their week, after the morning plan
+  fast_loss_pct: 1.0            # losing over 1% of body weight in a week eases the deficit by step_kcal
+  stall_weeks: 3                # nothing lost in this many weeks deepens it by step_kcal, within the cap
+  step_kcal: 100                # ours
+  floor_share: 0.5              # ours: eased, it never goes under half of where it started
+
+# Sick days: no deficit (an illness day from their body signals). Dizziness, fainting or feeling unwell: the deficit is
+# halved for these days (ours) and the reply ends with the medical line; chest pain, fainting and trouble breathing
+# keep "get medical care now" first (core/body_signals.py).
+unwell_words: "dizzy|dizziness|light-?headed|faint\\w*|feel(ing)? (unwell|weak|shaky)|shaky"
+unwell_halve_days: 7
+
+# What onboarding asks when the calorie math has nothing to go on (no device profile): one message, read in code.
+inputs_ask: "For the calorie math I need your weight, height, age and sex. Type them in one line, or skip."
+no_inputs_line: "Tell me your weight and height anytime and I'll set your calories."

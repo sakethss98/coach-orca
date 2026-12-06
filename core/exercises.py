@@ -4,6 +4,7 @@ the model never names an exercise of its own.
 
 Tables are monospace, at most WIDTH characters a line, between ``` lines (channels/telegram.py sends them as <pre>).
 """
+import re
 from datetime import date
 from functools import lru_cache
 
@@ -43,17 +44,24 @@ def primer(day: date, equipment: str | None = None) -> dict:
     return {"intent": lib["intent"], "items": items[:6], "minutes": sum(x["minutes"] for x in items[:6])}
 
 
-def strength(split: str, day: date, equipment: str | None = None, count: int = 6) -> list[dict]:
+def strength(split: str, day: date, equipment: str | None = None, count: int = 6, goal: str | None = None) -> list[dict]:
     """5-6 exercises for a strength session of this split (push, pull, legs, upper, lower, full_body): one from each
     group in order, the first that fits their equipment (each group lists its options best first: a barbell lift
-    before its dumbbell and bodyweight versions). [{name, dose}]."""
+    before its dumbbell and bodyweight versions). [{name, dose}]. `goal` (Get stronger's: muscle, heavier, lean,
+    lose_fat) sets the sets × reps of the lifts counted in reps (holds and per-side work keep theirs)."""
     can = has(equipment)
     out = []
     for group in library()["strength"][split]:
         fits = [x for x in group if x["needs"] in can]
         if fits:
             out.append({"name": fits[0]["name"], "dose": fits[0]["dose"]})
-    return out[:count]
+    out = out[:count]
+    doses = (library().get("goal_doses") or {}).get(goal) if goal else None
+    if doses:
+        for i, x in enumerate(out):
+            if re.fullmatch(r"\d+ × \d+", x["dose"]):                  # plain sets × reps only
+                x["dose"] = doses["main"] if i == 0 else doses["other"]
+    return out
 
 
 def table(rows: list[tuple[str, str]], head: tuple[str, str] | None = None) -> str:

@@ -6,6 +6,9 @@ send_at: {morning: wake, lunch: "10:00", evening: "12:00"}
 answer_wait_min: 90          # a daily question unanswered this long: the plan goes out for a normal day, saying so
 before_window_min: 30        # ...or this long before the earliest start in their window, whichever is first
 min_answer_min: 15           # but never sooner than this after asking
+# ours (2026-12-05): the first tick more than this past the send time (the server was down: live, it started at 1:04pm)
+# skips the morning question and sends the plan for a normal day, so a "how do you feel?" never arrives at lunch.
+late_question_min: 120
 
 # Where a session goes, by their preferred training time (inside their free time, workdays and the bedtime cutoffs).
 windows:
@@ -40,6 +43,6 @@ limits:
   # Lower number = more important. A message goes only if, after it, there's still room for the more important ones
   # still due today (core/daily.reserve).
   priority: {daily_question: 0, day_plan: 0, signal_question: 0, reminder: 1, post_workout: 2, activity_check: 2,
-             food_checkin: 3}
+             food_checkin: 3, weight_check: 3}     # weight_check: Lose fat / Lean and toned, once a week
   min_gap_min: 90
   skip_if_they_wrote_within_min: 60

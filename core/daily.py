@@ -14,7 +14,7 @@ from datetime import date, datetime, time, timedelta
 from core import db, nudges, onboarding, sources
 from core.daily_config import bands, settings
 from core.day import day_of
-from core.labels import workout_phrase
+from core.labels import clock, workout_phrase
 from core.replies import Button, Reply
 
 # --- what to ask ------------------------------------------------------------------------------------------------------
@@ -242,7 +242,18 @@ def tick(user, now: datetime, deliver, use_fixtures: bool = False) -> list[str]:
     if at and now >= at and not _sent(user, day, "day_plan"):
         ask = asks(user, use_fixtures)
         row = db.daily_checkin(user.id, day)
-        if ask and missing(row, ask):
+        late = now - at > timedelta(minutes=settings()["late_question_min"])
+        asked_signal = (user.goals().get("signal_pending") or {})
+        asked_any = bool(row and row.get("asked_at")) or (asked_signal.get("kind") == "data"
+                                                         and asked_signal.get("day") == day.isoformat())
+        if late and not asked_any:
+            # Too late for the morning question (the server wasn't running at the send time): the plan for a normal
+            # day, now, and nothing asked.
+            if not nudges.blocked(user, "day_plan", now) and nudges.send(
+                    user, "day_plan", day_plan.build(user, now, use_fixtures), now, deliver,
+                    note=f"late start: {clock(at)} send time passed"):
+                out.append("day_plan")
+        elif ask and missing(row, ask):
             if not (row and row.get("asked_at")):
                 hint = _from_watch(user, day, use_fixtures)
                 row = db.daily_checkin(user.id, day)
@@ -255,7 +266,9 @@ def tick(user, now: datetime, deliver, use_fixtures: bool = False) -> list[str]:
                         user, "day_plan", day_plan.build(user, now, use_fixtures, no_answer=True), now, deliver,
                         exempt=("gap",), note="no answer to the question"):
                     out.append("day_plan")
-        elif not nudges.blocked(user, "day_plan", now):
+        elif not nudges.blocked(user, "day_plan", now, exempt=("gap",) if asked_any else ()):
+            # (the plan that follows its own question isn't held by the 90-min gap: live, 2026-12-04, it waited
+            # from 1:30pm to 2:45pm behind the question it followed)
             from core import body_signals         # their data says take it easy: one question first (item 7)
             asked = (user.goals().get("signal_pending") or {})
             asked_today = asked.get("kind") == "data" and asked.get("day") == day.isoformat()
@@ -281,6 +294,10 @@ def tick(user, now: datetime, deliver, use_fixtures: bool = False) -> list[str]:
     food = food_checkins.due(user, now, use_fixtures)
     if food and nudges.send(user, food[0], food[1], now, deliver):
         out.append(food[0])
+    from modules.nutrition import deficit          # Lose fat / Lean and toned: one weight question a week (part E)
+    if _sent(user, day, "day_plan") and not _sent(user, day, "weight_check") and deficit.weight_due(user, day) and \
+            nudges.send(user, "weight_check", Reply(deficit.settings()["weekly"]["ask"]), now, deliver):
+        out.append("weight_check")
     return out
 
 

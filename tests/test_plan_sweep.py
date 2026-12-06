@@ -82,3 +82,82 @@ def test_every_persona_always_gives_a_plan(persona, weekly, days, minutes):
     sessions = [x for d in best["plan"]["days"] for x in d["sessions"]]
     assert sessions and all(x["type"] != "race_test" for x in sessions)          # no race-effort sessions
     assert best["plan"]["days"][-1]["date"] > START + timedelta(days=7 * 7)       # weeks ahead, rolling
+
+
+# --- live-like histories (onboarding v3, 2026-12-05) -------------------------------------------------------------
+# The live onboarding failed where every swept profile passed: a wearable with no runs gives weeks of 0 (not an empty
+# history), walks and hikes give cross-training minutes, and one 60-min lift in the weeks before made 2 lifts of 40 min
+# "33% over". These are the histories a real wearable gives.
+LIVE_LIKE = {
+    "nothing": {},
+    "zero_runs": {"run": {"weekly": [0, 0, 0], "longest_30d": 0}},
+    "one_short_run_weeks_ago": {"run": {"weekly": [0, 0, 0], "longest_30d": 1.67}},
+    "walks_and_hikes": {"cross": {"weekly": [76, 101, 64], "longest_30d": 116}},
+    "one_lift": {"strength": {"weekly": [0, 60, 0], "longest_30d": 60}},
+    "a_run_a_week": {"run": {"weekly": [5.0, 4.8, 5.2], "longest_30d": 5.2}},
+    "lifter_no_runs": {"strength": {"weekly": [90, 120, 90], "longest_30d": 60}},
+    "everything_small": {"run": {"weekly": [0, 3.2, 0], "longest_30d": 3.2}, "cross": {"weekly": [40, 0, 30],
+                         "longest_30d": 40}, "strength": {"weekly": [30, 0, 0], "longest_30d": 30}},
+}
+STEADY = [("fit", "consistent"), ("fit", "faster"), ("fit", "longer"), ("both", "consistent"), ("both", "faster"),
+          ("strength", "yes"), ("strength", "no"), ("new", None)]
+LIVE_PROFILES = list(itertools.product(STEADY, sorted(LIVE_LIKE), [3, 4, 5, 6], [None, 45], [None, 0.0]))
+
+
+def test_there_are_1024_live_like_profiles():
+    assert len(LIVE_PROFILES) == 1024
+
+
+def _steady_plan(kind, extra, history, days, minutes, weekly_km, start=START):
+    from modules.goals import profile as profiles, steady
+    a = {"persona": kind, "run_days": days if kind in ("fit", "both") else None, "weekly_km": weekly_km,
+         "focus": extra if kind in ("fit", "both") else None, "long_cap_km": 16.0,
+         "lift_days": days if kind == "strength" else None, "easy_runs": extra if kind == "strength" else None,
+         "days_per_week": days}
+    lifts = 2 if kind == "both" else 0
+    total = min(6, days + lifts if kind in ("fit", "both") else days + (2 if extra == "yes" else 0)
+                if kind == "strength" else days)
+    floored = profiles.new_runner_floor(T, history, profiles.no_runs(history.get("run")))   # as onboarding does
+    p = Profile(days_per_week=total, anchor_weekday=6, minutes_per_session=minutes, easy_pace=7.5, race_pace=7.5,
+                history=floored)
+    return best_plan(steady.template(a, floored), p, start, None, steady.lifts_wanted(a), {})
+
+
+@pytest.mark.parametrize("persona, history, days, minutes, weekly_km", LIVE_PROFILES)
+def test_live_like_histories_always_give_a_plan(persona, history, days, minutes, weekly_km):
+    kind, extra = persona
+    best = _steady_plan(kind, extra, LIVE_LIKE[history], days, minutes, weekly_km)
+    assert best["plan"] is not None and best["plan"]["errors"] == [], best["first"]
+    for x in (x for d in best["plan"]["days"] for x in d["sessions"] if x["discipline"] == "strength"):
+        assert x["amount"] >= 30                                            # a trimmed lift is never under 30 min
+
+
+def test_my_exact_live_case_gives_a_gentle_plan():
+    """User 1 on 2026-12-04: Both (run + lift), 6 run days, "0 mi", no session length, a Sunday long run, and the
+    history their Oura data gave (no runs in 3 weeks, one 1.67 km run, hikes, one 60-min lift)."""
+    from modules.goals import profile as profiles, steady
+    history = {"run": {"weekly": [0, 0, 0], "longest_30d": 1.67},
+               "cross": {"weekly": [76, 101, 64], "longest_30d": 116},
+               "strength": {"weekly": [0, 60, 0], "longest_30d": 60}}
+    a = {"persona": "both", "run_days": 6, "weekly_km": 0.0, "days_per_week": 6, "level": "regular",
+         "long_session_day": "sunday", "equipment": "gym"}
+    floored = profiles.new_runner_floor(T, history, True)                 # no runs lately: level "new"
+    p = Profile(days_per_week=6, anchor_weekday=6, minutes_per_session=None, easy_pace=7.78, race_pace=7.78,
+                history=floored)
+    best = best_plan(steady.template(a, floored), p, date(2026, 12, 5), None, steady.lifts_wanted(a), {})
+    assert best["plan"] is not None and best["plan"]["errors"] == [], best["first"]
+    first = [x for d in best["plan"]["days"] if d["week"] == 1 for x in d["sessions"]]
+    runs = [x for x in first if x["discipline"] == "run"]
+    lifts = [x for x in first if x["discipline"] == "strength"]
+    assert sum(x["amount"] for x in runs) <= 4.8 * 1.25 + 0.05               # from about a mile at a time
+    assert len(lifts) == 2 and sum(x["amount"] for x in lifts) <= 60 * 1.25 + 0.05     # 2 lifts, within 25%
+
+
+def test_no_runs_lately_means_a_new_runner_start():
+    from modules.goals import profile as profiles
+    zeros = {"run": {"weekly": [0, 0, 0], "longest_30d": 0}}
+    assert profiles.new_runner_floor(T, zeros)["run"] == {"weekly": [4.8], "longest_30d": 1.6}   # a device: no runs
+    assert profiles.new_runner_floor(T, {}, new=True)["run"] == {"weekly": [4.8], "longest_30d": 1.6}
+    assert profiles.new_runner_floor(T, {}) == {}                 # no device and their word that they run: as before
+    kept = {"run": {"weekly": [5.0, 4.8, 5.2], "longest_30d": 5.2}}
+    assert profiles.new_runner_floor(T, kept, new=True) == kept              # real runs stay as they are

@@ -9,7 +9,7 @@ personas:
   race:     {label: "Race on a date", builder: race, goal: half_marathon}
   fit:      {label: "Run to stay fit", builder: steady,
              close: "We'll keep you consistent{and_focus}."}
-  both:     {label: "Both: run + lift", builder: steady, close: "We'll keep your runs and lifts steady week by week."}
+  both:     {label: "Hybrid style: Run + Lift", builder: steady, close: "We'll keep your runs and lifts steady week by week{and_focus}."}
   strength: {label: "Get stronger", builder: steady, close: "We'll build your strength week by week."}
   new:      {label: "New to exercise", builder: steady,
              close: "We'll start gently and build up, then keep you steady."}
