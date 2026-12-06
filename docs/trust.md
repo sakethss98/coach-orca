@@ -14,6 +14,7 @@ This page is for testers. It lists what is kept about you, what leaves the coach
   Health itself; deleting the shortcuts stops it. Copies other apps write into Apple Health (for example Oura's) are
   dropped when the coach already reads that device directly. Your shortcut token can be replaced with /token, and
   /delete removes it.
+- How you follow the plan (done, skipped or moved sessions, when you train, food log days, replies to my messages) to suggest changes. I always ask before changing your plan.
 - `/delete` removes all of it. Nightly backups age out within 7 days on the server and 30 days off it.
 
 ## Outside services
