@@ -101,3 +101,6 @@ foods:
          snack_max_fiber_g: 5, after_min_protein_g: 15, look_back_days: 30}
   vegetarian: {dinner: "dal with rice", snack: "a banana or toast", after: "Greek yogurt",
                after_eggs: "2 eggs or Greek yogurt"}
+  # ours (2026-12-08): no diet told = none assumed, so plain foods with no diet in them
+  any: {dinner: "rice or pasta with your usual protein", snack: "a banana or toast", after: "Greek yogurt or milk",
+        after_eggs: "2 eggs or Greek yogurt"}

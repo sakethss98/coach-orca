@@ -463,7 +463,8 @@ def plan_ahead(scope: Literal["next_days", "this_week"], config: RunnableConfig)
     return as_json({"shown": scope, **SENT}), {"verbatim": text}
 
 
-PLAN_KEYS = {"days_per_week", "minutes_per_session", "long_session_day", "places", "rest_days", "longest_session_min"}
+PLAN_KEYS = {"days_per_week", "minutes_per_session", "long_session_day", "places", "rest_days", "longest_session_min",
+             "focus"}
 
 
 @access(WRITE)
@@ -489,7 +490,7 @@ def update_my_answer(text: str, config: RunnableConfig) -> tuple[str, dict]:
             goal = active[0]
             a = db.profile_answers(user.id)
             for key in ("days_per_week", "minutes_per_session", "long_session_day", "equipment",
-                        "longest_session_min"):
+                        "longest_session_min", "focus"):
                 if a.get(key) is not None:
                     db.set_goal_answer(goal["id"], key, a[key], "user")
             result = service.replan(user, db.get_goal(goal["id"]), t.day, t.now, t.use_fixtures,

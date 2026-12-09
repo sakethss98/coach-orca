@@ -83,7 +83,15 @@ class Coach:
             self.last_state = result
             if result.get("buttons"):
                 agent_buttons["buttons"] = tuple(Button(b["label"], b["data"], b.get("row")) for b in result["buttons"])
-            return result["messages"][-1].content
+            content = result["messages"][-1].content
+            if _logged_food(result["messages"]):          # their first food log: the diet question, once (code)
+                from core import later
+                from core.day import day_of
+                asked = later.food_moment(user, day_of(user, now), now)
+                if asked:
+                    content = f"{content}\n\n{asked.text}"
+                    agent_buttons["buttons"] = tuple(agent_buttons.get("buttons") or ()) + asked.buttons
+            return content
         code_reply = {}
         agent_buttons = {}
 
@@ -138,6 +146,13 @@ class Coach:
                 return code_reply["reply"]
             if daily.is_code_answer(user, text, now_, self.use_fixtures):
                 self._exchange(user, msg_time, text, by_code, "voice" if source == "voice" else None)
+                return code_reply["reply"]
+            from core import later                 # a setup answer asked later (bedtime, work hours, diet): code
+            if later.is_answer(user, text, now_):
+                def later_answer(session, now):
+                    code_reply["reply"] = later.answer(user, text, now, self.use_fixtures)
+                    return code_reply["reply"].text
+                self._exchange(user, msg_time, text, later_answer, "voice" if source == "voice" else None)
                 return code_reply["reply"]
             from core import reminders             # [Ready] [Move it] [Skip today], "move my run to 6pm" (code)
             if reminders.is_answer(user, text, now_):
@@ -288,3 +303,17 @@ def help_text(user) -> str:
     lines = [line for module in enabled_modules(user) for line in module.help_lines()] + CORE_HELP
     return ("Just message me in plain words:\n" + "\n".join(f"- {line}" for line in lines)
             + "\n\nOr use the menu:\n" + commands.menu_lines())
+
+
+def _logged_food(messages: list) -> bool:
+    """log_food saved something in this turn (the messages after their latest one)."""
+    import json
+    from langchain_core.messages import HumanMessage as Human, ToolMessage
+
+    def saved(m) -> bool:
+        try:
+            return bool(json.loads(m.content).get("saved"))
+        except (ValueError, TypeError, AttributeError):
+            return False
+    last = max((i for i, m in enumerate(messages) if isinstance(m, Human)), default=-1)
+    return any(isinstance(m, ToolMessage) and m.name == "log_food" and saved(m) for m in messages[last + 1:])

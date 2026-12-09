@@ -63,10 +63,18 @@ def _sessions_on(user, found, day: date) -> list[dict]:
     return out
 
 
+def wake_known(user) -> bool:
+    """They told us when they wake (the after stage asks it): until then the view shows no clock times (onboarding
+    v4, Commit 2), since every start is placed from it."""
+    return bool(db.profile_answers(user.id).get("wake_time") or (user.goals().get("schedule") or {}).get("wake_time"))
+
+
 def _time(user, day: date, minutes: int | None, kind: str | None, use_fixtures: bool,
           now: datetime | None = None) -> str:
-    """Its start: the first time that fits their day (from now, for today)."""
+    """Its start: the first time that fits their day (from now, for today); none until their wake time is known."""
     from core import day_plan
+    if not wake_known(user):
+        return ""
     try:
         at = day_plan.best_start(user, day, now or datetime.combine(day, time(0), user.tz), minutes or 30,
                                  kind or "easy_run", use_fixtures)
@@ -97,7 +105,7 @@ def _today_lines(user, now: datetime, use_fixtures: bool) -> list[str]:
     if not f or f["session"].get("rest"):
         return [_line("", "Rest day", None)]
     s = f["session"]
-    at = clock(f["start"]) if f["start"] else "no time"
+    at = (clock(f["start"]) if f["start"] else "no time") if wake_known(user) else ""
     return [_line(at, _short(s["label"]), s["minutes"])]
 
 

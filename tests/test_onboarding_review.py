@@ -38,7 +38,7 @@ def data(monkeypatch):
 
 
 SHARED = {"places": ["gym", "outdoors"], "zip": "75035", "work": "mon-fri 09:00-17:00", "wake_time": "07:00",
-          "bedtime": "22:30", "preferred_time": "morning", "notes": "none", "devices": ["oura"], "consent": True}
+          "bedtime": "22:30", "preferred_time": "morning", "limits": "none", "devices": ["oura"], "consent": True}
 LIVE_HISTORY = {"run": {"weekly": [0, 0, 0], "longest_30d": 1.67},
                 "cross": {"weekly": [76, 101, 64], "longest_30d": 116},
                 "strength": {"weekly": [0, 60, 0], "longest_30d": 60}}

@@ -41,11 +41,13 @@ NOW: ContextVar = ContextVar("onboarding_now", default=None)                    
 
 ASKING, REVIEW, DONE, PENDING = "asking", "review", "done", "pending"   # pending: the admin restarted it
 STARTING = "starting"          # set up: waiting for [Start today] [Start tomorrow]
+AFTER = "after"                # [Looks right, I agree] tapped: the after-stage questions (ZIP, wake time, devices)
 APPLE = "apple"                # set up, Apple Watch picked: waiting for [Now] [Later]
 START_TODAY, START_TOMORROW = "Start today", "Start tomorrow"
 START_ASK = "When do you want to start?"
 FIRST_PLAN = "Your first plan comes tomorrow at {time}."
 LOOKS_RIGHT, CHANGE = "Looks right", "Change something"
+LOOKS_RIGHT_AGREE = "Looks right, I agree"     # consent is on the plan message (2026-12-08)
 APPLE_NOW, APPLE_LATER = "Now", "Later"
 
 
@@ -117,14 +119,16 @@ def state(user) -> str | None:
 
 
 def active(user) -> bool:
-    return state(user) in (ASKING, REVIEW, STARTING, APPLE)
+    return state(user) in (ASKING, REVIEW, AFTER, STARTING, APPLE)
 
 
 # --- which question is next ---------------------------------------------------------------------------------------
 
 def applies(step: dict, answers: dict) -> bool:
     """`when: {goal: [half_marathon, hybrid]}` = asked only for those answers; `{work_hours: {not: [none]}}` = asked
-    unless that answer was given."""
+    unless that answer was given. `when_any: [{…}, {…}]` = asked when any one of them holds."""
+    if step.get("when_any") and not any(applies({"when": w}, answers) for w in step["when_any"]):
+        return False
     for key, rule in (step.get("when") or {}).items():
         value = answers.get(key)
         if isinstance(rule, dict) and "min" in rule:               # {days_per_week: {min: 5}}: a number at least this
@@ -146,17 +150,26 @@ def _in_scope(step: dict, answers: dict) -> bool:
     return not answers.get(GOAL_ONLY) or step.get("scope") == "goal" or bool(step.get("follow_up"))
 
 
-def next_step(answers: dict) -> dict | None:
-    return next((s for s in steps() if s["key"] not in answers and applies(s, answers) and _in_scope(s, answers)),
-                None)
+def stage_of(step: dict) -> str:
+    """plan (before the plan, the default), after (right after [Looks right, I agree]) or later (core/later.py)."""
+    return step.get("stage", "plan")
+
+
+def _stage(user) -> str:
+    return "after" if state(user) == AFTER else "plan"
+
+
+def next_step(answers: dict, stage: str = "plan") -> dict | None:
+    return next((s for s in steps() if stage_of(s) == stage and s["key"] not in answers and applies(s, answers)
+                 and _in_scope(s, answers)), None)
 
 
 def _counted(step: dict, answers: dict) -> bool:
     """A question counts toward the total when it applies, or when it depends only on questions not answered yet
     that count themselves (the race date before the goal is picked), so the total doesn't jump as they answer.
     Questions behind a flag code sets (the time zone when a lookup fails) count only once they apply."""
-    if applies(step, answers):
-        return True
+    if applies(step, answers) or step.get("when_any"):
+        return applies(step, answers)
     keys = list((step.get("when") or {}).keys())
     known = {s["key"]: s for s in steps()}
     if not keys or not all(k in known and k not in answers and "default" in known[k] and _counted(known[k], answers)
@@ -166,16 +179,37 @@ def _counted(step: dict, answers: dict) -> bool:
     return applies(step, assumed)
 
 
+NUMBERED = "_numbered_"     # + stage: the numbered questions shown so far, in order (the counter's positions)
+
+
+def numbered(step: dict, answers: dict) -> bool:
+    """A question with a number: not the first one (what they're here for), not a follow-up an answer adds."""
+    if step["key"] == "persona" or step.get("follow_up"):
+        return False
+    return not (step.get("follow_up_when") and applies({"when": step["follow_up_when"]}, answers))
+
+
 def counter(step: dict, answers: dict) -> str:
-    """"4 of 15": this question's place on the path they picked (onboarding v3: one count that never moves). The
-    first question (what they're here for) has none: the path isn't known yet. Follow-ups an answer adds (`follow_up`:
-    the time zone when the lookup fails, the date of a recent race, the long run's cap) have none either, so the
-    total stays the same from the first numbered question to the last."""
-    if step["key"] == "persona" or step.get("follow_up") or not answers.get("persona"):
+    """"1 of 6": this question's place among the numbered questions this person is asked in this stage (onboarding v4,
+    Commit 2). What their goal sentence or a typed reply already answered isn't counted, so the first one shown is
+    1; the total drops only when a reply answers a later question too. No number before the path is known, or for
+    a follow-up."""
+    if not numbered(step, answers) or not answers.get("persona"):
         return ""
-    ours = [s for s in steps() if s["key"] != "persona" and not s.get("follow_up") and applies(s, answers)
-            and (not answers.get(GOAL_ONLY) or s.get("scope") == "goal")]
-    return f"{ours.index(step) + 1} of {len(ours)}" if step in ours else ""
+    stage = stage_of(step)
+    shown = list(answers.get(NUMBERED + stage) or [])
+    rest = [s for s in steps() if stage_of(s) == stage and s["key"] != step["key"] and s["key"] not in shown
+            and s["key"] not in answers and numbered(s, answers) and _in_scope(s, answers) and _counted(s, answers)]
+    position = shown.index(step["key"]) + 1 if step["key"] in shown else len(shown) + 1
+    return f"{position} of {max(position, len(shown) + (step['key'] not in shown) + len(rest))}"
+
+
+def _shown_numbered(user, step: dict, answers: dict) -> None:
+    """Keep the order numbered questions were shown in (once each)."""
+    key = NUMBERED + stage_of(step)
+    shown = list(answers.get(key) or [])
+    if counter(step, answers) and step["key"] not in shown:
+        db.set_profile(user.id, key, shown + [step["key"]], "code")
 
 
 def _head(prefix: str, step: dict, answers: dict) -> str:
@@ -193,6 +227,8 @@ def ask(step: dict, prefix: str = "", user=None, today: date | None = None, edit
     """The question with its counter and buttons: a calendar for the race date, ticks for several answers."""
     answers = db.profile_answers(user.id) if user else {}
     text = _head(prefix, step, answers)
+    if user:
+        _shown_numbered(user, step, answers)
     if step["kind"] == "date":
         today = today or (_today(user) if user else date.today())
         return Reply(text, calendar(today, today.replace(day=1)), edit=edit)
@@ -391,7 +427,7 @@ NONE_NOTES = {"limits": "none", "diet": "none"}
 CONFIRM_NONE = "_confirm_none"           # "Did you mean no injuries?" is waiting for their answer
 CONFIRM_NONE_ASK = "Did you mean no injuries?"
 YES_NONE, TYPE_IT = "Yes, none", "Let me type it"
-TYPE_IT_ASK = 'Type them in a few words, like "bad left knee, vegetarian".'
+TYPE_IT_ASK = 'Type them in a few words, like "bad left knee".'
 
 
 def _notes(text: str):
@@ -437,7 +473,8 @@ def parse(step: dict, text: str, today: date):
     kind, low, high = step["kind"], *(step.get("range") or [None, None])
     words = len(text.split())
     elsewhere = "?" in text or words > MAX_FREE_WORDS or bool(ELSEWHERE.search(text))
-    unread = NOT_ANSWER if elsewhere or (words > 6 and kind not in ("choice_or_text", "notes", "work")) else UNCLEAR
+    unread = NOT_ANSWER if elsewhere or (words > 6 and kind not in ("choice_or_text", "limits", "diet", "work")) \
+        else UNCLEAR
     if kind == "choice_or_text":
         if unread is NOT_ANSWER:
             return NOT_ANSWER
@@ -465,8 +502,12 @@ def parse(step: dict, text: str, today: date):
         value = m.group(1) if m and places.known(m.group(1)) else None
     elif kind == "work":
         value = _work(text)
-    elif kind == "notes":
-        value = None if elsewhere else _notes(text)
+    elif kind == "limits":
+        found = None if elsewhere else _notes(text)
+        value = found["limits"] if found else None
+    elif kind == "diet":
+        found = None if elsewhere else _notes(text)
+        value = found["diet"] if found else None
     elif kind == "past_date":
         value = _past(text, today)
     elif kind == "race_when":
@@ -683,8 +724,10 @@ def extract_all(text: str, answers: dict, today: date, current: str | None = Non
     if places_ and (current == "places" or _first(r"\b(train|run|work out|lift)\b", text)):
         found["places"] = places_
     notes = _notes(text) if (FOOD.search(text) or BODY.search(text)) else None
-    if notes:
-        found["notes"] = notes
+    if notes and (notes["limits"] != "none" or current == "limits"):
+        found["limits"] = notes["limits"]
+    if notes and notes["diet"] != "none":
+        found["diet"] = notes["diet"]
     if m := _first(r"\b(ran|raced|did|finished|completed|have done|i've done)\b[^.?!]*?\b(ultra|half(?: marathon)?|"
                    r"marathon|10\s?k|5\s?k)\b", text):
         word = m.group(2).lower()
@@ -704,12 +747,12 @@ def extract_all(text: str, answers: dict, today: date, current: str | None = Non
     if named and (current == "devices" or _first(r"\b(wear|use|have|track|got)\b", text)):
         found["devices"] = named
     return {k: v for k, v in found.items() if v is not None and (changing or k not in answers)
-            and (k in ALWAYS_READ or applies(step_of(k), {**answers, **found}))}
+            and (k in ALWAYS_READ or stage_of(step_of(k)) != "plan" or applies(step_of(k), {**answers, **found}))}
 
 
 # Read from their words whatever was asked: a race they mention at any level, a target time (not a question of its
 # own: "half marathon under 1:50").
-ALWAYS_READ = {"recent_race", "recent_race_date", "target_time", "rest_days"}
+ALWAYS_READ = {"recent_race", "recent_race_date", "target_time", "rest_days", "places"}
 
 
 def _n(v) -> str:
@@ -726,7 +769,8 @@ SAID = {"days_per_week": lambda v: f"{_n(v)} days a week", "minutes_per_session"
         "zip": lambda v: f"ZIP {v}", "level": lambda v: {"new": "new to training", "some": "training 1–2 days now",
                                                          "regular": "training 3–4 days now",
                                                          "regular_5": "training 5+ days now"}[v],
-        "work": lambda v: _work_words(v), "notes": lambda v: _notes_words(v), "places": lambda v: " and ".join(v),
+        "work": lambda v: _work_words(v), "limits": lambda v: "nothing to plan around" if v == "none" else
+        f"planning around {v}", "diet": lambda v: "no food limits" if v == "none" else v, "places": lambda v: " and ".join(v),
         "devices": lambda v: ", ".join(_device_label(d) for d in v) or "no device",
         "goal": lambda v: {"half_marathon": "a half marathon", "hybrid": "a half marathon plus strength",
                            "marathon": "a marathon", "strength": "getting stronger"}.get(v, v),
@@ -772,12 +816,6 @@ def _work_words(v) -> str:
     return f"work {span} {'–'.join(clock(x) for x in v['hours'].split('-'))}"
 
 
-def _notes_words(v) -> str:
-    parts = ([f"planning around {v['limits']}"] if v["limits"] != "none" else []) + \
-        ([v["diet"]] if v["diet"] != "none" else [])
-    return " and ".join(parts) or "nothing to plan around"
-
-
 def got_it(found: dict) -> str:
     """"Got it: 5 days a week, long run on Sundays." for what a typed reply answered ("" when none of it can be
     said: never "Got it: .")."""
@@ -821,9 +859,9 @@ def apply(user, key: str, value) -> None:
         db.set_profile(user.id, "work_hours", hours, "code")
         if days:
             db.set_profile(user.id, "workdays", days, "code")
-    elif key == "notes":
-        db.set_profile(user.id, "limits", value["limits"], "code")
-        db.set_profile(user.id, "diet", value["diet"], "code")
+    elif key == "diet":                         # food targets, meal ideas and fallbacks read it (none = none assumed)
+        users.update_rules(user, {"nutrition": {"diet": None if value in (None, "none") else value}})
+        _remember_notes(user, {"diet": value})
     elif key == "places":
         equipment = "gym" if "gym" in value else "home" if "home" in value else "none"
         surface = "both" if {"outdoors", "treadmill"} <= set(value) else "treadmill" if "treadmill" in value \
@@ -896,13 +934,11 @@ def save(user, key: str, value, now: datetime, source: str = "user") -> None:
         _save_race_when(user, value, now, source)
         return
     if key == "work" and isinstance(value, str) and value not in ("varies", "none"):
-        value = _work(value)                         # a button's or the default's "mon-fri 09:00-17:00"
-    elif key == "notes" and isinstance(value, str):
-        value = _notes(value) or {"limits": value, "diet": "none"}
-    if key == "notes" and isinstance(value, dict) and value.get("limits") in (None, "none"):
+        value = _work(value)                         # a button's "mon-fri 09:00-17:00"
+    if key == "limits" and value in (None, "none"):
         told = db.profile_answers(user.id).get(TOLD_LIMITS)            # an injury from their goal sentence
         if told:
-            value = {**value, "limits": told}
+            value = told
     db.set_profile(user.id, key, value, source, now)
     apply(users.get(user.id), key, value)
     if key == "persona":                             # 1.7: no runs recorded -> how much they run is asked
@@ -990,7 +1026,7 @@ def _save_running(user, key: str, value, now: datetime, source: str) -> None:
 def start(user, now: datetime, intro: str = "", use_fixtures: bool = False) -> Reply:
     """The heads-up (how long, and that typing works anywhere), then the first question still to answer."""
     db.set_onboarding(user.id, ASKING, now)
-    step = next_step(db.profile_answers(user.id))
+    step = next_step(db.profile_answers(user.id), _stage(user))
     head = "\n\n".join(x for x in (intro, settings()["heads_up"]) if x)
     return ask(step, f"{head}\n\n", user, now.date()) if step else plan_message(user, now, use_fixtures)
 
@@ -1001,7 +1037,8 @@ def start(user, now: datetime, intro: str = "", use_fixtures: bool = False) -> R
 # about their running stay. Flags and code-set values that belong to the old goal go with them.
 GOAL_CLEARED = ("goal", "goal_text", "target_time", "race_option", "race_earliest", "_review_facts", "_shown",
                 "event_name", "no_runs", UNDER_A_MILE, "weekly_km", "long_cap_km", "mix", "body_needed", "_defaults",
-                TOLD_LIMITS, "_confirm_none", "_picking", GOAL_ONLY, "_race_when_from_review")
+                TOLD_LIMITS, "_confirm_none", "_picking", GOAL_ONLY, "_race_when_from_review", NUMBERED + "plan",
+                NUMBERED + "after")
 REPLACE_ASK = "You have a plan for \u201c{goal}\u201d. Replace it? Your current plan stops now."
 REPLACE_BUTTONS = [["Replace it", "yes"], ["Keep it", "no"]]
 REPLACE_KEPT = "OK, your plan stays as it is."
@@ -1047,7 +1084,7 @@ def start_goal(user, words: str, now: datetime, use_fixtures: bool = False) -> R
     db.set_onboarding(user.id, ASKING, now)
     said = _seed(user, words, now) if words and words.strip() else ""
     head = "\n\n".join(x for x in (None if others else settings()["heads_up"], said) if x)
-    step = next_step(db.profile_answers(user.id))
+    step = next_step(db.profile_answers(user.id), _stage(user))
     if step is None:
         return plan_message(user, now, use_fixtures, said)
     return ask(step, f"{head}\n\n" if head else "", user, now.date())
@@ -1163,7 +1200,7 @@ def _defaults(user, now: datetime) -> list[str]:
     assumed = []
     while True:
         answers = db.profile_answers(user.id)
-        step = next_step(answers)
+        step = next_step(answers, _stage(user))
         if step is None or "default" not in step:
             return assumed
         save(user, step["key"], step["default"], now, source="default")
@@ -1177,10 +1214,10 @@ def handle(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply 
     """Their message while onboarding is open: the next question, the plan, or None (not an answer: the agent
     answers it, and coach.py adds the question after its reply). A goal answer given again with a new value is
     saved and said first ("Changed: aiming for 3:00 (was 2:15).", 1.6)."""
-    asking = state(user) == ASKING
+    asking = state(user) in (ASKING, AFTER)
     changed = _changed(user, text, now) if asking else ""
     told, rest = _told_while_asking(user, text, now) if asking else ("", text)
-    step = next_step(db.profile_answers(user.id)) if asking else None
+    step = next_step(db.profile_answers(user.id), _stage(user)) if asking else None
     only_changed = bool(changed) and step is not None and parse(step, rest, now.date()) in (UNCLEAR, NOT_ANSWER)
     if (rest != text and not re.search(r"\d", rest)) or only_changed:   # it only told us about their running, or
         reply = question_now(user)                                    # only changed an answer: the question again
@@ -1210,7 +1247,7 @@ def _told_while_asking(user, text: str, now: datetime) -> tuple[str, str]:
     question, a date to a date question, a button)."""
     from core import onboarding_review as review
     answers = db.profile_answers(user.id)
-    step = next_step(answers)
+    step = next_step(answers, _stage(user))
     if step is None or _button(step, text) is not None or text.startswith(CALENDAR):
         return "", text
     today = now.date()
@@ -1248,7 +1285,7 @@ def _changed(user, text: str, now: datetime) -> str:
     """A goal question they already answered, answered again with a different value: saved, and the line that says
     so (""), never from a button press or a question to them."""
     answers = db.profile_answers(user.id)
-    step = next_step(answers)
+    step = next_step(answers, _stage(user))
     if step is not None and _button(step, text) is not None:
         return ""
     found = extract_all(text, answers, now.date(), step["key"] if step else None, changing=True)
@@ -1300,17 +1337,19 @@ def _handle(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply
         return _apple(user, text, now, use_fixtures)
     if state(user) == STARTING:
         return _start_when(user, text, now, use_fixtures)
+    if state(user) not in (ASKING, AFTER):
+        return None
     FIXTURES.set(use_fixtures)
     NOW.set(now)
     answers = db.profile_answers(user.id)
-    step = next_step(answers)
+    step = next_step(answers, _stage(user))
     if step is None:
-        return plan_message(user, now, use_fixtures)
+        return _stage_end(user, now, use_fixtures)
     today = now.date()
     if step["key"] == "event_date" and re.search(r"\b(no date|not sure|don'?t know|no race|none yet|not yet)\b",
                                                  text, re.I):
         save(user, "persona", "fit", now)              # no undated race plans: running to stay fit until a date comes
-        nxt = next_step(db.profile_answers(user.id))
+        nxt = next_step(db.profile_answers(user.id), _stage(user))
         return ask(nxt, NO_DATE_LINE + "\n\n", user, today)
     if re.search(settings()["just_the_plan"], text, re.I):
         for key, value in extract_all(re.sub(settings()["just_the_plan"], " ", text, flags=re.I), answers, today,
@@ -1318,26 +1357,26 @@ def _handle(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply
             save(user, key, value, now)                                # what else they said in it counts first
         db.set_profile(user.id, "_defaults", True, "user", now)       # the rest too, after any question asked now
         assumed = _defaults(user, now)
-        nxt = next_step(db.profile_answers(user.id))
+        nxt = next_step(db.profile_answers(user.id), _stage(user))
         said = f"I'll assume {', '.join(assumed)}. You can change anything later." if assumed else \
             "I'll use sensible defaults. You can change anything later."
-        return ask(nxt, f"{said}\n\n", user, today) if nxt else plan_message(user, now, use_fixtures, said)
+        return ask(nxt, f"{said}\n\n", user, today) if nxt else _stage_end(user, now, use_fixtures, said)
     if step["kind"] == "date" and text.startswith(CALENDAR):          # ‹ › : another month, in place
         month = date.fromisoformat(text[len(CALENDAR):] + "-01")
         return Reply(f"{counter(step, answers)}\n{step['ask']}", calendar(today, month), edit=True)
     if step["kind"] == "multi":
         return _multi(user, step, text, now, use_fixtures)
-    if step["key"] == "notes" and answers.get(CONFIRM_NONE):      # "Did you mean no injuries?" waits
+    if step["key"] == "limits" and answers.get(CONFIRM_NONE):      # "Did you mean no injuries?" waits
         db.set_profile(user.id, CONFIRM_NONE, None, "code", now)
         if _norm(text) == _norm(YES_NONE) or re.fullmatch(r"\s*(yes|yep|yeah|y|right|correct|yes none)\W*", text,
                                                             re.I):
-            return _saved_many(user, {"notes": dict(NONE_NOTES)}, now, use_fixtures, confirm=False)
+            return _saved_many(user, {"limits": "none"}, now, use_fixtures, confirm=False)
         if _norm(text) == _norm(TYPE_IT):
             return Reply(TYPE_IT_ASK)
     value = parse(step, text, today)
     if isinstance(value, OutOfRange):                  # "7" run days: why, in one line, then the question again
         return ask(step, f"{out_of_range_line(step, value)}\n\n", user, today)
-    if step["key"] == "notes" and value is UNCLEAR and not extract_all(text, answers, today, step["key"]):
+    if step["key"] == "limits" and value is UNCLEAR and not extract_all(text, answers, today, step["key"]):
         db.set_profile(user.id, CONFIRM_NONE, True, "code", now)
         return Reply(CONFIRM_NONE_ASK, (Button(YES_NONE, YES_NONE), Button(TYPE_IT, TYPE_IT)))
     pressed = _button(step, text) is not None or step["kind"] == "date" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", text)
@@ -1367,11 +1406,11 @@ def _handle(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply
                 save(user, step["key"], step["default"], now, source="default")
             else:
                 db.set_profile(user.id, step["key"], None, "skipped", now)
-            db.set_onboarding(user.id, ASKING, now)
-            nxt = next_step(db.profile_answers(user.id))
+            db.set_onboarding(user.id, state(user), now)
+            nxt = next_step(db.profile_answers(user.id), _stage(user))
             return ask(nxt, "No problem, I'll skip that one for now.\n\n", user, today) if nxt else \
-                plan_message(user, now, use_fixtures)
-        db.set_onboarding(user.id, ASKING, now, retries + 1)
+                _stage_end(user, now, use_fixtures)
+        db.set_onboarding(user.id, state(user), now, retries + 1)
         return ask(step, AGAIN, user, today)
     if step["key"] == RACE_WHEN:
         return _race_when_answered(user, value, found, now, use_fixtures)
@@ -1397,20 +1436,20 @@ def _race_when_answered(user, value, found: dict, now: datetime, use_fixtures: b
             return Reply(f"{line}\n\n{review.ASK_CURRENT}")
         return plan_message(user, now, use_fixtures, line, told_ack=True)
     db.set_onboarding(user.id, ASKING, now)
-    nxt = next_step(a)
-    return ask(nxt, f"{line}\n\n", user, now.date()) if nxt else plan_message(user, now, use_fixtures, line)
+    nxt = next_step(a, _stage(user))
+    return ask(nxt, f"{line}\n\n", user, now.date()) if nxt else _stage_end(user, now, use_fixtures, line)
 
 
 def _saved_many(user, found: dict, now: datetime, use_fixtures: bool, confirm: bool = True) -> Reply:
     """Save every answer read (each one sets what it sets), say so in one line, then the next question."""
     for key, value in found.items():
         save(user, key, value, now)
-    db.set_onboarding(user.id, ASKING, now)
-    if db.profile_answers(user.id).get("_defaults"):
+    db.set_onboarding(user.id, state(user) if state(user) == AFTER else ASKING, now)
+    if db.profile_answers(user.id).get("_defaults") and _stage(user) == "plan":
         _defaults(user, now)
-    nxt = next_step(db.profile_answers(user.id))
+    nxt = next_step(db.profile_answers(user.id), _stage(user))
     said = f"{got_it(found)}\n\n" if confirm and got_it(found) else ""
-    return ask(nxt, said, user, now.date()) if nxt else plan_message(user, now, use_fixtures, said.strip())
+    return ask(nxt, said, user, now.date()) if nxt else _stage_end(user, now, use_fixtures, said.strip())
 
 
 def _multi(user, step: dict, text: str, now: datetime, use_fixtures: bool) -> Reply | None:
@@ -1462,10 +1501,10 @@ def question_now(user, after_reply: bool = False) -> Reply | None:
         goal = db.current_goal(user.id)
         if goal and goal["status"] != "proposed" and goal["status"] != "active":    # nothing to accept yet
             return Reply(CHANGE_ASK, (Button(CHANGE, CHANGE),))
-        return Reply(REVIEW_ASK, REVIEW_BUTTONS)
+        return Reply(REVIEW_ASK, review_buttons(user))
     answers = db.profile_answers(user.id)
-    step = next_step(answers) if state(user) == ASKING else None
-    if step and step["key"] == "notes" and answers.get(CONFIRM_NONE):
+    step = next_step(answers, _stage(user)) if state(user) in (ASKING, AFTER) else None
+    if step and step["key"] == "limits" and answers.get(CONFIRM_NONE):
         return Reply(CONFIRM_NONE_ASK, (Button(YES_NONE, YES_NONE), Button(TYPE_IT, TYPE_IT)))
     return ask(step, "", user) if step else None
 
@@ -1481,6 +1520,22 @@ def shown_plan(user) -> str | None:
 
 REVIEW_ASK = "Does that look right?"
 REVIEW_BUTTONS = (Button(LOOKS_RIGHT, LOOKS_RIGHT), Button(CHANGE, CHANGE))
+CONSENT = "consent"
+
+
+def consented(user) -> bool:
+    return bool(db.profile_answers(user.id).get(CONSENT))
+
+
+def review_buttons(user) -> tuple[Button, ...]:
+    """[Looks right, I agree] until they've agreed (the storage text is on the plan message), then [Looks right]."""
+    first = LOOKS_RIGHT if consented(user) else LOOKS_RIGHT_AGREE
+    return (Button(first, first), Button(CHANGE, CHANGE))
+
+
+def _with_consent(user, text: str) -> str:
+    """The storage text above the plan, until they've agreed (config `consent_text`)."""
+    return text if consented(user) else f"{settings()['consent_text'].strip()}\n\n{text}"
 CHANGE_ASK = 'What should I change? Say it like "long run Sunday", "bedtime 10:30" or "4 days a week".'
 DONE_TEXT = "You're set. I'll send your plan for the day each morning, and you can message me any time."
 DEFAULTS_LINE = "I'll add caffeine timing tips; tell me anytime if you'd rather not have them."
@@ -1536,7 +1591,10 @@ def _plan_message(user, now: datetime, use_fixtures: bool = False, said: str = "
     db.set_onboarding(user.id, REVIEW, now)
     day = day_of(user, now)
     if "goals" not in user.enabled_modules:
-        return Reply("\n\n".join(x for x in (said, DONE_TEXT) if x), REVIEW_BUTTONS)
+        return Reply(_with_consent(user, "\n\n".join(x for x in (said, DONE_TEXT) if x)), review_buttons(user))
+    if "places" not in a:                        # personas that don't lift: the default, not asked (said in chat)
+        save(user, "places", step_of("places")["default"], now, "default")
+        a = db.profile_answers(user.id)
     builder = builder_of(a)
     gentler: list[str] = []
     kept = builder == "race" and a.get(OPTION_KEY) in OPTIONS
@@ -1582,11 +1640,11 @@ def _plan_message(user, now: datetime, use_fixtures: bool = False, said: str = "
     db.set_profile(user.id, REVIEW_FACTS, {"plan": rf.get("plan"), "race": rf.get("race")}, "code", now)
     text = review.worded(user, rf, code) + "\n\n" + plan_text(facts, review=True).replace(
         BLOCK, facts.get("block") or "").replace("\n\n", "\n")
-    buttons = REVIEW_BUTTONS
+    buttons = review_buttons(user)
     if facts.get("later"):                      # their date kept: the full program's later date, one tap away
         later = facts["later"]
-        buttons = REVIEW_BUTTONS + (Button(f"Race on {later:%b} {later.day}", f"race {later:%b} {later.day}"),)
-    return Reply("\n\n".join(x for x in (said, text.strip()) if x), buttons)
+        buttons = buttons + (Button(f"Race on {later:%b} {later.day}", f"race {later:%b} {later.day}"),)
+    return Reply("\n\n".join(x for x in (said, _with_consent(user, text.strip())) if x), buttons)
 
 
 OPTION_KEY = "race_option"           # their tap on a race date that comes too soon: finish | conditioning
@@ -2407,12 +2465,13 @@ def _review(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply
     [Change something] or a typed change ("long run Sunday", "bedtime 10:30"): saved, and the plan rebuilt."""
     goal = db.current_goal(user.id)
     can_accept = goal is None or goal["status"] == "proposed"
-    if can_accept and (_norm(text) == _norm(LOOKS_RIGHT) or re.fullmatch(
-            r"\s*(yes|yep|yeah|looks (right|good)|correct|ok|okay|perfect|great)\W*", text, re.I)):
-        return _accepted(user, now, use_fixtures)
+    if can_accept and (_norm(text) in (_norm(LOOKS_RIGHT), _norm(LOOKS_RIGHT_AGREE)) or re.fullmatch(
+            r"\s*(yes|yep|yeah|looks (right|good)|correct|ok|okay|perfect|great|i agree)\W*", text, re.I)):
+        return _accepted(user, now, use_fixtures, typed=_norm(text) not in (_norm(LOOKS_RIGHT),
+                                                                         _norm(LOOKS_RIGHT_AGREE)))
     if _norm(text) == _norm(CHANGE):
         return Reply(CHANGE_ASK)
-    if not can_accept and (_norm(text) == _norm(LOOKS_RIGHT) or re.fullmatch(
+    if not can_accept and (_norm(text) in (_norm(LOOKS_RIGHT), _norm(LOOKS_RIGHT_AGREE)) or re.fullmatch(
             r"\s*(yes|yep|yeah|looks (right|good)|ok|okay)\W*", text, re.I)):
         return plan_message(user, now, use_fixtures)        # nothing to accept yet: the options again
     for key, label in OPTIONS.items():                       # a race date too soon: their pick of the options
@@ -2460,6 +2519,9 @@ def _told(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply |
     return plan_message(user, now, use_fixtures, review.ack(found), told_ack=True)
 
 
+FOCUS_WORDS = re.compile(r"\b(get(ting)? faster|speed|run(ning)? longer|longer runs?|stay(ing)? consistent|"
+                         r"consisten(t|cy)|feel(ing)? stronger)\b", re.I)
+FOCUS_OF = {r"faster|speed": "faster", r"longer": "longer", r"consisten": "consistent", r"stronger": "stronger"}
 CHANGE_WORDS = {"days_per_week": r"days? a week|days per week", "minutes_per_session": r"min(utes)? (a|per) session",
                 "bedtime": r"bed ?time|go to bed", "wake_time": r"wake|get up", "zip": r"zip",
                 "preferred_time": r"train(ing)? (in the )?(morning|lunch|evening)"}
@@ -2479,6 +2541,10 @@ def _changes(user, text: str, now: datetime) -> dict:
         found["event_date"] = value
     if re.search(r"\bno (race )?date\b", text, re.I):
         found["event_date"] = "none"
+    if persona(answers) in ("fit", "both") and (m := FOCUS_WORDS.search(text)):   # Hybrid isn't asked (2026-12-08)
+        focus = next(v for k, v in FOCUS_OF.items() if re.search(k, m.group(0), re.I))
+        if focus != "stronger" or persona(answers) == "fit":
+            found["focus"] = focus
     for key, words_ in CHANGE_WORDS.items():          # "bedtime 10:30", "4 days a week"
         if key not in found and re.search(words_, text, re.I):
             value = parse(step_of(key), re.sub(words_, " ", text, flags=re.I).strip() or text, now.date())
@@ -2487,9 +2553,14 @@ def _changes(user, text: str, now: datetime) -> dict:
     return found
 
 
-def _accepted(user, now: datetime, use_fixtures: bool) -> Reply:
+def _accepted(user, now: datetime, use_fixtures: bool, typed: bool = False) -> Reply:
+    """[Looks right, I agree]: consent recorded (the storage text was on the plan message), the program goes live,
+    then the after-stage questions ("Three quick ones…": ZIP, wake time, devices; not for a new goal of someone set
+    up), then Apple Watch now or later, then when to start."""
     from core.day import day_of
     from modules.goals import service
+    if not consented(user):
+        db.set_profile(user.id, CONSENT, True, "typed" if typed else "user", now)
     goal = db.current_goal(user.id)
     note = ""
     if goal and goal["status"] == "proposed":
@@ -2497,13 +2568,56 @@ def _accepted(user, now: datetime, use_fixtures: bool) -> Reply:
         note = "Your plan is set up."
     user = users.get(user.id)
     goal_only = bool(db.profile_answers(user.id).get(GOAL_ONLY))
-    db.delete_profile_keys(user.id, [GOAL_ONLY])         # a new goal for someone set up: their devices are done
-    if "apple_watch" in (user.goals().get("devices") or []) and not goal_only:
+    db.delete_profile_keys(user.id, [GOAL_ONLY])         # a new goal for someone set up: their setup is done
+    db.set_profile(user.id, PLAN_DAY, day_of(user, now).isoformat(), "code", now)
+    step = None if goal_only else next_step(db.profile_answers(user.id), "after")
+    if step is not None:
+        db.set_onboarding(user.id, AFTER, now)
+        intro = "\n\n".join(x for x in (note, settings()["after_intro"]) if x)
+        return ask(step, f"{intro}\n\n", user, now.date())
+    return _after_done(user, now, use_fixtures, note, apple=not goal_only)
+
+
+PLAN_DAY = "_plan_day"      # the day the plan went live on, in the time zone they had then
+
+
+def _stage_end(user, now: datetime, use_fixtures: bool, said: str = "") -> Reply:
+    """No question left in this stage: the plan (before it), or what comes after the after stage."""
+    if state(user) == AFTER:
+        return _after_done(user, now, use_fixtures, said)
+    return plan_message(user, now, use_fixtures, said)
+
+
+def _after_done(user, now: datetime, use_fixtures: bool, said: str = "", apple: bool = True) -> Reply:
+    """After the after stage: their day in their own time zone, then Apple Watch now or later (if they picked it),
+    then when to start."""
+    _new_day(user, now, use_fixtures)
+    user = users.get(user.id)
+    if apple and "apple_watch" in (user.goals().get("devices") or []):
         db.set_onboarding(user.id, APPLE, now)
-        return Reply("\n\n".join(x for x in (note, apple_ask()) if x),
+        return Reply("\n\n".join(x for x in (said, apple_ask()) if x),
                      (Button(APPLE_NOW, APPLE_NOW), Button(APPLE_LATER, APPLE_LATER)))
     db.set_onboarding(user.id, DONE, now)
-    return _offer_start(user, Reply(note or DONE_TEXT), now, use_fixtures)
+    return _offer_start(user, Reply(said or DONE_TEXT), now, use_fixtures)
+
+
+def _new_day(user, now: datetime, use_fixtures: bool) -> None:
+    """Their ZIP moved them to a time zone where today is another date than the one the plan went live on (near
+    midnight): the plan is rebuilt from their own today (this week's checks run again)."""
+    from core.day import day_of
+    from modules.goals import service
+    was = db.profile_answers(user.id).get(PLAN_DAY)
+    user = users.get(user.id)
+    day = day_of(user, now)
+    if not was or was == day.isoformat():
+        return
+    db.set_profile(user.id, PLAN_DAY, day.isoformat(), "code", now)
+    try:
+        active = service.active(user)
+        if active:
+            service.replan(user, active[0], day, now, use_fixtures, "their time zone")
+    except Exception as e:                       # never blocks the setup: the plan stays as built
+        log.warning("replan after the time zone failed (%s)", type(e).__name__)
 
 
 def _apple(user, text: str, now: datetime, use_fixtures: bool) -> Reply | None:

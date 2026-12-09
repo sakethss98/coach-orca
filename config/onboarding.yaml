@@ -8,15 +8,27 @@
 #       range ("3-4": stored as the top under the key, the range as <key>_range), strength_goal (a button or words),
 #       date (an inline calendar, a typed future date, or a button), weekday, minutes, zip (US, 5 digits),
 #       work (days and hours in one: "Mon-Fri 9-5"), notes (injuries and food in one), multi (tap several, then Done),
-#       time (a morning time), bedtime (8pm-3am), race_when (a button, a date, or "5 weeks ago")
+#       time (a morning time), bedtime (8pm-3am), limits (injuries), diet, race_when (a button, a date, or "5 weeks ago")
 # A number outside `range` gets the step's `too_high` / `too_low` line (why, in one line), then the question again.
 # `follow_up: true`: a question an earlier answer adds; it has no counter, so "4 of 12" never changes its total.
 # `scope: goal`: a goal question (onboarding v4). A new goal (onboarding.start_goal) clears these answers and asks
 # them again; every other answer is kept, and the counter counts goal questions only.
+# `stage` (onboarding v4, Commit 2: plan first, setup after): `plan` = asked before the plan (the default);
+# `after` = right after [Looks right, I agree] ("Three quick ones…"), before [Start today] [Start tomorrow];
+# `later` = never asked in onboarding: a default (or nothing) until code first needs it, then asked once
+# (core/later.py: bedtime under the first day plan, diet at the first food moment, work hours on a later day).
+# The counter ("1 of N") counts the numbered questions this person is asked in a stage; follow-ups have no number
+# (`follow_up`, or `follow_up_when` for some paths only). `when_any`: asked when any one of its conditions holds.
 # A typed answer is read against every question still to come, not only this one: each one it answers is saved and
 # skipped ("Got it: 5 days a week."). Caffeine tips (on) are not asked: the plan says so in a line.
 
 heads_up: "Quick setup, about 2 minutes. Tap an option, or just type your answer in your own words anytime."
+after_intro: "Three quick ones so I message you at the right time."
+# Consent is on the plan message (2026-12-08): this text above the plan, and one button [Looks right, I agree].
+consent_text: >-
+  Before you start: I store your answers (including your ZIP code), what you log, our chats and the data you connect
+  (read only). Chats may be reviewed to improve the coach, voice notes go to a speech-to-text provider, and /delete
+  removes everything.
 
 just_the_plan: "just give me the plan|give me the plan|skip the rest|skip these|use the defaults|whatever you think"
 
@@ -74,7 +86,7 @@ steps:
 
   - key: recent_race                # experienced runners: easy recovery weeks first (about a week per 10 km raced)
     scope: goal
-    when: {days_per_week: {min: 5}}
+    when: {days_per_week: {min: 5}, no_runs: [false]}   # no runs recorded: a race they did can still be typed
     follow_up: true
     ask: "Did you race in the last 3 weeks?"
     kind: choice
@@ -140,13 +152,12 @@ steps:
     buttons: {"Not running yet": 0, "5 mi": 5, "10 mi": 10, "15 mi": 15, "20 mi": 20}
     default: 10
 
-  - key: focus                      # Hybrid too (2026-12-05), without Feel stronger: it already lifts
-    scope: goal
-    when: {persona: [fit, both]}
+  - key: focus                      # Run to stay fit only (2026-12-08: Hybrid isn't asked; "Stay consistent" until they
+    scope: goal                     # say otherwise in chat)
+    when: {persona: [fit]}
     ask: "What do you want to work on?"
     kind: choice
     buttons: {"Stay consistent": consistent, "Get faster": faster, "Run longer": longer, "Feel stronger": stronger}
-    buttons_for: {both: {"Stay consistent": consistent, "Get faster": faster, "Run longer": longer}}
     default: consistent
 
   - key: long_cap
@@ -219,16 +230,20 @@ steps:
     default: "no"
 
   - key: places                     # sets equipment (gym / home / none) and run_surface (outdoors / treadmill / both)
+    when_any: [{persona: [strength, both, mix]}, {focus: [stronger]}]   # who lifts; the rest get the default unasked
+    follow_up_when: {persona: [fit]}                                     # fit: added by Feel stronger
     ask: "Where do you train?\nTap all that apply, then Done."
     kind: multi
     buttons: {"Gym": gym, "Home": home, "Outdoors": outdoors, "Treadmill": treadmill}
     default: [gym, outdoors]
 
   - key: zip
+    stage: after
     ask: "What's your ZIP code? I use it for your local weather and time zone."
     kind: zip
 
   - key: time_zone                 # only when their ZIP's time zone couldn't be looked up (after one retry)
+    stage: after
     when: {time_zone_needed: [true]}
     ask: "I couldn't look up your time zone. Which is it?"
     follow_up: true
@@ -237,57 +252,57 @@ steps:
               "Pacific": America/Los_Angeles, "Other": other}
 
   - key: time_zone_other
+    stage: after
     when: {time_zone: [other]}
     ask: "Which one?"
     follow_up: true
     kind: choice
     buttons: {"Arizona": America/Phoenix, "Alaska": America/Anchorage, "Hawaii": Pacific/Honolulu}
 
-  - key: work                       # sets work_hours and workdays
-    ask: "When do you work? Tap, or type it (like Sun–Thu 8–4)."
+  - key: work                       # sets work_hours and workdays; not told = no work block (never "not working")
+    stage: later
+    ask: "Quick one: when do you work? Tap, or type it (like Sun–Thu 8–4)."
     kind: work
     buttons: {"Mon–Fri 9–5": "mon-fri 09:00-17:00", "It varies": varies, "Not working": none}
-    default: "mon-fri 09:00-17:00"
 
   - key: wake_time                  # a range's end is the morning send time; a typed time wins
+    stage: after
     ask: "What time do you usually wake up?"
     kind: time
     buttons: {"Before 5am": "05:00", "5–6am": "06:00", "6–7am": "07:00", "7–8am": "08:00"}
     default: "07:00"
 
-  - key: bedtime                    # a range's start is the workout cutoff's bedtime (ours: "Before 10pm" = 9:30pm,
-    ask: "And when do you usually go to bed?"   # the range has no start); a typed time wins
+  - key: bedtime                    # asked under the first day plan (core/bedtime.BEDTIME_ASK); no default, no guess
+    stage: later
+    ask: "What time do you usually go to bed? I use it to keep workouts from cutting into your sleep."
     kind: bedtime
-    buttons: {"Before 10pm": "21:30", "10–11pm": "22:00", "11pm–12am": "23:00", "After midnight": "00:00"}
-    default: "23:00"
 
-  - key: preferred_time
+  - key: preferred_time             # morning until they change it (the day plan's [Change it], or in chat)
+    stage: later
     ask: "When do you like to train?"
     kind: choice
     buttons: {"Morning": morning, "Lunch": lunch, "Evening": evening}
-    default: morning
 
-  - key: notes                      # sets limits and diet
-    ask: "Any injuries or food preferences I should know about? Tap Nothing, or type them."
-    kind: notes
+  - key: limits                     # injuries and pain the plan works around (food is `diet`, asked later)
+    ask: "Any injuries or pain I should plan around? Tap Nothing, or type them."
+    kind: limits
     buttons: {"Nothing": none}
     default: none
 
+  - key: diet                       # asked once at the first food moment (meal ideas, or their first food log)
+    stage: later
+    ask: "Quick one: any foods you don't eat? Tap, or type it."
+    kind: diet
+    buttons: {"No limits": none, "Vegetarian": vegetarian, "Vegan": vegan, "Pescatarian": pescatarian}
+
   - key: devices                    # several at once: tap each (ticked in place), then Done
+    stage: after
     ask: "What do you wear or use to track sleep and workouts?\nTap all that apply, then Done."
     kind: multi
     buttons: {"Oura": oura, "Whoop": whoop, "Apple Watch": apple_watch, "Garmin": garmin, "Fitbit/Pixel": fitbit,
               "None": none}
     default: []
 
-  - key: consent
-    ask: >-
-      Last one. I store your answers (including your ZIP code), what you log, our chats and the data you connect
-      (read only). Chats may be reviewed to improve the coach, voice notes go to a speech-to-text provider, and
-      /delete removes everything. OK?
-    kind: choice
-    buttons: {"I agree": true}
-    required: true
 
 # Not asked: set when the plan is shown (and said in one line under it).
 defaults_not_asked: {caffeine_tips: true}

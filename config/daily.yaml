@@ -3,6 +3,7 @@
 # When the day plan goes out, by their preferred training time: at wake time for morning trainers, mid-morning for
 # lunch trainers, around midday for evening trainers.
 send_at: {morning: wake, lunch: "10:00", evening: "12:00"}
+wake_fallback: "07:00"     # ours (2026-12-08): no wake time told yet, so the morning message still goes out
 answer_wait_min: 90          # a daily question unanswered this long: the plan goes out for a normal day, saying so
 before_window_min: 30        # ...or this long before the earliest start in their window, whichever is first
 min_answer_min: 15           # but never sooner than this after asking

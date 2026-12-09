@@ -343,6 +343,12 @@ def suggest_meal(meal: str | None, ingredients: list[str] | None, constraints: s
     constraints: what they asked for ("quick", "high protein"), or null. instead_of: the dish they want changed
     ("make it higher protein" after a recipe or an idea), its name exactly as shown, else null."""
     t = turn(config)
+    from core import later              # their diet, asked once before the first ideas (the ideas follow the answer)
+    asked = None if instead_of else later.food_moment(t.user, t.day, t.now, {"meal": meal, "ingredients": ingredients,
+                                                                              "constraints": constraints})
+    if asked:
+        return (as_json({"sent_as_is": True, "asked": "which foods they don't eat; the ideas follow their answer"}),
+                {"verbatim": asked.text, "buttons": [[b.label, b.data, b.row] for b in asked.buttons]})
     improve = {"dish": instead_of, "protein_g": meals.last_protein(state, instead_of)} if instead_of else None
     ideas = meals.suggest(t.user, t.day, t.now, t.use_fixtures, meal, ingredients, constraints, improve)
     dishes = [o["dish"] for o in ideas["options"]]
@@ -443,8 +449,8 @@ def _foods(t) -> dict:
     rules = fueling.rules()["foods"]
     entries = db.food_between(t.user.id, t.now - timedelta(days=rules["pick"]["look_back_days"]), t.now)
     eats_eggs = any(EGGS.search(f) and not re.search(r"\bno eggs?\b", f, re.I) for f in memory.for_prompt(t.user, t.day))
-    diet = t.user.goals()["nutrition"]["diet"]
-    return fueling_foods.pick(entries, rules, diet if diet in rules else "vegetarian", eats_eggs)
+    diet = t.user.goals()["nutrition"].get("diet")                         # none told: none assumed
+    return fueling_foods.pick(entries, rules, diet, eats_eggs)
 
 
 def _they_said(number: float, messages: list) -> bool:

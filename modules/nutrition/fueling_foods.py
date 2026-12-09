@@ -35,7 +35,7 @@ def _most_logged(entries: list[dict]) -> str | None:
 
 
 def pick(entries: list[dict], rules: dict, diet: str, eats_eggs: bool) -> dict:
-    p, fallback = rules["pick"], rules[diet]
+    p, fallback = rules["pick"], rules.get(diet or "") or rules["any"]      # no diet told: none assumed
 
     def hour(e):
         return datetime.fromisoformat(e["timestamp"]).hour

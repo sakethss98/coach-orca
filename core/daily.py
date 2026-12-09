@@ -184,8 +184,9 @@ def answer(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply 
 def send_time(user, day: date) -> datetime | None:
     a = db.profile_answers(user.id)
     when = settings()["send_at"].get(a.get("preferred_time") or "morning")
-    at = a.get("wake_time") if when == "wake" else when
-    return datetime.combine(day, time.fromisoformat(at), user.tz) if at else None
+    at = (a.get("wake_time") or (user.goals().get("schedule") or {}).get("wake_time") or settings()["wake_fallback"]) \
+        if when == "wake" else when
+    return datetime.combine(day, time.fromisoformat(at), user.tz)
 
 
 def _sent(user, day: date, kind: str) -> bool:

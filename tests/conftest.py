@@ -404,23 +404,26 @@ SPEND = {"calls": 0, "usd": 0.0, "judge_calls": 0, "judge_usd": 0.0}   # model c
 
 
 @pytest.fixture
-def temp_db(tmp_path):
+def temp_db(tmp_path, request):
     """Point db.py at a fresh database for one test."""
     db.set_db_path(tmp_path / "test.db")
     db.init_db()
     yield tmp_path / "test.db"
-    try:
-        from core import models
-        with db.connect() as conn:
-            for row in conn.execute("SELECT * FROM runs WHERE model IS NOT NULL AND input_tokens IS NOT NULL"):
-                cost = models.run_cost(row) or 0
-                SPEND["calls"] += 1
-                SPEND["usd"] += cost
-                if "judge" in (row["job"] or "", row["kind"] or ""):
-                    SPEND["judge_calls"] += 1
-                    SPEND["judge_usd"] += cost
-    except Exception:
-        pass
+    # Only tests that call the model count: the rows the cost and logging tests write themselves are no model call
+    # (they made "model calls: 7, about $0.13" appear on every plain run; checked 2026-12-08: no HTTP to OpenAI).
+    if any(request.node.get_closest_marker(m) for m in ("live_llm", "real_check")):
+        try:
+            from core import models
+            with db.connect() as conn:
+                for row in conn.execute("SELECT * FROM runs WHERE model IS NOT NULL AND input_tokens IS NOT NULL"):
+                    cost = models.run_cost(row) or 0
+                    SPEND["calls"] += 1
+                    SPEND["usd"] += cost
+                    if "judge" in (row["job"] or "", row["kind"] or ""):
+                        SPEND["judge_calls"] += 1
+                        SPEND["judge_usd"] += cost
+        except Exception:
+            pass
     db.set_db_path(DB_PATH)
 
 

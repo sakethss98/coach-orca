@@ -32,7 +32,7 @@ def runner(patch_oura):
 
 PRESSES = {"days_per_week": "5–6", "recent_race": "No", "minutes_per_session": "90 min", "long_session_day": "Sunday",
            "places": ["Gym", "Done"], "zip": "60614", "work": "Mon–Fri 9–5", "wake_time": "6:30am",
-           "bedtime": "10:30pm", "preferred_time": "Morning", "notes": "Nothing", "devices": ["Oura", "Done"],
+           "bedtime": "10:30pm", "preferred_time": "Morning", "limits": "Nothing", "devices": ["Oura", "Done"],
            "consent": "I agree"}
 
 
@@ -67,7 +67,7 @@ def test_e_1_a_goal_in_chat_goes_to_onboarding_then_the_plan_then_looks_right(co
     found = coach.handle_text(user, "5–6", at(9, 2))
     plan, asked = _through(coach, user, found, PRESSES)
     assert "event_date" not in asked and "persona" not in asked                    # never asked twice
-    assert "Race day is Mon Feb 15" in plan.text and [b.label for b in plan.buttons][:2] == ["Looks right",
+    assert "Race day is Mon Feb 15" in plan.text and [b.label for b in plan.buttons][:2] == ["Looks right, I agree",
                                                                                             "Change something"]
     assert db.current_goal(user.id)["status"] == "proposed" and not db.program_days(db.current_goal(user.id)["id"])
     coach.handle_text(user, "Looks right", at(10))

@@ -49,7 +49,7 @@ def set_up(user, day: date, answers=ANSWERS, event=RACE) -> dict:
 
 # The setup answers someone already onboarded has (onboarding_goal fills what a test doesn't give).
 SETUP = {"places": ["gym", "outdoors"], "work": "mon-fri 09:00-17:00", "wake_time": "06:30", "bedtime": "22:30",
-         "preferred_time": "morning", "notes": "none", "devices": ["oura"], "consent": True}
+         "preferred_time": "morning", "limits": "none", "diet": "none", "devices": ["oura"], "consent": True}
 
 
 def onboarding_goal(user, answers: dict, now: datetime, accept: bool = True, use_fixtures: bool = True):

@@ -155,8 +155,8 @@ def _their_snack(user, now: datetime) -> str | None:
         from modules.nutrition import fueling, fueling_foods
         rules = fueling.rules()["foods"]
         entries = db.food_between(user.id, now - timedelta(days=rules["pick"]["look_back_days"]), now)
-        diet = (user.goals().get("nutrition") or {}).get("diet") or "vegetarian"
-        snack = fueling_foods.pick(entries, rules, diet if diet in rules else "vegetarian", False)["snack"]
+        diet = (user.goals().get("nutrition") or {}).get("diet")          # none told: none assumed
+        snack = fueling_foods.pick(entries, rules, diet, False)["snack"]
         return fueling_foods.phrase(snack) if snack["usual"] else None
     except Exception:
         return None

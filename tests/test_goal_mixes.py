@@ -107,7 +107,7 @@ def test_session_content_for_the_new_blocks_lists_movements():
 # --- onboarding and chat ---------------------------------------------------------------------------------------
 
 SHARED = {"equipment": "gym", "zip": "75035", "work": "mon-fri 09:00-17:00", "wake_time": "06:30", "bedtime": "22:30",
-          "preferred_time": "morning", "notes": "none", "devices": ["none"], "consent": True, "time_zone":
+          "preferred_time": "morning", "limits": "none", "devices": ["none"], "consent": True, "time_zone":
           "America/Chicago"}
 
 

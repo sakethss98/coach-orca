@@ -62,7 +62,7 @@ def test_a_short_week_moves_a_saved_plan_to_the_bottom_of_the_range_and_says_so_
     person = users.get(db.add_user("9003", "Range"))
     now = datetime(2026, 12, 4, 18, 10, tzinfo=person.tz)
     for key, value in {"persona": "fit", "run_days": "3-4", "minutes_per_session": 45, "weekly_miles": 10,
-                       "focus": "consistent", "places": ["outdoors"], "zip": "75035", "notes": "none",
+                       "focus": "consistent", "places": ["outdoors"], "zip": "75035", "limits": "none",
                        "wake_time": "07:00", "bedtime": "22:30", "preferred_time": "morning",
                        "work": "mon-fri 09:00-17:00", "devices": [], "consent": True}.items():
         onboarding.save(person, key, value, now)

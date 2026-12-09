@@ -64,13 +64,13 @@ def test_injuries_and_food_read_none_as_none(typed, limits, diet):
 def test_unclear_notes_ask_did_you_mean_no_injuries(coach):
     person, _ = newcomer(coach)
     db.set_onboarding(person.id, onboarding.ASKING, at(9))
-    for key in [s["key"] for s in onboarding.steps()][:onboarding.steps().index(onboarding.step_of("notes"))]:
-        db.set_profile(person.id, key, onboarding.step_of(key).get("default", "x"), "user")
-    db.set_profile(person.id, "persona", "fit", "user")
+    onboarding.save(person, "persona", "fit", at(9))
+    while (step := onboarding.next_step(db.profile_answers(person.id)))["key"] != "limits":   # the defaults up to it
+        onboarding.save(person, step["key"], step["default"], at(9))
     asked = coach.handle_text(person, "fire", at(9, 1))
     assert asked.text == onboarding.CONFIRM_NONE_ASK and labels(asked) == [onboarding.YES_NONE, onboarding.TYPE_IT]
     coach.handle_text(person, onboarding.YES_NONE, at(9, 2))
-    assert db.profile_answers(person.id)["notes"] == {"limits": "none", "diet": "none"}
+    assert db.profile_answers(person.id)["limits"] == "none"
     from core import memory
     assert not any("Injury" in f["text"] for f in memory.facts(users.get(person.id)))
 
@@ -90,10 +90,14 @@ def test_seven_run_days_says_why_then_asks_again(coach):
 
 @pytest.mark.parametrize("persona", ["race", "fit", "both", "strength", "new"])
 def test_the_counter_never_changes_its_total_on_a_path(persona):
+    """Answered by the defaults: 1 of N up to N of N (positions kept as ask() keeps them)."""
     answers = {"persona": persona}
     counts = []
     while (step := onboarding.next_step(answers)) is not None:
         counts.append(onboarding.counter(step, answers))
+        if counts[-1]:
+            key = onboarding.NUMBERED + onboarding.stage_of(step)
+            answers[key] = list(answers.get(key) or []) + [step["key"]]
         answers[step["key"]] = step.get("default", "x") if step["key"] != "event_date" else "2027-03-01"
     numbered = [c for c in counts if c]
     totals = {c.split(" of ")[1] for c in numbered}
@@ -114,11 +118,12 @@ def test_only_follow_ups_depend_on_an_answer_other_than_the_persona():
 
 # --- 7. Hybrid asks what to work on --------------------------------------------------------------------------------
 
-def test_hybrid_asks_the_focus_without_feel_stronger(user):
+def test_hybrid_isnt_asked_the_focus_and_can_change_it_in_chat(user):
+    """2026-12-08: Hybrid's focus is "Stay consistent" until they say otherwise in chat."""
+    assert not onboarding.applies(onboarding.step_of("focus"), {"persona": "both"})
     db.set_profile(user.id, "persona", "both", "user")
-    assert onboarding.applies(onboarding.step_of("focus"), {"persona": "both"})
-    reply = onboarding.ask(onboarding.step_of("focus"), "", user)
-    assert labels(reply) == ["Stay consistent", "Get faster", "Run longer"]
+    assert onboarding._changes(user, "I want to get faster now", at(9))["focus"] == "faster"
+    assert "focus" not in onboarding._changes(user, "I want to feel stronger", at(9))   # Hybrid already lifts
 
 
 # --- 5. goal setup only through onboarding -------------------------------------------------------------------------
@@ -157,7 +162,7 @@ NOT_SHOWN = re.compile(r"safety check|grow too fast|couldn'?t make|time left", r
 
 def _answers(persona: str) -> dict:
     shared = {"places": ["gym", "outdoors"], "zip": "75035", "work": "mon-fri 09:00-17:00", "wake_time": "07:00",
-              "bedtime": "22:30", "preferred_time": "morning", "notes": "none", "devices": ["oura"],
+              "bedtime": "22:30", "preferred_time": "morning", "limits": "none", "devices": ["oura"],
               "consent": True}
     own = {"fit": {"run_days": 6, "weekly_miles": 0, "focus": "consistent"},
            "both": {"run_days": 6, "weekly_miles": 0, "focus": "consistent"},
@@ -237,9 +242,9 @@ def test_wake_ranges_send_at_their_end_and_a_typed_time_wins(pressed, saved):
     assert onboarding.parse(onboarding.step_of("wake_time"), pressed, at(9).date()) == saved
 
 
-@pytest.mark.parametrize("pressed, saved", [("Before 10pm", "21:30"), ("10–11pm", "22:00"), ("11pm–12am", "23:00"),
-                                            ("After midnight", "00:00"), ("10:45pm", "22:45")])
-def test_bedtime_ranges_use_their_start_and_a_typed_time_wins(pressed, saved):
+@pytest.mark.parametrize("pressed, saved", [("10:45pm", "22:45"), ("around 11", "23:00"), ("midnight", "00:00")])
+def test_a_typed_bedtime_is_read(pressed, saved):
+    """Bedtime is asked later, under the first day plan (onboarding v4, Commit 2): typed, no buttons."""
     assert onboarding.parse(onboarding.step_of("bedtime"), pressed, at(9).date()) == saved
 
 

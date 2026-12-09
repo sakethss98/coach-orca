@@ -256,8 +256,10 @@ def build(user, now: datetime, use_fixtures: bool = False, no_answer: bool = Fal
         db.set_daily_checkin(user.id, date.fromisoformat(f["day"]),
                              plan_json={"type": f["session"]["type"], "session": f["session"]["label"],
                                         "start": f["start"].isoformat(), "minutes": f["session"]["minutes"]})
+    from core import later                         # one setup answer asked later, at most (bedtime first)
+    asked = later.for_day_plan(user, date.fromisoformat(f["day"]), now)
     return Reply(hype + (_worded(code_text, user) if word else code_text) + primer + _optional_note(user, now, f, use_fixtures)
-                 + _range_note(user), BUTTONS)
+                 + _range_note(user) + (f"\n\n{asked[0]}" if asked else ""), BUTTONS + (asked[1] if asked else ()))
 
 
 OPTIONAL_LINE = ("Optional if you feel good: {minutes} min of easy {label} (bike, elliptical or mobility), off your "
