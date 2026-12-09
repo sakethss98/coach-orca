@@ -40,6 +40,40 @@ needs_fixtures = pytest.mark.skipif(
 )
 
 
+# --- no test ever opens the real database (2026-12-08: two tests wrote a user 4 into oura_coach.db) -----------------
+
+import sqlite3  # noqa: E402
+
+REAL_DB = DB_PATH.resolve()
+REAL_DB_OPENED: list[str] = []
+_sqlite_connect = sqlite3.connect
+
+
+def _guarded_connect(database, *args, **kwargs):
+    """sqlite3.connect for tests: oura_coach.db (also as a file: URI) is refused and recorded, so a test fails even
+    when the code around the call swallows the error. Use the temp_db fixture (or a copy in tmp_path)."""
+    raw = os.fspath(database) if isinstance(database, (str, os.PathLike)) else ""
+    path = raw[5:].split("?", 1)[0] if raw.startswith("file:") else raw
+    if path and path != ":memory:" and Path(path).resolve() == REAL_DB:
+        REAL_DB_OPENED.append(raw)
+        raise RuntimeError("a test opened oura_coach.db: use the temp_db fixture")
+    return _sqlite_connect(database, *args, **kwargs)
+
+
+sqlite3.connect = _guarded_connect
+
+
+@pytest.fixture(autouse=True)
+def never_the_real_db():
+    """Fails the test that opened oura_coach.db (the guard above refuses the connection and records it)."""
+    REAL_DB_OPENED.clear()
+    yield
+    if REAL_DB_OPENED:
+        opened = list(REAL_DB_OPENED)
+        REAL_DB_OPENED.clear()
+        pytest.fail(f"this test opened the real database ({len(opened)}x): use the temp_db fixture")
+
+
 # --- live scenarios: run N times, report pass rates (docs/scenarios.md "How to grade") ----------------
 
 LIVE_RUNS = int(os.getenv("LIVE_RUNS", "1"))      # LIVE_RUNS=3: every live scenario runs 3 times

@@ -116,7 +116,8 @@ def read_told(text: str, today: date | None = None) -> dict | None:
         if minutes:
             found["race_minutes"] = minutes
         if today is not None:
-            when = read_when(after, today) or read_when(text[:m.start()], today)
+            own = re.split(r"[.?!;]", text[:m.start()])[-1]       # its own sentence: never the event's date
+            when = read_when(after, today) or read_when(own, today)
             if when:
                 found["race_date"] = when
     return found or None
@@ -145,23 +146,32 @@ def _race_age(told: dict, today: date | None) -> int | None:
     return (today - date.fromisoformat(told["race_date"])).days
 
 
+def race_recent(told: dict | None, today: date | None) -> bool:
+    """The race they told us about was in the last 12 weeks: its date says so, or, with no date, they tapped
+    [In the last 3 months] when asked "When was that?" (`race_recent`). No date and no answer = not recent
+    (2026-12-08: a race with no date never feeds the prediction)."""
+    if not told or not told.get("race_km"):
+        return False
+    age = _race_age(told, today)
+    if age is not None:
+        return 0 <= age <= RACE_QUALIFIES_DAYS
+    return told.get("race_recent") is True
+
+
 def told_race_run(told: dict | None, today: date | None) -> dict | None:
     """The race they told us about as a run the finish prediction can use ({"minutes", "distance_km", "told": True}):
-    with its distance and time, and under 12 weeks old (no date: they said they do it, so it counts as now)."""
-    if not told or not told.get("race_km") or not told.get("race_minutes"):
-        return None
-    age = _race_age(told, today)
-    if age is not None and age > RACE_QUALIFIES_DAYS:
+    with its distance and time, and in the last 12 weeks (`race_recent`)."""
+    if not told or not told.get("race_minutes") or not race_recent(told, today):
         return None
     return {"minutes": float(told["race_minutes"]), "distance_km": float(told["race_km"]), "told": True}
 
 
 def told_level(told: dict | None, today: date | None = None) -> str | None:
-    """Their level from what they told us: some, or regular from about 15 mi a week (ours); a race under 12 weeks
-    old is at least some. None without either."""
+    """Their level from what they told us: some, or regular from about 15 mi a week (ours); a race in the last 12
+    weeks (`race_recent`) is at least some. None without either."""
     if not told:
         return None
-    race = "some" if told.get("race_km") and (_race_age(told, today) or 0) <= RACE_QUALIFIES_DAYS else None
+    race = "some" if race_recent(told, today) else None
     if not (told.get("weekly_km") or told.get("longest_km")):
         return race
     weekly = told.get("weekly_km") or (told.get("longest_km") or 0) * 2.5

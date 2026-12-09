@@ -8,7 +8,7 @@
 #       range ("3-4": stored as the top under the key, the range as <key>_range), strength_goal (a button or words),
 #       date (an inline calendar, a typed future date, or a button), weekday, minutes, zip (US, 5 digits),
 #       work (days and hours in one: "Mon-Fri 9-5"), notes (injuries and food in one), multi (tap several, then Done),
-#       time (a morning time), bedtime (8pm-3am)
+#       time (a morning time), bedtime (8pm-3am), race_when (a button, a date, or "5 weeks ago")
 # A number outside `range` gets the step's `too_high` / `too_low` line (why, in one line), then the question again.
 # `follow_up: true`: a question an earlier answer adds; it has no counter, so "4 of 12" never changes its total.
 # `scope: goal`: a goal question (onboarding v4). A new goal (onboarding.start_goal) clears these answers and asks
@@ -39,6 +39,17 @@ steps:
     ask: "Tell me a bit more: what would you like to be able to do?"
     kind: choice_or_text
     default: ""
+
+  # A race they told us they did, with no date (2026-12-08): asked once, right away. Only a race in the last 12 weeks
+  # feeds the finish prediction (onboarding_review.RACE_QUALIFIES_DAYS); [Longer ago], and the default when they
+  # can't say, keep it out. A typed date or "5 weeks ago" is saved as the race's date. Kept across goals.
+  - key: told_race_when
+    when: {told_race_undated: [true]}
+    follow_up: true
+    ask: "When was that?"
+    kind: race_when
+    buttons: {"In the last 3 months": recent, "Longer ago": older}
+    default: older
 
   # --- Race on a date: the date (required: no undated race plans), days, minutes, long-run day. How much they run
   # now comes from their data (and what they tell the review), not a question.

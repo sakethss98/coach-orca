@@ -148,7 +148,7 @@ def test_a_case_runs_on_a_fresh_database_and_is_graded(temp_db, chat_model, fake
     assert r["error"] is None and r["latency_s"] >= 0
 
 
-def test_setups_are_known():
+def test_setups_are_known(temp_db):
     with pytest.raises(ValueError):
         setups.apply(["no_such_setup"], {}, None)
 

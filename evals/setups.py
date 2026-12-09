@@ -1,6 +1,7 @@
 """States a conversation starts from, for evals and scenario tests: run history in the Oura fixtures, an active
 half-marathon goal, confirmed direction rules, food already logged, a second user. Fixtures' today is Wed Oct 7, 2026.
 The race here (Mon Feb 15, 2027) is example data, the same as in the scenario tests."""
+import re
 from datetime import date, datetime, time, timedelta
 
 from core import db, users
@@ -96,8 +97,12 @@ EVAL_BEDTIME = "23:00"     # every case's person has told the coach a bedtime, u
 
 
 def apply(names: list[str], raw: dict, until: time):
-    """Apply the named setups (in order) and return the user the case runs as."""
+    """Apply the named setups (in order) and return the user the case runs as. An unknown name is refused before
+    anything is written."""
     from core import onboarding
+    for name in names:
+        if name not in SETUPS and not re.fullmatch(r"readiness_\d+", name):
+            raise ValueError(f"unknown setup {name!r}")
     user = users.default()
     today = at(9).date()
     db.set_onboarding(user.id, onboarding.DONE, at(8))     # set up before (onboarding v4 starts it otherwise)

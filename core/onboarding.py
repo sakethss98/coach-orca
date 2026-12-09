@@ -469,6 +469,8 @@ def parse(step: dict, text: str, today: date):
         value = None if elsewhere else _notes(text)
     elif kind == "past_date":
         value = _past(text, today)
+    elif kind == "race_when":
+        value = _race_when_words(text, today)
     elif kind == "distance":
         value = _miles(text)
     elif kind == "time":
@@ -551,7 +553,29 @@ def _past(text: str, today: date) -> str | None:
         return (today - timedelta(days=7)).isoformat()
     from core.timeparse import resolve_past_day
     found = resolve_past_day(text, today)
-    return found.isoformat() if found and today - timedelta(days=35) <= found <= today else None
+    return found.isoformat() if found and today - timedelta(days=RECENT_RACE_DAYS) <= found <= today else None
+
+
+RECENT_RACE_DAYS = 35       # a race this recent is the recent-race answer (easy recovery weeks first)
+
+
+def _race_when_words(text: str, today: date) -> str | None:
+    """When a race they told us about was, in their words: a date or "5 weeks ago" (its day), "3 months ago",
+    "this year" / "lately" (recent), "last year" / "a while ago" (older)."""
+    from core import onboarding_review as review
+    m = re.search(r"\b(\d{1,2}|one|two|three|four|five|six)\s*months?\s+ago\b", text, re.I)
+    if m:
+        n = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}.get(m.group(1).lower()) or int(m.group(1))
+        return "recent" if n <= 2 else "older"
+    m = re.search(r"\b(\d{1,2})\s*weeks?\s+ago\b", text, re.I)
+    if m:
+        return (today - timedelta(days=7 * int(m.group(1)))).isoformat()
+    if re.search(r"\b(last year|years? ago|a while( ago| back)?|long( time)? ago|ages ago|before|older)\b", text, re.I):
+        return "older"                       # words first: "last year" is no date of ours to make up
+    if re.search(r"\b(recent(ly)?|lately|this (month|fall|spring|summer)|last month|few weeks|just did)\b",
+                 text, re.I):
+        return "recent"
+    return _past(text, today) or review.read_when(text, today)
 
 
 RACE_KM = {"marathon": 42.2, "ultra": 50.0, "half": 21.1, "10k": 10.0, "10 k": 10.0, "5k": 5.0, "5 k": 5.0}
@@ -868,6 +892,9 @@ def save(user, key: str, value, now: datetime, source: str = "user") -> None:
     if key in RUNNING_KEYS:
         _save_running(user, key, value, now, source)
         return
+    if key == RACE_WHEN:
+        _save_race_when(user, value, now, source)
+        return
     if key == "work" and isinstance(value, str) and value not in ("varies", "none"):
         value = _work(value)                         # a button's or the default's "mon-fri 09:00-17:00"
     elif key == "notes" and isinstance(value, str):
@@ -885,6 +912,46 @@ def save(user, key: str, value, now: datetime, source: str = "user") -> None:
 RUNNING_KEYS = ("running_now", "longest_recent", "running_check")
 TOLD_LIMITS = "_told_limits"          # an injury named in their goal sentence, kept for the injuries question
 UNDER_A_MILE = "under_a_mile"         # their weekly miles over their run days is under a mile a run: asked once
+RACE_WHEN = "told_race_when"          # "When was that?" for a race they told us they did, with no date: asked once
+RACE_UNDATED = "told_race_undated"    # the flag that asks it (code)
+
+
+def _flag_undated_race(user, now: datetime) -> bool:
+    """A race they told us they did with no date, and "When was that?" not answered yet: the flag that asks it next.
+    True when it's set."""
+    from core import onboarding_review as review
+    told = db.profile_answers(user.id).get(review.TOLD) or {}
+    undated = bool(told.get("race_km")) and not told.get("race_date") and "race_recent" not in told
+    db.set_profile(user.id, RACE_UNDATED, undated, "code", now)
+    return undated
+
+
+def _save_race_when(user, value, now: datetime, source: str) -> None:
+    """Their answer to "When was that?": [In the last 3 months] = recent (feeds the prediction), [Longer ago] (and
+    the default) = not, a date = the race's date (its age decides)."""
+    from core import onboarding_review as review
+    db.set_profile(user.id, RACE_WHEN, value, source, now)
+    told = dict(db.profile_answers(user.id).get(review.TOLD) or {})
+    if value in ("recent", "older"):
+        told["race_recent"] = value == "recent"
+    elif value:
+        told["race_date"] = value
+        told.pop("race_recent", None)
+        a = db.profile_answers(user.id)
+        if told.get("race_km") and "recent_race" not in a and \
+                (now.date() - date.fromisoformat(value)).days <= RECENT_RACE_DAYS:
+            db.set_profile(user.id, "recent_race", told["race_km"], source, now)    # easy recovery weeks first,
+            db.set_profile(user.id, "recent_race_date", value, source, now)        # as "I ran a half 2 weeks ago"
+    db.set_profile(user.id, review.TOLD, told, "told", now)
+    db.set_profile(user.id, RACE_UNDATED, False, "code", now)
+
+
+def _race_when_line(value, today: date) -> str:
+    if value == "recent":
+        return "Got it: in the last 3 months."
+    if value == "older":
+        return "Got it: longer ago, so I'll go by your running now."
+    return f"Got it: that race was {_ago(value, today)}."
 
 
 def _run_days(a: dict) -> int | None:
@@ -934,7 +1001,7 @@ def start(user, now: datetime, intro: str = "", use_fixtures: bool = False) -> R
 # about their running stay. Flags and code-set values that belong to the old goal go with them.
 GOAL_CLEARED = ("goal", "goal_text", "target_time", "race_option", "race_earliest", "_review_facts", "_shown",
                 "event_name", "no_runs", UNDER_A_MILE, "weekly_km", "long_cap_km", "mix", "body_needed", "_defaults",
-                TOLD_LIMITS, "_confirm_none", "_picking", GOAL_ONLY)
+                TOLD_LIMITS, "_confirm_none", "_picking", GOAL_ONLY, "_race_when_from_review")
 REPLACE_ASK = "You have a plan for \u201c{goal}\u201d. Replace it? Your current plan stops now."
 REPLACE_BUTTONS = [["Replace it", "yes"], ["Keep it", "no"]]
 REPLACE_KEPT = "OK, your plan stays as it is."
@@ -1043,9 +1110,11 @@ def _seed(user, text: str, now: datetime) -> str:
     code = extract_all(text, answers, today, seed=True) if p else {}
     code.pop("persona", None)
     found = {**{k: v for k, v in model["answers"].items() if k not in code and _seedable(k, answers)}, **code}
+    told = {**model["told"], **(review.read_told(text, today) or {})}            # code's reading wins
+    if told.get("race_km") and not told.get("race_date") and "recent_race_date" not in found:
+        found.pop("recent_race", None)     # a race with no date: "When was that?" asks once (not "When was it?" too)
     for key, value in found.items():
         save(user, key, value, now)
-    told = {**model["told"], **(review.read_told(text, today) or {})}            # code's reading wins
     if told:
         _save_told_bits(user, told, text, now)
     if model.get("limits"):
@@ -1064,6 +1133,7 @@ def _save_told_bits(user, told: dict, text: str, now: datetime) -> None:
     covers (weekly miles, the longest run), so those aren't asked."""
     from core import onboarding_review as review
     review.save_told(user, told, text, now)
+    _flag_undated_race(user, now)
     a = db.profile_answers(user.id)
     if told.get("weekly_km") and "running_now" not in a:
         save(user, "running_now", round(told["weekly_km"] / 1.609344, 1), now, "told")
@@ -1148,7 +1218,10 @@ def _told_while_asking(user, text: str, now: datetime) -> tuple[str, str]:
         return "", text                                # "I ran a marathon 2 weeks ago": the recent-race question's
     told = dict(review.read_told(text, today) or {})
     before = answers.get(review.TOLD) or {}
-    if step["kind"] in ("distance", "past_date", "date"):
+    if step["kind"] == "race_when" and (m := BARE_RACE.fullmatch(text)):      # "13miles": the race, not when
+        told = {"race_km": 21.1 if (m.group(1) or "").startswith("13") or (m.group(2) or "").startswith("21")
+                else 42.2}
+    elif step["kind"] in ("distance", "past_date", "date", "race_when"):
         told = {k: v for k, v in told.items() if k in ("race_km", "race_minutes")}
     elif m := BARE_RACE.fullmatch(text):
         told["race_km"] = 21.1 if (m.group(1) or "").startswith("13") or (m.group(2) or "").startswith("21") else 42.2
@@ -1300,7 +1373,32 @@ def _handle(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply
                 plan_message(user, now, use_fixtures)
         db.set_onboarding(user.id, ASKING, now, retries + 1)
         return ask(step, AGAIN, user, today)
+    if step["key"] == RACE_WHEN:
+        return _race_when_answered(user, value, found, now, use_fixtures)
     return _saved_many(user, {step["key"]: value, **found}, now, use_fixtures, confirm=bool(found))
+
+
+FROM_REVIEW = "_race_when_from_review"     # "When was that?" asked at the review: the review is redone after it
+
+
+def _race_when_answered(user, value, found: dict, now: datetime, use_fixtures: bool) -> Reply:
+    """Their answer to "When was that?" said in one line, then the next question; asked at the review, the review
+    redone (or how much they run now, when the race is all they told)."""
+    from core import onboarding_review as review
+    for key, v in {RACE_WHEN: value, **found}.items():
+        save(user, key, v, now)
+    line = _race_when_line(value, now.date())
+    a = db.profile_answers(user.id)
+    if a.get(FROM_REVIEW):
+        db.set_profile(user.id, FROM_REVIEW, None, "code", now)
+        db.set_onboarding(user.id, REVIEW, now)
+        told = a.get(review.TOLD) or {}
+        if not told.get("weekly_km") and not told.get("longest_km"):
+            return Reply(f"{line}\n\n{review.ASK_CURRENT}")
+        return plan_message(user, now, use_fixtures, line, told_ack=True)
+    db.set_onboarding(user.id, ASKING, now)
+    nxt = next_step(a)
+    return ask(nxt, f"{line}\n\n", user, now.date()) if nxt else plan_message(user, now, use_fixtures, line)
 
 
 def _saved_many(user, found: dict, now: datetime, use_fixtures: bool, confirm: bool = True) -> Reply:
@@ -2348,6 +2446,12 @@ def _told(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply |
     a = db.profile_answers(user.id)
     before = a.get(REVIEW_FACTS) or {}
     merged = review.save_told(user, found, text, now)
+    if _flag_undated_race(user, now):                # a race with no date: "When was that?" first, then the review
+        db.set_profile(user.id, FROM_REVIEW, True, "code", now)
+        db.set_onboarding(user.id, ASKING, now)
+        step = next(s for s in steps() if s["key"] == RACE_WHEN)
+        ack = review.ack(found) or _got_it_told("", found)
+        return ask(step, f"{ack}\n\n" if ack else "", user, now.date())
     if not merged.get("weekly_km") and not merged.get("longest_km"):
         return Reply(review.ASK_CURRENT)
     week = merged.get("weekly_km") or review.told_history(merged)["weekly"][-1]

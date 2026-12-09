@@ -88,6 +88,7 @@ def test_with_a_plan_running_a_new_goal_asks_first_then_replaces_it(coach, user,
     chat = Chat(coach, user, chat_model)
     asked = chat.send(GOAL, 9, 0, [call("create_goal", goal_text=GOAL), say("")])
     assert asked == onboarding.REPLACE_ASK.format(goal=old["text"]) and chat.buttons == ["Replace it", "Keep it"]
+    assert asked.endswith("Replace it? Your current plan stops now.")
     assert db.get_goal(old["id"])["status"] == "active"                # nothing changes before their yes
     started = chat.send("yes", 9, 2)                                   # [Replace it] sends "yes": decided in code
     assert db.get_goal(old["id"])["status"] == "ended" and onboarding.state(user) == onboarding.ASKING
@@ -315,6 +316,7 @@ def test_under_a_mile_a_run_is_asked_once(coach, no_runs):
 
 
 def test_a_told_race_predicts_the_finish_while_its_recent_and_isnt_the_long_run_base_after_30_days():
+    """A dated race: its age decides (12 weeks for the prediction, 30 days for the long-run base)."""
     today = date(2026, 12, 8)
     recent = {"race_km": 21.1, "race_minutes": 225, "race_date": "2026-11-03"}
     assert review.told_race_run(recent, today) == {"minutes": 225.0, "distance_km": 21.1, "told": True}
@@ -349,12 +351,83 @@ def test_their_running_said_mid_questions_is_history_not_an_answer(coach):
     assert "days_per_week" not in a                                  # "3:45" is not 3 days a week
     assert a["told_history"]["race_km"] == 21.1 and a["told_history"]["race_minutes"] == 225
     assert reply.text.startswith("Got it: a half marathon in 3:45 already done.")
-    assert reply.text.endswith("How many days a week can you train?")
-    coach.handle_text(person, "13miles", at(9, 2))                     # its distance again: nothing new
+    assert reply.text.endswith("When was that?")                     # no date: asked once, right away
+    assert labels(reply) == ["In the last 3 months", "Longer ago"]
+    reply = coach.handle_text(person, "13miles", at(9, 2))             # its distance again: nothing new
+    assert reply.text.endswith("When was that?")
     reply = coach.handle_text(person, "About 5weeks ago", at(9, 3))
     assert db.profile_answers(person.id)["told_history"]["race_date"] == (at(9).date() - timedelta(days=35)).isoformat()
     assert reply.text.startswith("Got it: that race was 5 weeks ago.")
+    assert reply.text.endswith("How many days a week can you train?")
     assert "days_per_week" not in db.profile_answers(person.id)
+
+
+# --- a told race with no date is not recent (2026-12-08) ---------------------------------------------------------
+
+def test_a_told_race_with_no_date_never_feeds_the_prediction_unless_they_say_its_recent():
+    today = date(2026, 12, 8)
+    undated = {"race_km": 21.1, "race_minutes": 225}
+    assert review.told_race_run(undated, today) is None and review.told_level(undated, today) is None
+    assert review.told_race_run({**undated, "race_recent": False}, today) is None
+    assert review.told_race_run({**undated, "race_recent": True}, today) == {"minutes": 225.0, "distance_km": 21.1,
+                                                                            "told": True}
+    assert review.told_level({**undated, "race_recent": True}, today) == "some"
+    assert review.told_race_run({**undated, "race_date": "2026-09-01"}, today) is None    # 14 weeks: a date decides
+    assert onboarding._race_when_words("3 months ago", today) == "older"
+    assert onboarding._race_when_words("2 months ago", today) == "recent"
+    assert onboarding._race_when_words("last year", today) == "older"
+    assert onboarding._race_when_words("5weeks ago", today) == "2026-11-03"
+
+
+@pytest.mark.parametrize("press, recent", [("In the last 3 months", True), ("Longer ago", False)])
+def test_when_was_that_is_asked_once_and_only_a_recent_race_predicts(coach, press, recent):
+    person = onboarded_person()
+    reply = onboarding.start_goal(person, "I want to run a half marathon on Feb 15 2027. I did a half in 3:45 before",
+                                  at(9))
+    assert reply.text.endswith("When was that?")
+    assert labels(reply) == ["In the last 3 months", "Longer ago"]
+    reply = coach.handle_text(person, press, at(9, 1))
+    told = db.profile_answers(person.id)["told_history"]
+    assert told["race_recent"] is recent
+    assert reply.text.endswith("How many days a week can you train?")
+    from modules.goals import service
+    assert bool(service.told_runs(person, at(9).date())) is recent
+    reply = coach.handle_text(person, "I ran a half in 3:45", at(9, 2))     # the same race again: not asked twice
+    assert "When was that?" not in reply.text
+
+
+def test_when_was_that_at_the_review_then_the_review_again(coach):
+    person = onboarded_person()
+    reply = onboarding.start_goal(person, GOAL, at(9))
+    for press in ("3–4", "45 min", "Saturday", "5–10 mi", "3–5 mi"):
+        reply = coach.handle_text(person, press, at(9, 1))
+    assert onboarding.state(person) == onboarding.REVIEW, reply.text
+    reply = coach.handle_text(person, "I'm not new, I ran a half marathon in 2:10", at(9, 5))
+    assert reply.text.endswith("When was that?") and labels(reply) == ["In the last 3 months", "Longer ago"]
+    reply = coach.handle_text(person, "Longer ago", at(9, 6))
+    assert reply.text.startswith("Got it: longer ago")
+    assert onboarding.LOOKS_RIGHT in labels(reply) or onboarding.CHANGE in labels(reply)   # the review again
+    assert onboarding.state(person) == onboarding.REVIEW
+    assert not service_told(person)                                 # not recent: no prediction from it
+
+
+def test_when_was_that_for_a_race_alone_at_the_review_then_how_much_they_run(coach, monkeypatch):
+    person = onboarded_person()
+    monkeypatch.setattr(onboarding, "_runs_lately", lambda user: [{"day": "2026-12-01"}])    # runs recorded
+    onboarding.start_goal(person, GOAL, at(9))
+    for press in ("5–6", "No", "45 min", "Saturday"):
+        coach.handle_text(person, press, at(9, 1))
+    db.set_onboarding(person.id, onboarding.REVIEW, at(9, 4))
+    reply = coach.handle_text(person, "I ran a half marathon in 2:10", at(9, 5))
+    assert reply.text.endswith("When was that?")
+    reply = coach.handle_text(person, "In the last 3 months", at(9, 6))
+    assert reply.text == "Got it: in the last 3 months.\n\n" + review.ASK_CURRENT   # the race alone
+    assert onboarding.state(person) == onboarding.REVIEW and service_told(person)
+
+
+def service_told(person) -> list:
+    from modules.goals import service
+    return service.told_runs(person, at(9).date())
 
 
 @live
