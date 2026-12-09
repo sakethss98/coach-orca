@@ -193,8 +193,8 @@ def test_a_date_too_soon_gets_checked_options_and_a_pick_never_a_dead_end(temp_d
     for n, option in enumerate((onboarding.OPTIONS["finish"], onboarding.OPTIONS["conditioning"])):
         picked = coach.handle_text(person, option, now + timedelta(minutes=2 + n))
         assert labels(picked)[:2] == [onboarding.LOOKS_RIGHT, onboarding.CHANGE], picked.text
-        assert re.search(r"Keeping \w+ \w+ \d+, the long run builds first and gets to about [\d.]+ mi by race "
-                         r"week", picked.text)
+        assert re.search(r"Keeping \w+ \w+ \d+, the long run builds first and gets to about [\d.]+ mi "
+                         r"\(about (\d+ h \d\d|\d+ min) at your pace\) by race week", picked.text)   # v4: in time too
         assert picked.text.count("Runs are run-walk from the start: run 4 min, walk 1 min, repeated.") == 1
         assert picked.text.index("run-walk from the start") < picked.text.index("```")      # main text, not a footnote
         goal = db.current_goal(person.id)

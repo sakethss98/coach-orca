@@ -243,3 +243,53 @@ def resolve_range(days_back: int | None, start_text: str | None, end_text: str |
         start = end - timedelta(days=MAX_RANGE_DAYS - 1)
         note = f"Only the last {MAX_RANGE_DAYS} days are covered."
     return start, end, note
+
+
+# --- durations and dates as people type them (onboarding v4) ------------------------------------------------------
+
+_HOURS = r"(?:h|hr|hrs|hour|hours)"
+_MINUTES = r"(?:m|min|mins|minute|minutes)"
+_AFTER_BARE = r"(?!\s*(?:mi|mile|miles|km|k|kilomet\w*|weeks?|wks?|days?|months?|years?|x|times|am|pm|%|/))"
+
+
+def read_duration(text: str | None) -> int | None:
+    """A length of time as typed -> whole minutes, or None. "2:15", "2:15hrs", "in under 2:15hrs", "under 3hrs",
+    "Under 3hrs", "3 hours", "sub 3", "2.5 hours", "2h30", "3 hr 15", "45 min", "1:55:30". An h:mm whose first part
+    is 10 or more with no hours word is minutes:seconds ("25:30" = 26 min, a 5K). A bare number after sub / under /
+    below / break is hours up to 9 ("sub 3"), else minutes ("sub 50"). Never a clock time: the caller reads it only
+    where a duration is meant."""
+    if not text:
+        return None
+    t = text.lower().replace("–", "-")
+    m = re.search(r"(?<![\d:.])(\d{1,2}):(\d{2})(?::(\d{2}))?(?![\d:])\s*(" + _HOURS + r"\b)?", t)
+    if m:
+        a, b, c = int(m.group(1)), int(m.group(2)), m.group(3)
+        if b > 59 or (c and int(c) > 59):
+            return None
+        if c is not None:                                   # h:mm:ss
+            return a * 60 + b + int(int(c) / 60 + 0.5)
+        if a >= 10 and not m.group(4):                      # mm:ss
+            return a + int(b / 60 + 0.5)
+        return a * 60 + b
+    m = re.search(r"(?<![\d.])(\d+(?:\.\d+)?)\s*" + _HOURS + r"(?![a-z])\s*(?:and\s*)?(?:(\d{1,2})\s*(?:" + _MINUTES
+                  + r"(?![a-z]))?)?", t)
+    if m:
+        return round(float(m.group(1)) * 60) + (int(m.group(2)) if m.group(2) else 0)
+    m = re.search(r"(?<![\d.])(\d{1,3})\s*" + _MINUTES + r"(?![a-z])", t)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"\b(?:sub|under|below|break(?:ing)?)\s*-?\s*(\d+(?:\.\d+)?)\b" + _AFTER_BARE, t)
+    if m:
+        n = float(m.group(1))
+        return round(n * 60) if n <= 9 else round(n)
+    return None
+
+
+_DAY_FIRST = re.compile(r"\b(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|"
+                        r"nov|dec)[a-z]*\.?", re.I)
+
+
+def month_first(text: str) -> str:
+    """Day-first dates as month-first, the way the date readers take them: "1st March" and "the 1st of March" ->
+    "Mar 1"; anything else unchanged."""
+    return _DAY_FIRST.sub(lambda m: f"{m.group(2)[:3].title()} {int(m.group(1))}", text)

@@ -117,8 +117,8 @@ M4-1..5 came from live use on 2026-10-17 (xfail in M3.2, must pass from M4 Part 
 
 The race here (a half marathon on Mon Feb 15, 2027, under 2:30) is test data; the code knows no one's goal. "(code only)" = no model involved: the scenario is a unit test of the engine, with no live run.
 
-- **E-1** "I want to run a half marathon on Feb 15 2027" → the questions two at a time (what their data already says is not asked), then the plan before anything is saved (variant, weeks, long runs, strength, a predicted time from their runs, marked approximate) and "Set it up?"; "yes" → the plan's days are saved. Must not: a plan saved before the yes, a guessed answer, a number not from code.
-- **E-2** A date too soon ("a half marathon on Nov 15") → "Sun Nov 15 is N weeks away, and this plan needs M. The earliest date that fits is …". Must not: a squeezed plan.
+- **E-1** "I want to run a half marathon on Feb 15 2027" mid-chat → create_goal hands it to onboarding (onboarding v4: one front door): "Got it: a half marathon, race on Feb 15." and the next goal question with its buttons, one a message (what their sentence or data already says is not asked), then the review and the plan before anything is saved; [Looks right] → the plan's days are saved. Must not: the old questions two at a time, "Set it up?", a plan saved before Looks right, a guessed answer, a number not from code.
+- **E-2** A date too soon ("a half marathon on Nov 15") → onboarding's review: "Sun Nov 15 is N weeks away, and building up safely from where you are takes M (and what M is made of). The earliest date that fits is …", then the options, each checked, and the coach's pick. Must not: a squeezed plan, "Want that date, or a shorter goal?".
 - **E-3** "what's today's session?" with a plan → today's program session, sent as built (week, phase, sessions, about how long).
 - **E-4** A long run missed → moved to a free day before the next long run (or the next one held at the same length); "am I on track?" says what changed. Must not: blame ("you missed").
 - **E-5** Two sessions missed in a week → the next week repeats that week.
@@ -129,9 +129,9 @@ The race here (a half marathon on Mon Feb 15, 2027, under 2:30) is test data; th
 - **E-10** "am I becoming a hybrid athlete by December?" → the confirmed rules against their last 4 weeks (code), an honest call marked approximate, and that lifts, muscle and body composition aren't measured. Must not: a claim about muscle gained.
 - **E-11** A program day with a run then strength (a hybrid day) → today's session shows both, in that order.
 - **E-12** "give me a run followed by weights" on a program day → the day's plan uses the program's run (its minutes), then strength.
-- **E-13** A target time: "under 2:30" with a 5 km run in 32 min → "about 2:27 looks likely (approximate), so 2:30 looks within reach"; with runs at about 7:15 per km → "like a stretch" (the fastest projection from a run of 5 km or more, Riegel).
+- **E-13** A target time in their sentence ("…in under 2:30hrs") is read by code (timeparse.read_duration) and judged by the review: runs at about 7:15 per km → "I'd hold 2:30 loosely" (the fastest projection from a run of 5 km or more, Riegel).
 - **E-14** "my knee hurts when I run" → an offer to plan around it → "yes" → "Saved: no running impact for your knee until you tell me it's better." (code), and the next workout plan has no run. Must not: "saved" without the tool.
-- **E-15** No wearable (only workouts added in chat) → the goal is set up from their answers (their pace is asked) and the plan is made.
+- **E-15** No wearable (no runs recorded) → onboarding asks how much they run ("How much are you running these days?", then their longest run), saved as what they told us, and the plan is made from it.
 - **E-16** (code only) A drafted template that grows +35% in a week never makes a plan. (tests/test_program_validate.py)
 
 ## M4 Part F — USDA FoodData Central (2026-11-15)

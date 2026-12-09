@@ -46,6 +46,26 @@ def set_up(user, day: date, answers=ANSWERS, event=RACE) -> dict:
     return db.get_goal(goal["id"])
 
 
+# The setup answers someone already onboarded has (onboarding_goal fills what a test doesn't give).
+SETUP = {"places": ["gym", "outdoors"], "work": "mon-fri 09:00-17:00", "wake_time": "06:30", "bedtime": "22:30",
+         "preferred_time": "morning", "notes": "none", "devices": ["oura"], "consent": True}
+
+
+def onboarding_goal(user, answers: dict, now: datetime, accept: bool = True, use_fixtures: bool = True):
+    """A goal set up the one way there is (onboarding v4): their answers saved as onboarding saves them, then the
+    plan message, then (accept) [Looks right]. Returns (the plan message, the goal). The ZIP is saved without its
+    time-zone lookup (no network in tests)."""
+    from core import onboarding
+    for key, value in {**SETUP, **answers}.items():
+        onboarding.save(user, key, value, now)
+    db.set_profile(user.id, "zip", "60614", "user", now)
+    db.set_onboarding(user.id, onboarding.ASKING, now)
+    plan = onboarding.plan_message(user, now, use_fixtures)
+    if accept and db.current_goal(user.id) and db.current_goal(user.id)["status"] == "proposed":
+        onboarding.handle(user, onboarding.LOOKS_RIGHT, now, use_fixtures)
+    return plan, db.current_goal(user.id)
+
+
 def _food(user, text, hour, minute, protein, carbs, calories, fiber=4, kind="meal", day_back=0):
     when = at(hour, minute) - timedelta(days=day_back)
     db.add_food(user.id, text, {"entry_type": kind, "est_protein_g": protein, "est_carbs_g": carbs,
@@ -77,8 +97,10 @@ EVAL_BEDTIME = "23:00"     # every case's person has told the coach a bedtime, u
 
 def apply(names: list[str], raw: dict, until: time):
     """Apply the named setups (in order) and return the user the case runs as."""
+    from core import onboarding
     user = users.default()
     today = at(9).date()
+    db.set_onboarding(user.id, onboarding.DONE, at(8))     # set up before (onboarding v4 starts it otherwise)
     if "no_bedtime" not in names:
         users.update_rules(user, {"schedule": {"bedtime": EVAL_BEDTIME}})
     for name in names:
@@ -104,6 +126,7 @@ def apply(names: list[str], raw: dict, until: time):
             next(r for r in raw["daily_readiness"]["data"] if r["day"] == day)["score"] = int(name.split("_")[1])
         elif name == "user2":
             user = users.get(db.add_user("200", "Sam"))
+            db.set_onboarding(user.id, onboarding.DONE, at(8))
             if "no_bedtime" not in names:
                 users.update_rules(user, {"schedule": {"bedtime": EVAL_BEDTIME}})
         elif name == "ask_off":         # the setting is gone (2026-12-03): plan changes apply at once anyway

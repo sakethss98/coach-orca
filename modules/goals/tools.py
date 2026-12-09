@@ -1,5 +1,5 @@
-"""Goal tools for the agent: set up a goal (questions two at a time, then the plan before they say yes), today's
-session, how it's going, injuries and limits, and a long-term direction. Every text is built by code and sent as
+"""Goal tools for the agent: a goal request handed to onboarding (one front door, onboarding v4), today's session,
+how it's going, injuries and limits, and a long-term direction. Every text is built by code and sent as
 is (artifact {"verbatim": text}); results carry facts only.
 """
 import json
@@ -34,163 +34,23 @@ def _asked_this_turn(messages_: list, names: set[str]) -> bool:
     return any(isinstance(m, ToolMessage) and m.name in names for m in messages_[last_human + 1:])
 
 
-WORDS = {   # an answer only counts when their words say it (never one the model filled in)
-    "equipment": {"gym": r"\bgym\b", "home": r"\bhome\b", "none": r"\b(no|none|nothing)\b"},
-    "limits": {"none": r"\b(no|none|nothing|fine|healthy)\b", "saved": r"."},
-    "level": {"new": r"\b(new|beginner|starting|start)\b", "some": r"\b(some|bit|sometimes|occasional\w*)\b",
-              "regular": r"\b(regular\w*|often|every|most days|lots)\b"},
-}
-CLOCK = re.compile(r"\d{1,2}:\d{2}(?::\d{2})?")
-
-
-def _their_words(messages_: list) -> str:
-    return " ".join(str(m.content) for m in messages_ if isinstance(m, HumanMessage)).lower()
-
-
-def _number_said(value: float, said: str) -> bool:
-    """The number, or the same minutes in hours ("2.5 hours" for 150), is in their messages."""
-    if re.search(rf"(?<![\d.:]){value:g}(?![\d.:])", said):
-        return True
-    hours = value / 60
-    return bool(re.search(rf"(?<![\d.]){hours:g}\s*(h|hr|hrs|hours?)\b", said))
-
-
-def _from_their_words(key: str, value, said: str) -> bool:
-    if isinstance(value, (int, float)):
-        return _number_said(value, said)
-    if key == "long_session_day":
-        return value in said or value[:3] in re.findall(r"\b[a-z]{3}", said)
-    if key in WORDS:
-        return bool(re.search(WORDS[key].get(value, r"$^"), said))
-    return True
-
-
 def _future_day(text: str | None, today: date) -> date | None:
     found = resolve_dates(text, None, today) if text else None
     return found[0] if found and found[0] > today else None
 
 
-def _next_step(t, goal: dict) -> tuple[str, dict]:
-    """The next questions, or (all answered) the plan they'd get."""
-    answers = service.answers(goal)
-    keys = profiles.open_keys(service.template_of(goal), answers)
-    if keys:
-        return _sent({"goal_id": goal["id"], "asked": keys[:profiles.ASKED_AT_A_TIME]},
-                     messages.ask("A few questions so the plan fits you:", keys))
-    text, preview = service.proposal(t.user, db.get_goal(goal["id"]), t.day, t.now, t.use_fixtures)
-    status = db.get_goal(goal["id"])["status"]
-    return _sent({"goal_id": goal["id"], "status": status, "feasible": preview.get("feasible")}, text)
-
-
 @access(WRITE)
 @tool(response_format="content_and_artifact")
-def create_goal(goal_text: str, date_text: str | None, config: RunnableConfig) -> tuple[str, dict]:
-    """They want to work toward a goal ("I want to run a 10k in the spring"). goal_text: their goal in
-    their own words; date_text: its date exactly as written ("May 3", "March 3 2027"), or null. Replaces a goal
-    still being set up."""
+def create_goal(goal_text: str, messages_: Messages, config: RunnableConfig) -> tuple[str, dict]:
+    """They want to work toward a goal ("I want to run a half marathon on 1st March in under 2:15"). goal_text:
+    their goal in their own words. Onboarding's goal questions take it from here (one at a time, with buttons); with a
+    plan already going, they're asked first whether to replace it."""
     t = turn(config)
-    current = db.current_goal(t.user.id)
-    if current and current["status"] == "active":
-        return as_json({"created": False, "reason": "a goal plan is already active", "goal": current["text"]}), {}
-    db.end_goals(t.user.id)
-    template = service.template_for(goal_text)
-    if template is None:
-        db.add_goal(t.user.id, goal_text, None, None, "no_template")
-        return _sent({"created": False, "template": None}, messages.no_template(goal_text))
-    goal = db.add_goal(t.user.id, goal_text, template.name, _future_day(date_text, t.day), "setting_up")
-    if goal["event_date"]:
-        db.set_goal_answer(goal["id"], "event_date", goal["event_date"], "user")
-    start = t.day
-    sig = service.signals_for(t.user, t.use_fixtures, start - timedelta(days=service.PROFILE_DAYS),
-                              start - timedelta(days=1), t.now)
-    service.refresh_data_answers(goal, template, sig, start)
-    return _next_step(t, goal)
-
-
-@access(WRITE)
-@tool(response_format="content_and_artifact")
-def answer_goal(messages_: Messages, config: RunnableConfig, date_text: str | None = None,
-                days_per_week: int | None = None,
-                minutes_per_session: int | None = None, longest_session_min: int | None = None,
-                level: Literal["new", "some", "regular"] | None = None, limits: Literal["none", "saved"] | None = None,
-                equipment: Literal["none", "home", "gym"] | None = None, long_session_day: Weekday | None = None,
-                target_time_text: str | None = None, easy_pace_text: str | None = None) -> tuple[str, dict]:
-    """Their answers to the goal questions, only what they said in their messages (never fill in an answer they
-    didn't give: code keeps only answers found in their words): date_text as written; target_time_text like "1:55"
-    or "none"; easy_pace_text like "6:30"; limits "none" when they have no injuries (an injury: save_limit first,
-    then limits "saved")."""
-    t = turn(config)
-    goal = db.current_goal(t.user.id)
-    if not goal or goal["status"] not in ("setting_up", "proposed", "not_feasible") or not goal["template"]:
-        return as_json({"saved": False, "reason": "no goal is being set up"}), {}
-    unread, not_theirs = [], []
-    said = _their_words(messages_)
-    given = {"days_per_week": days_per_week, "minutes_per_session": minutes_per_session,
-             "longest_session_min": longest_session_min, "level": level, "limits": limits, "equipment": equipment,
-             "long_session_day": long_session_day}
-    for key, value in given.items():
-        if value is None:
-            continue
-        if _from_their_words(key, value, said):
-            db.set_goal_answer(goal["id"], key, value, "user")
-        else:
-            not_theirs.append(key)
-    for key, text in (("date", date_text), ("target time", target_time_text), ("pace", easy_pace_text)):
-        if text and not (text.strip().lower() in said or any(c in said for c in CLOCK.findall(text))
-                         or text.strip().lower() in ("none", "no")):
-            not_theirs.append(key)
-    if not_theirs:
-        date_text = None if "date" in not_theirs else date_text
-        target_time_text = None if "target time" in not_theirs else target_time_text
-        easy_pace_text = None if "pace" in not_theirs else easy_pace_text
-    if date_text:
-        d = _future_day(date_text, t.day)
-        if d:
-            db.update_goal(goal["id"], event_date=d)
-            db.set_goal_answer(goal["id"], "event_date", d.isoformat(), "user")
-        else:
-            unread.append("date")
-    if target_time_text:
-        lowered = target_time_text.strip().lower()
-        clock = CLOCK.search(lowered)                       # "under 1:55" -> 1:55
-        minutes = paces.parse_time(clock.group(0)) if clock else None
-        if lowered in ("none", "no", "no target") or minutes:
-            db.set_goal_answer(goal["id"], "target_time", minutes or profiles.NO_TARGET, "user")
-        else:
-            unread.append("target time")
-    if easy_pace_text:
-        pace = profiles.parse_pace(easy_pace_text)
-        if pace:
-            data = db.goal_answers(goal["id"]).get("easy_pace")
-            if not data or data["source"] != "data":         # their runs beat an answer
-                db.set_goal_answer(goal["id"], "easy_pace", pace, "user")
-        else:
-            unread.append("pace")
-    if unread or not_theirs:
-        facts = {"saved": True, **({"could_not_read": unread} if unread else {}),
-                 **({"not_in_their_words": not_theirs} if not_theirs else {})}
-        if unread:
-            return as_json(facts), {}
-        content, artifact = _next_step(t, db.get_goal(goal["id"]))
-        return as_json({**facts, **json.loads(content)}), artifact
-    return _next_step(t, db.get_goal(goal["id"]))
-
-
-@access(WRITE)
-@tool(response_format="content_and_artifact")
-def confirm_goal(choice: Literal["yes", "no"], messages_: Messages, config: RunnableConfig) -> tuple[str, dict]:
-    """Their yes or no to "Set it up?" after the plan was shown."""
-    t = turn(config)
-    if _asked_this_turn(messages_, {"create_goal", "answer_goal"}):
-        return as_json({"set_up": False, "reason": "the question was asked in this same turn: no answer yet"}), {}
-    goal = db.current_goal(t.user.id)
-    if not goal or goal["status"] != "proposed":
-        return as_json({"set_up": False, "reason": "no plan is waiting for a yes"}), {}
-    if choice == "no":
-        db.update_goal(goal["id"], status="ended")
-        return _sent({"set_up": False}, "No problem, nothing was set up. Tell me when you want to try another plan.")
-    text = service.activate(t.user, goal, t.day, t.now, t.use_fixtures)
-    return _sent({"set_up": db.get_goal(goal["id"])["status"] == "active"}, text)
+    said = next((str(m.content) for m in reversed(messages_) if isinstance(m, HumanMessage)), "") or goal_text
+    from core import onboarding                     # one front door (onboarding v4): every goal is set up there
+    reply = onboarding.goal_front_door(t, said)
+    return _sent({"handed_to": "onboarding"}, reply.text)[0], {
+        "verbatim": reply.text, "buttons": [[b.label, b.data, b.row] for b in reply.buttons]}
 
 
 @access(READ)
@@ -700,14 +560,21 @@ def choose_plan_option(option: Literal["later_date", "skip_lighter"], messages_:
 @access(WRITE)
 @tool(response_format="content_and_artifact")
 def set_direction_goal(text: str, messages_: Messages, config: RunnableConfig) -> tuple[str, dict]:
-    """Their long-term direction for training, in their words ("I want to be a runner who also lifts"): code
-    turns it into a few rules they can confirm. Not for a question about how it's going (direction_check)."""
+    """A standing rule for the plan they have, in their words ("keep 3 lifts a week in my plan", "more protein while
+    I train"): code turns it into a few rules they can confirm. A goal to work toward is create_goal. Not for a
+    question about how it's going (direction_check)."""
     t = turn(config)
     current = db.current_direction(t.user.id)
     last = next((str(m.content) for m in reversed(messages_) if isinstance(m, HumanMessage)), "")
     if current and current["confirmed"] and last.strip().endswith("?"):
         return as_json({"saved": False, "reason": "their message asks a question and their direction rules are "
                                                   "already confirmed; nothing was replaced"}), {}
+    if not service.active(t.user):            # no plan yet: a goal, so onboarding's goal questions (one front door)
+        from core import onboarding
+        last = next((str(m.content) for m in reversed(messages_) if isinstance(m, HumanMessage)), "") or text
+        reply = onboarding.goal_front_door(t, last)
+        return _sent({"handed_to": "onboarding"}, reply.text)[0], {
+            "verbatim": reply.text, "buttons": [[x.label, x.data, x.row] for x in reply.buttons]}
     rules = direction.propose(text, t.user.id)
     db.add_direction(t.user.id, text, {r["key"]: r["value"] for r in rules})
     return _sent({"proposed": len(rules)}, messages.direction_proposed(rules, direction.catalog()))
@@ -913,7 +780,7 @@ def mix_why(config: RunnableConfig) -> tuple[str, dict]:
     return _sent({"mix": m.get("title")}, f"{mixes.why(m)}\nYour week: {mixes.describe(m['weights'], days)}.")
 
 
-TOOLS = [create_goal, answer_goal, confirm_goal, goal_today, goal_status, save_limit, end_limit, choose_plan_option,
+TOOLS = [create_goal, goal_today, goal_status, save_limit, end_limit, choose_plan_option,
          set_direction_goal, confirm_direction_rules, direction_check, add_session, edit_session, remove_session,
          edit_goal, end_goal, set_rest_days, session_details, swap_exercise, undo_plan_change, adjust_mix, mix_why]
 

@@ -106,9 +106,10 @@ def test_the_first_question_has_no_counter():
 
 
 def test_only_follow_ups_depend_on_an_answer_other_than_the_persona():
+    """no_runs is set by code in the same step as the persona (onboarding v4, 1.7), so the count still never moves."""
     for step in onboarding.steps():
         if not step.get("follow_up") and step["key"] != "persona":
-            assert set((step.get("when") or {})) <= {"persona"}, step["key"]
+            assert set((step.get("when") or {})) <= {"persona", "no_runs"}, step["key"]
 
 
 # --- 7. Hybrid asks what to work on --------------------------------------------------------------------------------
@@ -132,7 +133,8 @@ def test_no_goal_setup_tools_while_onboarding_is_open(user):
     assert agent._waiting_for_goal(t) == []
     db.set_onboarding(user.id, onboarding.DONE, at(9))
     tools, _, _ = agent.turn_setup(t, ["goal_program"])
-    assert {"create_goal", "answer_goal"} <= {tool.name for tool in tools}
+    names = {tool.name for tool in tools}
+    assert "create_goal" in names and not names & {"answer_goal", "confirm_goal"}   # v4: one front door
 
 
 def test_the_agent_sees_the_plan_onboarding_showed(user):

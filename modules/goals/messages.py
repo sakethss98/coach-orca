@@ -7,7 +7,6 @@ import yaml
 from core import units
 from programs.schema import Template
 from programs.validate import CONFIG, minutes_of
-from modules.goals.profile import questions
 
 MOVEMENT_LABELS = yaml.safe_load((CONFIG / "movements.yaml").read_text())["labels"]
 EFFORT = {1: "very easy", 2: "easy", 3: "moderate", 4: "hard"}
@@ -39,10 +38,6 @@ def sessions_line(t: Template, sessions: list[dict], profile=None) -> str:
     return ", then ".join(session(t, x, profile) for x in sessions) if sessions else "rest"
 
 
-def ask(intro: str, keys: list[str]) -> str:
-    return "\n".join([intro] + questions(keys))
-
-
 def no_template(goal_text: str) -> str:
     return (f"I don't have a program for “{goal_text}” yet, so I can't build a week-by-week plan for it. "
             "I can still plan each workout as you go and track how it's going.")
@@ -50,7 +45,7 @@ def no_template(goal_text: str) -> str:
 
 def preview(t: Template, variant: str, a: dict, event: date | None, days: list[dict], profile,
             finish: dict | None, short_note: str | None = None) -> str:
-    """The plan before they say yes."""
+    """The plan in numbers (the coach's view of a proposed plan; onboarding shows its own review and asks)."""
     longs = [x for d in days for x in d["sessions"] if t.session_type(x["discipline"], x["type"]).long]
     strength = sum(1 for d in days if d["phase"] == "build" for x in d["sessions"] if x["discipline"] == "strength")
     build_weeks = len({d["week"] for d in days if d["phase"] == "build"})
@@ -72,7 +67,6 @@ def preview(t: Template, variant: str, a: dict, event: date | None, days: list[d
         lines.append(line)
     if short_note:
         lines.append(short_note)
-    lines.append("Set it up?")
     return "\n".join(lines)
 
 
@@ -94,12 +88,14 @@ def strength_short(short: list[dict], rules: dict, days_per_week: int) -> str | 
 
 
 def not_feasible(t: Template, a: dict, event: date | None) -> str:
+    """Why the plan doesn't fit as asked: an internal reason (onboarding words the options; onboarding v4 asks no
+    question here)."""
     if a["entry_week"] is None:
         need = ", ".join(f"about {_amount_text(t, k, v)}" for k, v in (a["build_to"] or {}).items())
         return (f"Week 1 of this plan asks for more than you've done lately. Build up to a longest session of "
                 f"{need} first, then we can start.")
     return (f"{day_label(event)} is {a['weeks_left']} weeks away, and this plan needs {a['weeks_needed']}. The "
-            f"earliest date that fits is {day_label(a['earliest_event'])}. Want that date, or a shorter goal?")
+            f"earliest date that fits is {day_label(a['earliest_event'])}.")
 
 
 def _amount_text(t: Template, discipline: str, value: float) -> str:
@@ -140,8 +136,9 @@ def finish_line(finish: dict | None) -> str | None:
         took = _clock_time(run.get("minutes"))
         rough = ("a rough guess from a short run until you've done a longer one" if run["distance_km"] < LONG_EVIDENCE_KM
                  else "approximate")
-        line = (f"From your {units.distance(run['distance_km'])} run" + (f" in {took}" if took else "")
-                + f", about {predicted} looks likely ({rough})")
+        what = (f"the {units.distance(run['distance_km'])} race you told me about" if run.get("told")
+                else f"your {units.distance(run['distance_km'])} run")
+        line = (f"From {what}" + (f" in {took}" if took else "") + f", about {predicted} looks likely ({rough})")
         if finish["target_minutes"]:
             return line + f", so {_hm(finish['target_minutes'])} looks " + ("within reach." if finish["within"]
                                                                            else "like a stretch.")

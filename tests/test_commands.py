@@ -52,7 +52,8 @@ def me():
 def test_empty_states_say_so_and_offer_the_next_step(coach):
     sam()
     reply, channel = say(coach, "222", "/plan", "p1")
-    assert reply == "No plan for today yet." and channel.sent[0][2] == [("Plan a workout", "want to work out now")]
+    assert reply == "No plan for today yet." and channel.sent[0][2] == [("Plan a workout", "want to work out now"),
+                                                                        ("Set a goal", "I want to set a goal")]
     reply, channel = say(coach, "222", "/goals", "g1")
     assert reply == "No goal yet. Want to set one?" and channel.sent[0][2] == [("Set a goal", "I want to set a goal")]
     reply, _ = say(coach, "222", "/memory", "m1")

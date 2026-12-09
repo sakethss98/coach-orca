@@ -1,13 +1,20 @@
-"""Onboarding v3, part D: a transcript per persona, from the heads-up to the plan, on realistic data, for reading
-before onboarding again. Each runs on its own scratch database (never oura_coach.db), with made-up wearable data
+"""Onboarding v3, part D (and v4's proof, T1-T4): a transcript per persona, from the heads-up to the plan, on realistic
+data, for reading before onboarding again. v4 adds: T1 the Dec 5-6 chat rebuilt from the prompt's quoted lines
+(data/onboarding_v4_t1.json, gitignored; a paraphrase when it's missing), T2 each persona from a sentence mid-chat
+(through the real agent's create_goal), T3 a second goal for someone set up, T4 every answer typed loosely; and code
+checks over each one (no setup message with two question marks, nothing sent twice, never "Want that date, or a
+shorter goal?", every setup ends with a goal proposed or active), the questions asked before the plan, and the
+model cost of each. Each runs on its own scratch database (never oura_coach.db), with made-up wearable data
 (runs, or none), no calendar and no weather; the coach's review is worded by the real model (job review, about
 $0.02 a call, about 12 calls). Nothing is sent anywhere else.
 
     python scripts/onboarding_transcripts.py                 # all, printed; also written to data/onboarding_transcripts.md
     python scripts/onboarding_transcripts.py --only hybrid_me
     python scripts/onboarding_transcripts.py --code-words    # the review in code's words (no model calls)
+    python scripts/onboarding_transcripts.py --only t1,t2_race,t3_second,t4_loose   # v4's proof
 """
 import argparse
+import json
 import sys
 import tempfile
 from datetime import datetime, timedelta
@@ -89,7 +96,64 @@ def scenarios(today) -> dict:
         "fit_not_new": ("Run to stay fit, no runs recorded, then \"I'm not new, I do 15 mi a week\"", NONE,
                         ["Run to stay fit", "3–4", "45 min", "10 mi", "Stay consistent", *SHARED,
                          "I'm not new, I do 15 mi a week"]),
+        # --- onboarding v4 -----------------------------------------------------------------------------------
+        "t1": ("T1: the Dec 5-6 chat, rebuilt from the prompt's quoted lines; state None, no /onboard, zero runs "
+               "recorded", ZERO_RUNS_ME, t1_lines(), {"mode": "chat"}),
+        "t2_race": ("T2: an experienced racer, from a sentence mid-chat", experienced,
+                    [f"I want to race a half marathon on {race_far} and finish under 1:50", "<until_plan>",
+                     "Looks right"], {"mode": "onboarded"}),
+        "t2_fit": ("T2: run to stay fit, from a sentence mid-chat", some_runs,
+                   ["I just want to keep running to stay fit", "<until_plan>", "Looks right"], {"mode": "onboarded"}),
+        "t2_hybrid": ("T2: Hybrid, from a sentence mid-chat", some_runs,
+                      ["I'd like to run and lift, hybrid style", "<until_plan>", "Looks right"], {"mode": "onboarded"}),
+        "t2_lose_fat": ("T2: get stronger and lose fat, from a sentence mid-chat", NONE,
+                        ["help me get stronger and lose some fat", "<until_plan>", "Looks right"],
+                        {"mode": "onboarded"}),
+        "t2_new": ("T2: new to exercise, from a sentence mid-chat", ({}, [], False),
+                   ["I'm a total beginner and want to start exercising", "<until_plan>", "Looks right"],
+                   {"mode": "onboarded"}),
+        "t2_own_words": ("T2: a goal in their own words, from a sentence mid-chat", NONE,
+                         ["I want to get fit for a hiking trip in the Alps", "<until_plan>", "Looks right"],
+                         {"mode": "onboarded"}),
+        "t3_second": ("T3: a second goal for someone already set up (a plan running): only goal questions",
+                      some_runs, [f"I want to run a half marathon on {race_far}", "Replace it", "<until_plan>",
+                                  "Looks right"], {"mode": "onboarded", "plan": True}),
+        "t4_loose": ("T4: every answer typed loosely (glued units, \"sub 3\", a day-first date)", NONE,
+                     ["wanna do a half marathon 1st march, sub 3", "<until_plan>", "Looks right"],
+                     {"mode": "chat", "answers": LOOSE}),
     }
+
+
+# --- onboarding v4: answers by question, for <until_plan> --------------------------------------------------------
+
+ANSWERS = {"persona": "Race on a date", "goal_more": "get fit for a hiking trip", "days_per_week": "3–4",
+           "recent_race": "No", "recent_race_date": "Last weekend", "run_days": "3–4", "lift_days": "2–3",
+           "minutes_per_session": "45 min", "long_session_day": "Sunday", "focus": "Stay consistent", "long_cap": "8 mi",
+           "running_now": "5–10 mi", "longest_recent": "3–5 mi", "running_check": "Yes", "strength_goal": "Lose fat",
+           "body_inputs": "150 lb, 5'6, 34, female", "easy_runs": "No runs", "places": ["Gym", "Outdoors"],
+           "zip": "75035", "time_zone": "Central", "work": "Mon–Fri 9–5", "wake_time": "6–7am", "bedtime": "10:30pm",
+           "preferred_time": "Morning", "notes": "Nothing", "devices": ["Oura"], "consent": "I agree"}
+LOOSE = {"days_per_week": "4 days a wk", "run_days": "like 3 days", "lift_days": "2 days",
+         "minutes_per_session": "an hour", "long_session_day": "sundays", "running_now": "13miles a week",
+         "longest_recent": "5mi", "recent_race": "No", "zip": "my zip is 75035", "work": "9 to 5 weekdays",
+         "wake_time": "up around 6", "bedtime": "bed by 10:30", "preferred_time": "mornings", "notes": "no injuries",
+         "places": ["gym and outside"], "devices": ["i wear an oura"], "consent": "i agree"}
+T1_FALLBACK = ["I'd like to do a half marathon on the 1st of March, under two and a half hours",
+               "I've already done a half, it took 3:45", "a half, 13 miles", "around 5 weeks back", "make it under 3 hours",
+               "<until_plan>", "why so many weeks?", "<pick>", "Looks right"]
+
+
+def t1_lines() -> list[str]:
+    """Her quoted lines (data/onboarding_v4_t1.json), else a paraphrase of them."""
+    found = ROOT / "data" / "onboarding_v4_t1.json"
+    return json.loads(found.read_text())["lines"] if found.exists() else list(T1_FALLBACK)
+
+
+def _step_now(person):
+    if onboarding.state(person) != onboarding.ASKING:
+        return None
+    step = onboarding.next_step(db.profile_answers(person.id))
+    return step["key"] if step else None
 
 
 def _buttons(reply) -> str:
@@ -101,7 +165,7 @@ def _buttons(reply) -> str:
     return "\n  " + " ".join(f"[{x}]" for x in shown)
 
 
-def run(key: str, title: str, data, presses: list, code_words: bool) -> str:
+def run(key: str, title: str, data, presses: list, code_words: bool, opts: dict | None = None) -> str:
     from core.coach import Coach
     from modules.goals import signals
     from core import onboarding_review, places, sources, weather
@@ -124,16 +188,58 @@ def run(key: str, title: str, data, presses: list, code_words: bool) -> str:
         raise ConnectionError("no weather in transcripts")
     weather._get = down
     if code_words:
+        from core import onboarding_words
+        onboarding_words.read = lambda user, text: None
         onboarding_review.worded = lambda user, f, code: code
         onboarding._draft_weights = lambda user, words: {"strength_full": 2, "strength_upper": 2, "core": 1,
                                                          "mobility": 2, "conditioning": 1}
     coach = Coach(InMemorySaver(), use_fixtures=False)
+    opts = opts or {}
     lines = [f"### {title}", ""]
-    reply = coach.handle_command(person, "start", now, args="INVITE")
-    lines += [f"Coach: {reply.text}{_buttons(reply)}", ""]
+    if opts.get("mode") == "onboarded":       # set up before: every setup answer, a plan running (T3) or not
+        from evals.setups import SETUP, onboarding_goal
+        if opts.get("plan"):
+            onboarding_goal(person, {"persona": "fit", "run_days": "3-4", "minutes_per_session": 45,
+                                     "weekly_miles": 10, "focus": "consistent"}, now - timedelta(days=7), True, False)
+        else:
+            for k, v in SETUP.items():
+                onboarding.save(person, k, v, now)
+            db.set_profile(person.id, "zip", "75035", "user", now)
+        db.set_onboarding(person.id, onboarding.DONE, now)
+        reply = None
+        lines += ["(set up before: every setup answer given" + (", a plan running)" if opts.get("plan") else ")"), ""]
+    elif opts.get("mode") == "chat":          # never set up, no /start or /onboard: their first message starts it
+        reply = None
+        lines += ["(no onboarding row, no answers, no /onboard)", ""]
+    else:
+        reply = coach.handle_command(person, "start", now, args="INVITE")
+        lines += [f"Coach: {reply.text}{_buttons(reply)}", ""]
+    by_key = {**ANSWERS, **(opts.get("answers") or {})}
+    shown, asked_before_plan, plan_seen, guard, last_buttons = [], [], [False], [0], [reply]
+
+    def note_question():                      # the open question after a reply, until the plan is shown
+        if onboarding.state(person) == onboarding.REVIEW:
+            plan_seen[0] = True
+        k = _step_now(person)
+        if k and not plan_seen[0] and k not in asked_before_plan:
+            asked_before_plan.append(k)
+    if reply is not None:
+        note_question()
     minute = 0
     answers = []                              # the coach's replies after onboarding (a <quote> quotes the first)
-    for press in presses:
+    queue = list(presses)
+    while queue:
+        press = queue.pop(0)
+        if press == "<until_plan>":           # answer each open question from the map, until the plan shows
+            key = _step_now(person)
+            guard[0] += 1
+            if key is None or guard[0] > 60:
+                continue
+            value = by_key.get(key) or (reply.buttons[0].label if reply and reply.buttons else "ok")
+            presses_now = (value + ["Done"] if key in ("places", "devices") and not
+                           (len(value) == 1 and " " in value[0]) else value) if isinstance(value, list) else [value]
+            queue = presses_now + ["<until_plan>"] + queue
+            continue
         quoted, timed = None, press.startswith("<+")
         if press.startswith("<+"):            # "<+120>text": this many minutes after the message before
             gap, press = press[2:].split(">", 1)
@@ -149,11 +255,16 @@ def run(key: str, title: str, data, presses: list, code_words: bool) -> str:
             if found is None:
                 continue
             press = found.label
-        if press == "<pick>":                 # the coach's pick of the race options
-            pick = next((b for b in reply.buttons if reply.text.find(f"My pick: {b.label}") >= 0), None)
+        if press == "<pick>":                 # the coach's pick of the race options (the last message with them)
+            options = last_buttons[0]
+            pick = next((b for b in options.buttons if options.text.find(f"My pick: {b.label}") >= 0), None) \
+                if options else None
             if pick is None:
                 continue
             press = pick.label if not pick.label.startswith("Race on") else pick.data
+        if press == "Looks right" and (onboarding.state(person) != onboarding.REVIEW or
+                                       (db.current_goal(person.id) or {}).get("status") != "proposed"):
+            continue                          # nothing to accept (the options are still open)
         minute += 1
         when = now + timedelta(minutes=minute)
         reply = coach.handle_text(person, press, when, "text", quoted) if quoted else \
@@ -162,10 +273,45 @@ def run(key: str, title: str, data, presses: list, code_words: bool) -> str:
             from core.replies import Reply
             reply = Reply(reply)
             answers.append((reply.text, when))
-        shown = f"Them (replying to \"{quoted.text[:60]}…\"): {press}" if quoted else f"Them: {press}"
-        lines += [f"[{when:%-I:%M%p}] {shown}" if timed else shown, f"Coach: {reply.text}{_buttons(reply)}", ""]
+        if not reply.edit:
+            shown.append(reply.text)
+        if reply.buttons:
+            last_buttons[0] = reply
+        note_question()
+        said = f"Them (replying to \"{quoted.text[:60]}…\"): {press}" if quoted else f"Them: {press}"
+        lines += [f"[{when:%-I:%M%p}] {said}" if timed else said, f"Coach: {reply.text}{_buttons(reply)}", ""]
+    lines += _checks(person, shown, asked_before_plan)
     db.set_db_path(ROOT / "oura_coach.db")
     return "\n".join(lines)
+
+
+def _checks(person, shown: list[str], asked: list[str]) -> list[str]:
+    """Code's checks over the transcript, and what it cost (the runs table of this scratch database)."""
+    from core import models
+    setup = shown
+    goal = db.current_goal(person.id)
+    problems = []
+    for text in setup:
+        body = text.split("```")[0]
+        if body.count("?") > 1 and "My pick" not in body:
+            problems.append(f"two question marks: {body[:80]!r}")
+        if "Want that date, or a shorter goal?" in text:
+            problems.append("sent \"Want that date, or a shorter goal?\"")
+    repeated = {t for t in setup if setup.count(t) > 1}
+    problems += [f"sent twice: {t[:80]!r}" for t in repeated]
+    if not goal or goal["status"] not in ("proposed", "active", "not_feasible"):
+        problems.append(f"no goal proposed or active (status {goal and goal['status']})")
+    with db.connect() as conn:
+        rows = conn.execute("SELECT * FROM runs WHERE model IS NOT NULL").fetchall()
+    cost = sum(models.run_cost(r) or 0 for r in rows)
+    by_job: dict = {}
+    for r in rows:
+        by_job[r["job"] or r["kind"]] = by_job.get(r["job"] or r["kind"], 0) + (models.run_cost(r) or 0)
+    return ["**Checks:** " + ("all passed" if not problems else "; ".join(problems)),
+            f"**Questions before the plan:** {len(asked)} ({', '.join(asked) or 'none by the map'}); goal "
+            f"{goal['status'] if goal else 'none'}",
+            f"**Model cost:** ${cost:.4f} in {len(rows)} calls (" + ", ".join(f"{k} ${v:.4f}" for k, v in
+                                                                          sorted(by_job.items())) + ")", ""]
 
 
 def main() -> None:
@@ -175,10 +321,10 @@ def main() -> None:
     args = ap.parse_args()
     today = datetime.now().date()
     out = []
-    for key, (title, data, presses) in scenarios(today).items():
+    for key, (title, data, presses, *opts) in scenarios(today).items():
         if args.only and key not in args.only.split(","):
             continue
-        out.append(run(key, title, data, presses, args.code_words))
+        out.append(run(key, title, data, presses, args.code_words, opts[0] if opts else None))
         print(out[-1] + "\n", flush=True)
     target = ROOT / "data" / "onboarding_transcripts.md"
     target.parent.mkdir(exist_ok=True)

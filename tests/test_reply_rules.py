@@ -81,7 +81,7 @@ def test_a_limit_claimed_without_the_tool_is_a_false_claim():
     assert violations("I've saved that for your knee.", {"save_limit"}) == []
     assert any("claims" in v for v in violations("Saved your half on Feb 15, about 19 weeks away.", set()))
     assert any("claims" in v for v in violations("Nice—saved: 5 days a week.", set()))
-    assert not violations("Nice—saved: 5 days a week.", {"answer_goal"})
+    assert not violations("Nice—saved: 5 days a week.", {"create_goal"})
 
 
 def test_enforce_keeps_whole_sentences_and_a_short_closing_question():

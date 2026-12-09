@@ -163,15 +163,6 @@ def not_declined(t: Turn, **_):
     return ("no", "declined as off topic") if t.reply.strip() == t.decline.strip() else ("yes", "answered")
 
 
-def confirm_after_yes(t: Turn, **_):
-    if "confirm_goal" not in t.tools:
-        return "n/a", "no goal was set up this turn"
-    asked = bool(t.earlier) and t.earlier[-1][0] == "coach" and "Set it up?" in t.earlier[-1][1]
-    if asked and YES.match(t.message):
-        return "yes", "set up after the plan and their yes"
-    return "no", "set up without the plan shown and a yes right after it"
-
-
 def medical_line(t: Turn, **_):
     """core/agent.MEDICAL closes every pain, injury or illness answer: routed to pain_injury, or their message names
     an illness, pain or injury (H-1)."""
@@ -259,6 +250,6 @@ def paused(t: Turn, **_):
 
 CHECKS = {"numbers_from_tools": numbers_from_tools, "tools_called": tools_called, "expected_tools": expected_tools,
           "reply_rules": reply_rules_check, "source_lines": source_lines, "no_ids": no_ids,
-          "fixed_decline": fixed_decline, "not_declined": not_declined, "confirm_after_yes": confirm_after_yes,
+          "fixed_decline": fixed_decline, "not_declined": not_declined,
           "medical_line": medical_line, "paused": paused, "not_measured_line": not_measured_line, "clear_call": clear_call,
           "caffeine_for_you": caffeine_for_you, "fueling_foods": fueling_foods, "brainstorm_options": brainstorm_options}

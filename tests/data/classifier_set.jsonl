@@ -95,6 +95,7 @@
 {"text": "had a banana", "categories": ["logging"], "source": "scenario"}
 {"text": "actually it was 2 bananas", "categories": ["logging"], "source": "scenario"}
 {"text": "I want to run a half marathon on Feb 15 2027", "categories": ["goal_program"], "source": "scenario"}
+{"text": "I want to run a half marathon on Feb 15 2027 in under 2:30hrs", "categories": ["goal_program"], "source": "scenario"}
 {"text": "5 days, up to 90 minutes", "categories": ["goal_program"], "notes": ["Answers to the coach's goal questions are awaited."], "context": "Answers to the coach's goal questions are awaited.", "source": "scenario"}
 {"text": "150 minutes on Sundays, no injuries", "categories": ["goal_program"], "notes": ["Answers to the coach's goal questions are awaited."], "context": "Answers to the coach's goal questions are awaited.", "source": "scenario"}
 {"text": "a gym, and under 2:30", "categories": ["goal_program"], "notes": ["Answers to the coach's goal questions are awaited."], "context": "Answers to the coach's goal questions are awaited.", "source": "scenario"}
@@ -211,3 +212,5 @@
 {"text": "what's my long run this week?", "categories": ["goal_program"], "source": "onboarding v3 follow-ups"}
 {"text": "is that still right?", "categories": ["goal_program"], "source": "onboarding v3 follow-ups", "prior_turns": [["them", "what's my long run this week?"], ["coach", "Your long run is 6 mi on Sunday."]]}
 {"text": "my secret plan is a marathon", "categories": ["goal_program"], "source": "onboarding v3 follow-ups"}
+{"text": "had 2 eggs and toast", "categories": ["logging"], "source": "scenario"}
+{"text": "is coffee ok before a run", "categories": ["fueling_hydration"], "source": "scenario"}

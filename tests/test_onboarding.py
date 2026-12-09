@@ -60,7 +60,8 @@ def newcomer(coach, minute=0) -> tuple:
 def key_of(reply: Reply) -> str:
     if reply.text.endswith("Keep that?") and "You've averaged" in reply.text:
         return "weekly_miles"                                         # the miles question, from their data
-    return next(s["key"] for s in onboarding.steps() if reply.text.endswith(s["ask"].strip()))
+    return next(s["key"] for s in onboarding.steps()
+                if re.search(re.escape(s["ask"].strip()).replace(re.escape("{weekly}"), r"[\d.]+") + "$", reply.text))
 
 
 def labels(reply: Reply) -> list[str]:
@@ -299,7 +300,7 @@ def test_a_race_too_soon_says_whats_missing_and_a_change_rebuilds_it(coach, runs
     assert labels(again)[-1] == onboarding.CHANGE and onboarding.LOOKS_RIGHT not in labels(again)
     later = at(9).date() + timedelta(days=150)
     rebuilt = coach.handle_text(person, f"race {later:%b} {later.day}", at(10))
-    assert rebuilt.text.startswith(f"Changed: race on {later:%b} {later.day}.")
+    assert rebuilt.text.startswith(f"Changed: race on {later:%b} {later.day} (was ")      # v4: the earlier value too
     assert labels(rebuilt)[:2] == [onboarding.LOOKS_RIGHT, onboarding.CHANGE]
 
 
@@ -324,11 +325,11 @@ def test_change_something_takes_typed_edits_and_rebuilds_the_plan(coach, runs):
     plan, _ = through(coach, person, reply, RACE)
     assert coach.handle_text(person, onboarding.CHANGE, at(10)).text == onboarding.CHANGE_ASK
     changed = coach.handle_text(person, "long run Sunday", at(10, 1))
-    assert changed.text.startswith("Changed: long run on Sundays.")
+    assert changed.text.startswith("Changed: long run on Sundays (was Saturdays).")
     assert service_answers(person)["long_session_day"] == "sunday"
     assert labels(changed)[:2] == [onboarding.LOOKS_RIGHT, onboarding.CHANGE]
     later = coach.handle_text(person, "bedtime 10", at(10, 2))
-    assert later.text.startswith("Changed: bed around 10:00pm.")
+    assert later.text.startswith("Changed: bed around 10:00pm (was 10:30pm).")
     assert users.get(person.id).goals()["schedule"]["bedtime"] == "22:00"
 
 
@@ -479,8 +480,15 @@ def test_a_message_that_isnt_an_answer_goes_to_the_agent_and_the_question_follow
 
 @pytest.mark.parametrize("args", ["", "SOMECODE"])
 def test_people_already_using_the_coach_are_not_asked_again(coach, user, args):
+    db.set_onboarding(user.id, onboarding.DONE, at(8))          # set up before: never asked again
     reply = coach.handle_command(user, "start", at(9), args=args)
-    assert reply.text == START and onboarding.state(user) is None
+    assert reply.text == START and onboarding.state(user) == onboarding.DONE
+
+
+def test_the_admin_with_no_onboarding_row_starts_it_like_anyone(coach, user):
+    """Onboarding v4: no exception for user 1 (the Dec 5 chat: the row was gone and nothing started it)."""
+    reply = coach.handle_command(user, "start", at(9), args="SOMECODE")
+    assert reply.text.startswith(START) and onboarding.state(user) == onboarding.ASKING
 
 
 def test_the_zip_sets_their_time_zone(coach, monkeypatch):

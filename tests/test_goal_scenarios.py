@@ -28,63 +28,75 @@ def runner(patch_oura):
     return raw
 
 
-# --- E-1 set up a dated goal, E-13 a target time ----------------------------------------------------------
+# --- E-1 set up a dated goal, E-13 a target time (onboarding v4: one front door) --------------------------------
 
-def test_e_1_questions_two_at_a_time_then_the_plan_then_yes(coach, user, chat_model, runner):
+PRESSES = {"days_per_week": "5–6", "recent_race": "No", "minutes_per_session": "90 min", "long_session_day": "Sunday",
+           "places": ["Gym", "Done"], "zip": "60614", "work": "Mon–Fri 9–5", "wake_time": "6:30am",
+           "bedtime": "10:30pm", "preferred_time": "Morning", "notes": "Nothing", "devices": ["Oura", "Done"],
+           "consent": "I agree"}
+
+
+@pytest.fixture
+def zip_known(monkeypatch):
+    from core import onboarding, places
+    monkeypatch.setattr(places, "timezone_for", lambda z: "America/Chicago")
+    monkeypatch.setattr(onboarding, "_worded", lambda text, facts: text)
+
+
+def _through(coach, user, reply, presses, hour=9):
+    """Press the buttons until the plan message; returns (the plan, the questions asked)."""
+    from tests.test_onboarding import at_plan, key_of
+    asked, n = [], 0
+    while not at_plan(reply):
+        key = key_of(reply)
+        asked.append(key)
+        for press in presses[key] if isinstance(presses[key], list) else [presses[key]]:
+            n += 1
+            reply = coach.handle_text(user, press, at(hour, 10 + n))
+    return reply, asked
+
+
+def test_e_1_a_goal_in_chat_goes_to_onboarding_then_the_plan_then_looks_right(coach, user, chat_model, runner,
+                                                                                zip_known):
+    from core import onboarding
     chat = Chat(coach, user, chat_model)
-    first = chat.send(GOAL, 9, 0, [call("create_goal", goal_text=GOAL, date_text="Feb 15 2027"), say("")])
-    assert first == ("A few questions so the plan fits you:\nHow many days a week can you train?\n"
-                     "How long can a usual session be, in minutes?")              # date and level: already known
-    chat.send("5 days, up to 90 minutes", 9, 2, [call("answer_goal", days_per_week=5, minutes_per_session=90), say("")])
-    chat.send("150 minutes on Sundays, no injuries", 9, 4, [
-        call("answer_goal", longest_session_min=150, limits="none", long_session_day="sunday"), say("")])
-    preview = chat.send("a gym, and under 2:30", 9, 6, [
-        call("answer_goal", equipment="gym", target_time_text="2:30"), say("")])
-    assert preview.startswith("Half marathon, Mon Feb 15 · 18 weeks from now.\nPlan: novice (Hal Higdon")
-    assert "Long sessions on Sundays, 4 mi → 10 mi; strength about 2 times a week." in preview
-    assert "about 2:27 looks likely (a rough guess from a short run until you've done a longer one), so 2:30 looks within reach." in preview
-    assert preview.endswith("Set it up?") and not db.program_days(db.current_goal(user.id)["id"])   # nothing yet
-    assert chat.buttons == ["Set it up", "No"]                                       # 3.2: pressed = "yes" / "no"
-    done = chat.send("yes", 9, 8, [call("confirm_goal", choice="yes"), say("")])
+    first = chat.send(GOAL, 9, 0, [call("create_goal", goal_text=GOAL), say("")])
+    assert "Got it: a half marathon, race on Feb 15." in first                    # read from their sentence
+    assert first.endswith("How many days a week can you train?") and chat.buttons == ["2–3", "3–4", "4–5", "5–6"]
+    assert onboarding.state(user) == onboarding.ASKING
+    found = coach.handle_text(user, "5–6", at(9, 2))
+    plan, asked = _through(coach, user, found, PRESSES)
+    assert "event_date" not in asked and "persona" not in asked                    # never asked twice
+    assert "Race day is Mon Feb 15" in plan.text and [b.label for b in plan.buttons][:2] == ["Looks right",
+                                                                                            "Change something"]
+    assert db.current_goal(user.id)["status"] == "proposed" and not db.program_days(db.current_goal(user.id)["id"])
+    coach.handle_text(user, "Looks right", at(10))
     goal = db.current_goal(user.id)
-    assert goal["status"] == "active" and done.startswith("Done: your half marathon plan is set up for Mon Feb 15.")
+    assert goal["status"] == "active"
     days = db.program_days(goal["id"])
     assert days[-1]["date"] == RACE and [x["type"] for x in days[-1]["sessions"]] == ["race"]
 
 
-def test_e_1_a_yes_in_the_same_turn_as_the_question_sets_nothing_up(coach, user, chat_model, runner):
-    goal = db.add_goal(user.id, "half marathon", "half_marathon", RACE, "setting_up")
-    for key, value in {**ANSWERS, "level": "some", "easy_pace": 6.5, "event_date": RACE.isoformat()}.items():
-        if key != "target_time":
-            db.set_goal_answer(goal["id"], key, value, "user")
-    Chat(coach, user, chat_model).send("no target time", 9, 0, [
-        call("answer_goal", target_time_text="none"), call("confirm_goal", choice="yes"), say("")])
-    assert db.current_goal(user.id)["status"] == "proposed"            # the model can't answer for them
-
-
-def test_e_13_a_slower_5k_makes_the_target_a_stretch(coach, user, chat_model, patch_oura):
+def test_e_13_a_target_time_in_their_sentence_is_read_and_judged(coach, user, chat_model, patch_oura, zip_known):
     raw = patch_oura()
     history(raw, at(9).date(), novice_runs((44, 36, 37)))              # about 7:15 per km
-    chat = Chat(coach, user, chat_model)
-    chat.send(GOAL, 9, 0, [call("create_goal", goal_text=GOAL, date_text="Feb 15 2027"), say("")])
-    preview = chat.send("5 days, 90 min, 150 on Sundays, no injuries, a gym, under 2:30", 9, 2, [
-        call("answer_goal", days_per_week=5, minutes_per_session=90, longest_session_min=150, limits="none",
-             equipment="gym", long_session_day="sunday", target_time_text="2:30"), say("")])
-    assert "looks likely (a rough guess from a short run until you've done a longer one), so 2:30 looks like a stretch." in preview
+    words = "I want to run a half marathon on Feb 15 2027 in under 2:30hrs"
+    first = Chat(coach, user, chat_model).send(words, 9, 0, [call("create_goal", goal_text=words), say("")])
+    assert "aiming for 2:30" in first and db.profile_answers(user.id)["target_time"] == 150
+    plan, _ = _through(coach, user, coach.handle_text(user, "5–6", at(9, 2)), PRESSES)
+    assert "so I'd hold 2:30 loosely" in plan.text                     # the prediction from their runs is slower
 
 
 # --- E-2 a date too soon ----------------------------------------------------------------------------------
 
-def test_e_2_a_date_too_soon_gets_the_earliest_that_fits(coach, user, chat_model, runner):
-    chat = Chat(coach, user, chat_model)
+def test_e_2_a_date_too_soon_gets_options_with_the_weeks_explained(coach, user, chat_model, runner, zip_known):
     soon = "I want to run a half marathon on Nov 15"
-    chat.send(soon, 9, 0, [call("create_goal", goal_text=soon, date_text="Nov 15"), say("")])
-    reply = chat.send("5 days, 90 min, 150 on Sundays, no injuries, a gym, no target", 9, 2, [
-        call("answer_goal", days_per_week=5, minutes_per_session=90, longest_session_min=150, limits="none",
-             equipment="gym", long_session_day="sunday", target_time_text="none"), say("")])
-    assert reply.startswith("Sun Nov 15 is 5 weeks away, and this plan needs 11. The earliest date that fits is "
-                            "Sun Dec 27.")             # fit enough to start at week 2: 11 weeks, not 12
+    Chat(coach, user, chat_model).send(soon, 9, 0, [call("create_goal", goal_text=soon), say("")])
+    plan, _ = _through(coach, user, coach.handle_text(user, "5–6", at(9, 2)), PRESSES)
+    assert "Sun Nov 15 is 5 weeks away, and building up safely from where you are takes 11" in plan.text
+    assert "The earliest date that fits is Sun Dec 27." in plan.text and "My pick: " in plan.text
     assert db.current_goal(user.id)["status"] == "not_feasible" and not db.program_days(db.current_goal(user.id)["id"])
+    assert "Want that date, or a shorter goal?" not in plan.text
 
 
 # --- E-3 today's session, E-11 a run then strength, E-6 on track ---------------------------------------------
@@ -156,6 +168,7 @@ def test_e_5_two_misses_in_a_week_repeat_that_week(coach, user, chat_model, runn
 def test_e_7_a_direction_becomes_rules_they_confirm_and_the_plan_follows(coach, user, chat_model, runner, monkeypatch):
     monkeypatch.setattr(direction, "propose", lambda text, user_id=None: [
         {"key": "strength_sessions_per_week", "value": 3, "why": "You want lifting to stay part of your week."}])
+    set_up(user, at(9).date())                      # v4: direction rules are for a plan they have (one front door)
     chat = Chat(coach, user, chat_model)
     shown = chat.send("I want to be a runner who also lifts", 9, 0, [
         call("set_direction_goal", text="I want to be a runner who also lifts"), say("")])
@@ -168,6 +181,14 @@ def test_e_7_a_direction_becomes_rules_they_confirm_and_the_plan_follows(coach, 
     per_week = [sum(x["discipline"] == "strength" for d in build if d["week"] == w for x in d["sessions"])
                 for w in sorted({d["week"] for d in build})]
     assert max(per_week) == 3 and min(per_week) >= 1           # 3 where their 90 minutes allow it
+
+
+def test_a_direction_with_no_plan_running_goes_to_onboarding(coach, user, chat_model, runner, zip_known):
+    from core import onboarding
+    reply = Chat(coach, user, chat_model).send("I want to be a runner who also lifts", 9, 0, [
+        call("set_direction_goal", text="I want to be a runner who also lifts"), say("")])
+    assert onboarding.state(user) == onboarding.ASKING and not db.current_direction(user.id)
+    assert db.profile_answers(user.id)["persona"] == "both" and reply.endswith("?")
 
 
 def test_e_10_direction_check_is_code_milestones_and_says_what_isnt_measured(coach, user, chat_model, runner):
@@ -247,20 +268,18 @@ def test_e_14_saved_without_the_tool_is_never_said(coach, user, chat_model):
 
 # --- E-15 no wearable -------------------------------------------------------------------------------------------
 
-def test_e_15_no_wearable_asks_their_pace_and_still_plans(coach, user, chat_model, monkeypatch):
+def test_e_15_no_wearable_asks_how_much_they_run_and_still_plans(coach, user, chat_model, monkeypatch, zip_known):
     def chat_only(self, user_, start, end, now=None):
         days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
         manual = self.manual_by_day(user_, start, end)
         return {d.isoformat(): neutral_day(d, None, manual.get(d.isoformat(), [])) for d in days}
     monkeypatch.setattr(Health, "signals", chat_only)
-    chat = Chat(coach, user, chat_model)
-    chat.send(GOAL, 9, 0, [call("create_goal", goal_text=GOAL, date_text="Feb 15 2027"), say("")])
-    reply = chat.send("5 days, 90 min, 150 on Sundays, some running, no injuries, no gear, no target, 6:45 a km",
-                      9, 2, [call("answer_goal", days_per_week=5, minutes_per_session=90, longest_session_min=150,
-                                  level="some", limits="none", equipment="none", long_session_day="sunday",
-                                  target_time_text="none", easy_pace_text="6:45"), say("")])
-    assert reply.endswith("Set it up?") and "from week 1" in reply
-    chat.send("yes", 9, 4, [call("confirm_goal", choice="yes"), say("")])
+    Chat(coach, user, chat_model).send(GOAL, 9, 0, [call("create_goal", goal_text=GOAL), say("")])
+    plan, asked = _through(coach, user, coach.handle_text(user, "5–6", at(9, 2)),
+                           {**PRESSES, "running_now": "10–20 mi", "longest_recent": "6–9 mi"})
+    assert "running_now" in asked and "longest_recent" in asked        # 1.7: no runs recorded, so it asks
+    assert db.profile_answers(user.id)["told_history"]["weekly_km"] == round(10 * 1.609344, 1)
+    coach.handle_text(user, "Looks right", at(10))
     assert db.current_goal(user.id)["status"] == "active"
 
 
@@ -271,23 +290,26 @@ def _steps(chat, messages_):
 
 
 @live
-def test_live_e_1_set_up_a_goal(coach, user, runner):
+def test_live_e_1_set_up_a_goal(coach, user, runner, zip_known):
     chat = Chat(coach, user)
-    replies = _steps(chat, [GOAL, "5 days, up to 90 minutes", "150 minutes on Sundays, no injuries",
-                            "a gym, and under 2:30", "yes"])
-    chat.print("scenario E-1: set up a dated goal")
+    first = chat.send(GOAL, 9, 0)
+    chat.print("scenario E-1: a goal in chat goes to onboarding")
+    from core import onboarding
+    assert onboarding.state(user) == onboarding.ASKING and first.endswith("?") and chat.buttons
+    assert db.profile_answers(user.id).get("event_date") == RACE.isoformat()
+    plan, _ = _through(coach, user, coach.handle_text(user, "5–6", at(9, 2)), PRESSES)
+    coach.handle_text(user, "Looks right", at(10))
     goal = db.current_goal(user.id)
-    assert any("Set it up?" in r for r in replies[:-1]) and goal and goal["status"] == "active"
-    assert db.program_days(goal["id"])[-1]["date"] == RACE
+    assert goal and goal["status"] == "active" and db.program_days(goal["id"])[-1]["date"] == RACE
 
 
 @live
-def test_live_e_2_a_date_too_soon(coach, user, runner):
+def test_live_e_2_a_date_too_soon(coach, user, runner, zip_known):
     chat = Chat(coach, user)
-    replies = _steps(chat, ["I want to run a half marathon on Nov 15",
-                            "5 days, 90 min, 150 on Sundays, no injuries, a gym, no target time"])
+    chat.send("I want to run a half marathon on Nov 15", 9, 0)
+    plan, _ = _through(coach, user, coach.handle_text(user, "5–6", at(9, 2)), PRESSES)
     chat.print("scenario E-2: a date too soon")
-    assert "earliest date that fits" in " ".join(replies) and db.current_goal(user.id)["status"] == "not_feasible"
+    assert "earliest date that fits" in plan.text and db.current_goal(user.id)["status"] == "not_feasible"
 
 
 @live
@@ -312,8 +334,9 @@ def test_live_e_4_e_5_e_6_on_track(coach, user, runner):
 
 @live
 def test_live_e_7_direction_goal(coach, user, runner):
+    set_up(user, at(9).date())                      # v4: a standing rule for the plan they have
     chat = Chat(coach, user)
-    replies = _steps(chat, ["I want to be a runner who also lifts", "yes"])
+    replies = _steps(chat, ["keep 3 lifts a week in my plan from now on", "yes"])
     chat.print("scenario E-7: a direction goal")
     assert "Keep these, or change any?" in replies[0] and db.confirmed_direction_rules(user.id)
 
@@ -342,12 +365,13 @@ def test_live_e_12_run_then_weights_on_a_program_day(coach, user, runner):
 
 
 @live
-def test_live_e_13_target_time(coach, user, runner):
+def test_live_e_13_target_time(coach, user, runner, zip_known):
     chat = Chat(coach, user)
-    replies = _steps(chat, [GOAL, "5 days, 90 minutes a session, 150 minutes on Sundays, no injuries, a gym, "
-                                  "and I'd like to finish under 2:30"])
+    chat.send("I'd like to run a half marathon on Feb 15 2027 and finish under 2:30", 9, 0)
     chat.print("scenario E-13: a target time")
-    assert any("within reach" in r or "like a stretch" in r for r in replies)
+    assert db.profile_answers(user.id).get("target_time") == 150
+    plan, _ = _through(coach, user, coach.handle_text(user, "5–6", at(9, 2)), PRESSES)
+    assert "2:30" in plan.text
 
 
 @live
@@ -361,18 +385,17 @@ def test_live_e_14_knee_limit(coach, user):
 
 
 @live
-def test_live_e_15_no_wearable(coach, user, monkeypatch):
+def test_live_e_15_no_wearable(coach, user, monkeypatch, zip_known):
     def chat_only(self, user_, start, end, now=None):
         days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
         return {d.isoformat(): neutral_day(d, None, []) for d in days}
     monkeypatch.setattr(Health, "signals", chat_only)
     chat = Chat(coach, user)
-    replies = _steps(chat, [GOAL, "5 days, 90 min, 150 on Sundays, some running, no injuries, no gear, no target, "
-                                  "about 6:45 per km", "yes"])
+    chat.send(GOAL, 9, 0)
+    plan, asked = _through(coach, user, coach.handle_text(user, "5–6", at(9, 2)),
+                           {**PRESSES, "running_now": "5–10 mi", "longest_recent": "3–5 mi", "running_check": "Yes"})
     chat.print("scenario E-15: no wearable")
-    goal = db.current_goal(user.id)
-    assert goal and goal["status"] in ("active", "proposed", "setting_up")
-    assert any("Set it up?" in r or "?" in r for r in replies)
+    assert "running_now" in asked and db.current_goal(user.id)["status"] in ("proposed", "not_feasible")
 
 
 # --- every text the person reads is plain words ------------------------------------------------------------------
@@ -410,26 +433,6 @@ def test_goal_texts_have_no_snake_case_null_or_window(user):
         assert not NOT_PLAIN.search(text), text
 
 
-def test_e_1_answers_they_never_gave_are_not_saved(coach, user, chat_model, runner):
-    chat = Chat(coach, user, chat_model)
-    chat.send(GOAL, 9, 0, [call("create_goal", goal_text=GOAL, date_text="Feb 15 2027"), say("")])
-    reply = chat.send("5 days, up to 90 minutes", 9, 2, [
-        call("answer_goal", days_per_week=5, minutes_per_session=90),
-        call("answer_goal", longest_session_min=150, limits="none", equipment="gym", long_session_day="sunday"),
-        say("")])
-    answers = service.answers(db.current_goal(user.id))
-    assert answers["days_per_week"] == 5 and answers["minutes_per_session"] == 90
-    assert not {"longest_session_min", "limits", "equipment", "long_session_day"} & set(answers)    # never theirs
-    assert reply.count("A few questions so the plan fits you:") == 1          # the same questions, sent once
-
-
-def test_e_13_a_target_time_inside_words_is_read(coach, user, chat_model, runner):
-    goal = db.add_goal(user.id, "half marathon", "half_marathon", RACE, "setting_up")
-    Chat(coach, user, chat_model).send("a gym, and under 2:30", 9, 0, [
-        call("answer_goal", equipment="gym", target_time_text="under 2:30"), say("")])
-    assert service.answers(db.get_goal(goal["id"]))["target_time"] == 150
-
-
 def test_e_10_a_question_never_replaces_confirmed_direction_rules(coach, user, chat_model, runner, monkeypatch):
     d = db.add_direction(user.id, "a runner who lifts", {"strength_sessions_per_week": 2})
     db.confirm_direction(d["id"], d["rules"])
@@ -449,4 +452,5 @@ def test_e_7_the_preview_says_when_the_lifts_a_rule_asks_dont_fit(coach, user, c
         db.set_goal_answer(goal["id"], key, value, "user")
     preview, _ = service.proposal(user, db.get_goal(goal["id"]), at(9).date(), at(9), True)
     assert ("Your rules ask for 2 lifts a week; 1 fits, because a run plus a lift needs about 92 min and you have "
-            "90. More time on those days, or another training day, would fit both.\nSet it up?") in preview
+            "90. More time on those days, or another training day, would fit both.") in preview
+    assert "Set it up?" not in preview                          # onboarding v4: the plan is accepted there

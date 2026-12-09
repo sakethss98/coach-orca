@@ -132,11 +132,11 @@ CANT_GOALS = re.compile(r"\b(i|we)\s*(can'?t|cannot|can not|am unable to|'?m una
 
 CLAIMS = [
     (re.compile(_I + r"(logged|saved|added|recorded|noted|stored)\b", re.I),
-     {"log_food", "remember", "add_manual_workout", "save_body_weight", "save_limit", "confirm_goal",
-      "confirm_direction_rules", "create_goal", "answer_goal"}),
+     {"log_food", "remember", "add_manual_workout", "save_body_weight", "save_limit", "confirm_direction_rules",
+      "create_goal"}),
     (re.compile(r"(?:^|[—–-]\s*)saved\b", re.I),          # "Saved your 10k for May 3", "Nice—saved: 5 days"
-     {"remember", "save_body_weight", "save_limit", "confirm_direction_rules", "create_goal", "answer_goal",
-      "confirm_goal", "log_food", "add_manual_workout"}),
+     {"remember", "save_body_weight", "save_limit", "confirm_direction_rules", "create_goal", "log_food",
+      "add_manual_workout"}),
     (re.compile(_I_WILL + r"(plan around|work around|keep (it|that|this) in mind|avoid|(swap|replace|pause)\s+"
                           r"(your\s+)?(runs?|running|workouts?|sessions?))\b", re.I),
      {"save_limit", "remember"}),

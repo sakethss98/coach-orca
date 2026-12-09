@@ -62,6 +62,8 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "real_mcp: uses the real MCP server instead of the scripted search results")
     config.addinivalue_line("markers", "real_check: the citation check asks the real model")
     config.addinivalue_line("markers", "no_bedtime: the person has not told the coach a bedtime yet")
+    config.addinivalue_line("markers", "not_onboarded: the person has never started onboarding (it starts at their "
+                                       "next message)")
     config.addinivalue_line("markers", "score_hidden: the beta's setting: the daily score is never shown")
 
 
@@ -220,6 +222,47 @@ def stated_bedtime(request, monkeypatch):
             schedule["bedtime"] = TEST_BEDTIME
         return rules
     monkeypatch.setattr(users.User, "goals", with_bedtime)
+
+
+@pytest.fixture(autouse=True)
+def onboarded(request, monkeypatch):
+    """Test people count as set up: a person with no onboarding row and no answers would start onboarding at their
+    next message (onboarding v4), which nearly every scenario's user is. Tests marked @not_onboarded get the real
+    rule; a restarted onboarding (pending) always starts."""
+    if request.node.get_closest_marker("not_onboarded"):
+        return
+    from core import onboarding
+    monkeypatch.setattr(onboarding, "needs_start", lambda user: onboarding.state(user) == onboarding.PENDING)
+
+
+@pytest.fixture(autouse=True)
+def onboarding_words_in_code(request, monkeypatch):
+    """Scripted tests: onboarding's model read (job parse) reads nothing, so code's readers are what's tested; tests
+    that use `words_read` give the model's answer; live tests call the model."""
+    if os.getenv("RUN_LIVE_LLM") and "live_llm" in request.keywords:
+        return
+    if "words_read" in request.fixturenames:
+        return
+    from core import onboarding_words
+    monkeypatch.setattr(onboarding_words, "read", lambda user, text: None)
+
+
+@pytest.fixture
+def words_read(monkeypatch):
+    """Set what the model reads from the next messages: words_read.queue.append(OnboardingWords(...)); every call
+    is recorded in words_read.calls."""
+    from core import onboarding_words
+
+    class Reader:
+        def __init__(self):
+            self.queue, self.calls = [], []
+
+        def __call__(self, user, text):
+            self.calls.append(text)
+            return self.queue.pop(0) if self.queue else None
+    reader = Reader()
+    monkeypatch.setattr(onboarding_words, "read", reader)
+    return reader
 
 
 @pytest.fixture(autouse=True)

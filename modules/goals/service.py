@@ -341,6 +341,7 @@ def proposal(user, goal: dict, day: date, now: datetime, use_fixtures: bool) -> 
         kinds = sorted({k for d in t.disciplines.values() if d.measure == "km" for k in d.kinds})
         from modules.goals import signals as signals_
         runs = signals_.runs(sig, kinds, start - timedelta(days=PROFILE_DAYS), start - timedelta(days=1))
+        runs = runs + told_runs(user, start)
         target = answers(goal).get("target_time")
         finish = feasibility.predict_finish(runs, t.event.amount, target if isinstance(target, (int, float)) else None)
     db.update_goal(goal["id"], status="proposed", variant=variant, preview_json=a, asked_at=now.isoformat())
@@ -359,10 +360,19 @@ def finish_for(user, goal: dict, t: Template, day: date, now: datetime, use_fixt
         kinds = sorted({k for d in t.disciplines.values() if d.measure == "km" for k in d.kinds})
         from modules.goals import signals as signals_
         runs = signals_.runs(sig, kinds, start - timedelta(days=PROFILE_DAYS), start - timedelta(days=1))
+        runs = runs + told_runs(user, start)
         target = answers(goal).get("target_time")
         return feasibility.predict_finish(runs, t.event.amount, target if isinstance(target, (int, float)) else None)
     except Exception:
         return None
+
+
+def told_runs(user, day: date) -> list[dict]:
+    """A race they told us about (its distance and time, under 12 weeks old) as a run the finish prediction can use
+    (onboarding v4, 1.7); [] without one."""
+    from core import onboarding_review
+    run = onboarding_review.told_race_run(db.profile_answers(user.id).get(onboarding_review.TOLD), day)
+    return [run] if run else []
 
 
 def _plain_error(error: str) -> str:

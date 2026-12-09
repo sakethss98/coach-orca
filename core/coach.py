@@ -82,7 +82,7 @@ class Coach:
                 return MODEL_DOWN_SAVED if message and db.saved_from(user.id, message["id"]) else MODEL_DOWN
             self.last_state = result
             if result.get("buttons"):
-                agent_buttons["buttons"] = tuple(Button(b["label"], b["data"]) for b in result["buttons"])
+                agent_buttons["buttons"] = tuple(Button(b["label"], b["data"], b.get("row")) for b in result["buttons"])
             return result["messages"][-1].content
         code_reply = {}
         agent_buttons = {}
@@ -91,7 +91,36 @@ class Coach:
             code_reply["reply"] = daily.activity_answer(user, text, now, self.use_fixtures) or \
                 daily.answer(user, text, now, self.use_fixtures)
             return code_reply["reply"].text if code_reply["reply"] else None
-        if not onboarding.active(user) and onboarding.state(user) != onboarding.PENDING:
+        voice_src = "voice" if source == "voice" else None
+        if text.strip() == commands.GOAL_BUTTON.data and "goals" in user.enabled_modules and \
+                not onboarding.active(user):
+            door = {}
+
+            def front_door(session, now):            # [Set a goal]: onboarding's goal questions, in code
+                from core.day import day_of
+                from core.tools import Turn
+                door["reply"] = onboarding.goal_front_door(
+                    Turn(user, now, day_of(user, now), session["id"], self.use_fixtures), "")
+                return door["reply"].text
+            self._exchange(user, msg_time, text, front_door, voice_src)
+            return door["reply"]
+        if onboarding.needs_start(user):
+            first = {}
+
+            def opening(session, now):
+                """Never set up, or restarted: a goal in their words starts onboarding from it; anything else (a
+                log, a question, hello) is answered first, then the heads-up and the first question. Never dropped."""
+                if onboarding.reads_as_goal(text):
+                    first["reply"] = onboarding.start_goal(user, text, now, self.use_fixtures)
+                    return first["reply"].text
+                db.set_onboarding(user.id, onboarding.ASKING, now)    # open: no goal is set up beside onboarding
+                agent_reply = ask_agent(session, now)
+                opened = onboarding.start(user, now, use_fixtures=self.use_fixtures)
+                first["reply"] = Reply(f"{agent_reply}\n\n{opened.text}", opened.buttons)
+                return first["reply"].text
+            self._exchange(user, msg_time, text, opening, voice_src)
+            return first["reply"]
+        if not onboarding.active(user):
             now_ = self.clock(user, msg_time)
             if tone.stop_asked(text) or tone.RESUME.match(text):     # "stop" / "pause": honored at once, in code
                 from core.day import day_of
@@ -134,13 +163,10 @@ class Coach:
                     (body_signals.detect(text) and not body_signals.busy(user, text, now_)):
                 self._exchange(user, msg_time, text, body, "voice" if source == "voice" else None)
                 return code_reply["reply"]
-        if onboarding.active(user) or onboarding.state(user) == onboarding.PENDING:
+        if onboarding.active(user):
             built = {}
 
             def answer(session, now):
-                if onboarding.state(user) == onboarding.PENDING:      # restarted by the admin: ask, don't read it
-                    built["reply"] = onboarding.start(user, now)
-                    return built["reply"].text
                 built["reply"] = onboarding.handle(user, text, now, self.use_fixtures)
                 if built["reply"] is not None:
                     return built["reply"].text
@@ -209,7 +235,7 @@ class Coach:
     def _start(self, user, now: datetime, args: str) -> Reply:
         """/start: a person who just joined with an invite code starts onboarding (one question at a time); everyone
         else gets the welcome. Existing people aren't asked again (not yet)."""
-        if args.strip() and onboarding.state(user) is None and not db.profile_answers(user.id) and user.id != 1:
+        if args.strip() and onboarding.state(user) is None and not db.profile_answers(user.id):
             return onboarding.start(user, now, START)
         if onboarding.active(user):
             return onboarding.question_now(user) or Reply(START)
@@ -217,7 +243,8 @@ class Coach:
 
     def _onboard_again(self, admin, now: datetime, args: str) -> Reply:
         """Admin only: clear one person's onboarding answers and ask again. Themselves: the first question now.
-        Someone else: their next message gets the first question (it isn't read as an answer)."""
+        Someone else: onboarding starts at their next message (a goal in it is read; anything else is answered
+        first, then the first question)."""
         target = admin if args.strip() in ("", "me") else None
         if target is None:
             try:

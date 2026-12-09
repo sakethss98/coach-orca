@@ -11,6 +11,8 @@
 #       time (a morning time), bedtime (8pm-3am)
 # A number outside `range` gets the step's `too_high` / `too_low` line (why, in one line), then the question again.
 # `follow_up: true`: a question an earlier answer adds; it has no counter, so "4 of 12" never changes its total.
+# `scope: goal`: a goal question (onboarding v4). A new goal (onboarding.start_goal) clears these answers and asks
+# them again; every other answer is kept, and the counter counts goal questions only.
 # A typed answer is read against every question still to come, not only this one: each one it answers is saved and
 # skipped ("Got it: 5 days a week."). Caffeine tips (on) are not asked: the plan says so in a line.
 
@@ -20,6 +22,7 @@ just_the_plan: "just give me the plan|give me the plan|skip the rest|skip these|
 
 steps:
   - key: persona                    # config/personas.yaml: each one's questions (below, `when: {persona}`) + plan builder
+    scope: goal
     ask: "What are you here for?"
     kind: choice_or_text
     buttons: {"Race on a date": race, "Run to stay fit": fit, "Get stronger": strength, "Hybrid style: Run + Lift": both,
@@ -30,6 +33,7 @@ steps:
   # A goal in their own words that maps to no persona: asked once; then their words pick one, else their data does
   # (runs recorded: Run to stay fit; none: New to exercise). Their words are kept for the review.
   - key: goal_more
+    scope: goal
     when: {persona: [other]}
     follow_up: true
     ask: "Tell me a bit more: what would you like to be able to do?"
@@ -39,6 +43,7 @@ steps:
   # --- Race on a date: the date (required: no undated race plans), days, minutes, long-run day. How much they run
   # now comes from their data (and what they tell the review), not a question.
   - key: event_date
+    scope: goal
     when: {persona: [race]}
     ask: "When's the race? Pick the date, or type it (like Mar 1)."
     kind: date
@@ -47,6 +52,7 @@ steps:
   # Ranges (kind: range): a button is "low-high", a typed "4" is 4-4 and "3 or 4" is 3-4. The plan uses the top; the
   # coach moves toward the bottom after short weeks and back up after steady ones (modules/goals/range_adapt.py).
   - key: days_per_week
+    scope: goal
     when: {persona: [race, new, mix]}
     ask: "How many days a week can you train?"
     kind: range
@@ -56,6 +62,7 @@ steps:
     default: "3-4"
 
   - key: recent_race                # experienced runners: easy recovery weeks first (about a week per 10 km raced)
+    scope: goal
     when: {days_per_week: {min: 5}}
     follow_up: true
     ask: "Did you race in the last 3 weeks?"
@@ -64,6 +71,7 @@ steps:
     default: none
 
   - key: recent_race_date
+    scope: goal
     when: {recent_race: {not: [none]}}
     ask: "When was it? Tap, or type the date."
     kind: past_date
@@ -73,6 +81,7 @@ steps:
   # --- Run to stay fit, and Hybrid: run days, miles a week (suggested from their data only with real runs), what
   # to work on; Hybrid also its lift days
   - key: run_days
+    scope: goal
     when: {persona: [fit, both]}
     ask: "How many days a week do you want to run?"
     kind: range
@@ -82,6 +91,7 @@ steps:
     default: "3-4"
 
   - key: lift_days
+    scope: goal
     when: {persona: [strength, both]}
     ask: "How many days a week do you want to lift?"
     kind: range
@@ -91,6 +101,7 @@ steps:
     default: "2-3"
 
   - key: minutes_per_session
+    scope: goal
     when: {persona: [race, new, fit, both, mix]}
     ask: "How long can a usual session be?"
     kind: minutes
@@ -101,6 +112,7 @@ steps:
     default: 45
 
   - key: long_session_day           # its length comes from the goal (change it after: "long run 2 hours")
+    scope: goal
     when: {persona: [race]}
     ask: "Which day suits your long run?"
     kind: weekday
@@ -108,7 +120,8 @@ steps:
     default: saturday
 
   - key: weekly_miles               # a suggestion from their last 4 weeks only with 2+ runs (onboarding.ask)
-    when: {persona: [fit, both]}
+    scope: goal
+    when: {persona: [fit, both], no_runs: [false]}    # no runs recorded: running_now asks instead (it sets this)
     ask: "About how many miles a week?"
     kind: distance
     range: [0, 100]
@@ -117,6 +130,7 @@ steps:
     default: 10
 
   - key: focus                      # Hybrid too (2026-12-05), without Feel stronger: it already lifts
+    scope: goal
     when: {persona: [fit, both]}
     ask: "What do you want to work on?"
     kind: choice
@@ -125,6 +139,7 @@ steps:
     default: consistent
 
   - key: long_cap
+    scope: goal
     when: {focus: [longer]}
     ask: "How long should your long run get?"
     follow_up: true
@@ -133,8 +148,41 @@ steps:
     buttons: {"6 mi": 6, "8 mi": 8, "10 mi": 10, "13 mi": 13}
     default: 8
 
+  # --- No runs recorded (onboarding v4, 1.7): how much they run, asked instead of guessed. A button's range is saved
+  # as its bottom (ours: "Under 5 mi a week" = 3, "Under 3 mi" = 2); a typed number always wins. Saved as what they
+  # told us (told_history). Under a mile a run (weekly miles / run days) asks once whether that's right.
+  - key: running_now
+    scope: goal
+    when: {persona: [race, fit, both, new], no_runs: [true]}
+    ask: "How much are you running these days?"
+    kind: distance
+    range: [0, 100]
+    too_high: "100 mi a week is the most I plan for."
+    buttons: {"Not yet": 0, "Under 5 mi a week": 3, "5–10 mi": 5, "10–20 mi": 10, "20+ mi": 20}
+    default: 0
+
+  - key: longest_recent
+    scope: goal
+    when: {running_now: {not: [0]}}
+    follow_up: true
+    ask: "Your longest run in the last month?"
+    kind: distance
+    range: [0, 30]
+    buttons: {"Under 3 mi": 2, "3–5 mi": 3, "6–9 mi": 6, "10+ mi": 10}
+    default: 2
+
+  - key: running_check
+    scope: goal
+    when: {under_a_mile: [true]}
+    follow_up: true
+    ask: "That's under a mile a run. Is {weekly} mi a week right?"
+    kind: choice
+    buttons: {"Yes": "yes", "It's more": "more"}
+    default: "yes"
+
   # --- Get stronger: lift days (above), the goal, easy runs only if they want them
   - key: strength_goal              # sets × reps in each lift; Lose fat and Lean and toned also set the food targets
+    scope: goal
     when: {persona: [strength]}
     ask: "What's the goal?"
     kind: strength_goal
@@ -152,6 +200,7 @@ steps:
     default: skip
 
   - key: easy_runs
+    scope: goal
     when: {persona: [strength]}
     ask: "Want a couple of easy runs a week too?"
     kind: choice

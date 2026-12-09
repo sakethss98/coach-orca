@@ -1,9 +1,11 @@
-"""Reset one person's onboarding answers and goal, so /onboard starts fresh. Backs up the database first.
+"""Reset one person's onboarding answers and goal; onboarding starts again at their next message (the state is left
+pending, like /onboard: onboarding v4, after the Dec 5 reset deleted the row and the next chat never entered
+onboarding). Backs up the database first.
 
     python scripts/reset_onboarding.py --user 1            # shows what would be deleted (nothing changes)
     python scripts/reset_onboarding.py --user 1 --yes      # backs up, deletes, prints the counts
 
-Deleted: their onboarding answers (profile), the onboarding state, their goals with each goal's answers, program days
+Deleted: their onboarding answers (profile), their goals with each goal's answers, program days
 and adjustments, their direction goals and rules, sessions added for a later day (scheduled_sessions), the facts and
 limits onboarding saved from their injuries answer ("Injury or limit to plan around: …"), the day adjustments and the
 undo copy, and today's coach-first log (so today's messages can go again). In their rules: the waiting body-signal
@@ -28,7 +30,6 @@ ROWS = [
     ("direction_goals", "user_id = ?"),
     ("scheduled_sessions", "user_id = ?"),
     ("profile", "user_id = ?"),
-    ("onboarding", "user_id = ?"),
     ("memory", "user_id = ? AND text LIKE 'Injury or limit to plan around:%'"),
     ("limits", "user_id = ?"),
     ("day_adjust", "user_id = ?"),
@@ -64,9 +65,13 @@ def main() -> None:
         for table, where in ROWS:
             if table in tables:
                 conn.execute(f"DELETE FROM {table} WHERE {where}", (a.user,))
-    from core import users
-    users.update_rules(users.get(a.user), RULES_CLEARED)
-    print("Deleted: " + ", ".join(f"{t} {n}" for t, n in found.items() if n) + ". Now send /onboard in Telegram.")
+    from datetime import datetime
+    from core import onboarding, users
+    user = users.get(a.user)
+    users.update_rules(user, RULES_CLEARED)
+    db.set_onboarding(a.user, onboarding.PENDING, datetime.now(user.tz))     # asked again at their next message
+    print("Deleted: " + ", ".join(f"{t} {n}" for t, n in found.items() if n) + ". Onboarding starts at their next "
+          "message.")
 
 
 if __name__ == "__main__":

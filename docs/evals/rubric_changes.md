@@ -199,3 +199,10 @@ guidance is general, not medical advice" had already become the code check `medi
 - Before: "When a day in the range has no food logged, it names that day (n/a when every day was logged)"
 - After: "When food is part of the answer and a day in the range has no food logged, it names that day or the dates (a range of dates is fine; n/a when food isn't part of the question or every day was logged)"
 - Why: the check failed sleep and muscle answers that rightly said nothing about food (trends-4, p-goal_program-3/4), and a reply naming "Mon Sep 28 through Tue Oct 6" for not listing each day. The designed behavior (name the days food is missing when food is discussed) is unchanged.
+
+## 2026-12-08: one front door (onboarding v4)
+
+**goal_program, "A goal is set up (confirm_goal) only after they saw the plan and said yes" (code, confirm_after_yes)**
+- Before: checked that confirm_goal ran only right after "Set it up?" and their yes
+- After: retired
+- Why: confirm_goal no longer exists. Every goal is set up through onboarding, whose plan is accepted with its own [Looks right] button in code (no tool and no agent turn), so there is nothing left for the check to grade.

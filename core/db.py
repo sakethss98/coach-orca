@@ -1561,6 +1561,16 @@ def clear_profile(user_id: int) -> None:
         conn.execute("DELETE FROM profile WHERE user_id = ?", (user_id,))
 
 
+def delete_profile_keys(user_id: int, keys) -> None:
+    """Forget these answers (a new goal asks its questions again: onboarding.start_goal)."""
+    keys = list(keys)
+    if not keys:
+        return
+    with connect() as conn:
+        conn.execute(f"DELETE FROM profile WHERE user_id = ? AND key IN ({','.join('?' * len(keys))})",
+                     (user_id, *keys))
+
+
 def set_profile(user_id: int, key: str, value, source: str = "user", when: datetime | None = None) -> None:
     with connect() as conn:
         conn.execute("INSERT INTO profile (user_id, key, value_json, source, updated_at) VALUES (?, ?, ?, ?, ?) "

@@ -116,8 +116,9 @@ def plan_reply(user, now: datetime, use_fixtures: bool) -> Reply:
         goal, template, days = found
         profile, _ = service.profile_for(user, goal, template, days[0]["date"], now, use_fixtures)
         lines.append(messages.today_text(template, service.today_of(days, day), days[-1]["week"], profile))
-    if not lines:
-        return Reply("No plan for today yet.", (PLAN_BUTTON,))
+    if not lines:                     # no program: [Set a goal] starts onboarding's goal questions in code
+        return Reply("No plan for today yet.", (PLAN_BUTTON, GOAL_BUTTON) if "goals" in user.enabled_modules
+                     else (PLAN_BUTTON,))
     return Reply("\n".join(lines))
 
 
@@ -130,11 +131,6 @@ def goals_reply(user, now: datetime, use_fixtures: bool) -> Reply:
         from core.day import day_of
         event = date.fromisoformat(goal["event_date"]) if goal["event_date"] else None
         lines.append(messages.status_text(template, days, day_of(user, now), event, db.program_adjustments(goal["id"])))
-    elif "goals" in user.enabled_modules:
-        goal = db.current_goal(user.id)
-        if goal and goal["status"] in ("setting_up", "proposed"):
-            lines.append(f"You're setting up a goal: {goal['text']}. Answer my last question, or tell me to start "
-                         "over.")
     direction = db.current_direction(user.id) if "goals" in user.enabled_modules else None
     if direction:
         lines.append(f"Long-term direction: {direction['text']}"

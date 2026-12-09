@@ -7,7 +7,7 @@ from datetime import date, datetime
 
 from core import db
 from modules.base import NudgeSpec
-from modules.goals import messages, profile as profiles, service
+from modules.goals import messages, service
 
 
 class GoalsModule:
@@ -17,7 +17,8 @@ class GoalsModule:
         self.health = health
 
     def setup_questions(self) -> list[str]:
-        return [profiles.QUESTIONS[k] for k in profiles.CORE]
+        from core import onboarding                    # every goal is set up there (onboarding v4)
+        return [s["ask"] for s in onboarding.steps() if s.get("scope") == "goal"]
 
     def tools(self) -> list:
         from modules.goals.tools import TOOLS
@@ -26,14 +27,7 @@ class GoalsModule:
     def context(self, user, day: date) -> str:
         lines = []
         goal = db.current_goal(user.id)
-        if goal and goal["status"] == "setting_up":
-            lines.append(f"Setting up their goal ({goal['text']!r}): their next message may answer the questions "
-                         "(answer_goal).")
-        elif goal and goal["status"] == "proposed":
-            lines.append(f"Waiting for their yes or no to the plan for {goal['text']!r} (confirm_goal).")
-        elif goal and goal["status"] == "not_feasible":
-            lines.append(f"Their goal {goal['text']!r} didn't fit as asked; a new date or answer goes to answer_goal.")
-        elif goal and goal["status"] == "active":
+        if goal and goal["status"] == "active":
             found = service.active(user)
             today = service.today_of(found[2], day) if found else None
             sessions = messages.sessions_line(found[1], today["sessions"]) if today else "nothing"

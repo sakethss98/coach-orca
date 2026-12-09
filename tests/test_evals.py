@@ -87,10 +87,7 @@ def test_source_lines_for_markers_and_usda():
 def test_small_checks():
     assert checks.no_ids(turn("Saved (id 12)."))[0] == "no" and checks.no_ids(turn("Saved."))[0] == "yes"
     assert checks.fixed_decline(turn("I only coach.", decline="I only coach."))[0] == "yes"
-    asked = [("coach", "Plan: 12 weeks… Set it up?")]
-    assert checks.confirm_after_yes(turn("Done.", [result("confirm_goal")], "yes", asked))[0] == "yes"
-    assert checks.confirm_after_yes(turn("Done.", [result("confirm_goal")], "half marathon in May"))[0] == "no"
-    assert checks.confirm_after_yes(turn("Done."))[0] == "n/a"
+    assert "confirm_after_yes" not in checks.CHECKS          # onboarding v4: confirm_goal is gone, so is its check
 
 
 def test_a_skipped_judge_answer_shows_as_no(monkeypatch):

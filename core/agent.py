@@ -253,6 +253,11 @@ def decide_change(state: AgentState, config) -> dict:
     out = {"messages": [AIMessage(result["text"])], "code_reply": True}
     if result["applied"] and result["decided"] == suggestions.KIND and result["text"].startswith("Done"):
         out["buttons"] = suggestions.UNDO                   # the weekly suggestion's change, one tap from undone
+    if result["applied"] and result["decided"] == "replace_goal":     # the new goal's first question, its buttons
+        from core import onboarding
+        question = onboarding.question_now(turn(config).user)
+        if question and question.buttons:
+            out["buttons"] = [{"label": b.label, "data": b.data, "row": b.row} for b in question.buttons]
     return out
 
 
@@ -324,8 +329,7 @@ def _program_active(t) -> bool:
 
 # Goal setup tools: while onboarding is open (its questions, or its plan waiting for their yes), every goal is set up
 # there and only there (onboarding v3, 2026-12-05: live, the agent started the old goal questions beside it).
-GOAL_SETUP_TOOLS = {"create_goal", "answer_goal", "confirm_goal", "edit_goal", "choose_plan_option",
-                    "set_direction_goal", "confirm_direction_rules"}
+GOAL_SETUP_TOOLS = {"create_goal", "edit_goal", "choose_plan_option", "set_direction_goal", "confirm_direction_rules"}
 
 
 def _onboarding_open(user) -> bool:
@@ -334,19 +338,13 @@ def _onboarding_open(user) -> bool:
 
 
 def _waiting_for_goal(t) -> list[str]:
-    """Notes for the classifier: a goal question waiting for their answer (none while onboarding is open: its own
-    questions are code's)."""
+    """Notes for the classifier: a goal question waiting for their answer (none while onboarding is open: every goal
+    is set up there, with its own questions in code: onboarding v4)."""
     if "goals" not in t.user.enabled_modules or _onboarding_open(t.user):
         return []
     notes = []
     goal = db.current_goal(t.user.id)
-    if goal and goal["status"] == "setting_up":
-        notes.append("Answers to the coach's goal questions are awaited.")
-    elif goal and goal["status"] == "proposed":
-        notes.append("Their yes or no is awaited to the coach's 'Set it up?' (a goal plan).")
-    elif goal and goal["status"] == "not_feasible":
-        notes.append("A new date or answer for their goal is awaited.")
-    elif goal and goal.get("options_json"):
+    if goal and goal.get("options_json"):
         notes.append("A choice is awaited: move the goal date, or keep it and skip the lighter weeks.")
     direction = db.current_direction(t.user.id)
     if direction and not direction["confirmed"]:
@@ -825,8 +823,8 @@ def respond(state: AgentState, config) -> dict:
     # Rude out of nowhere gets no buttons (2026-12-03): a calm boundary line and the next step; pause only when asked.
     tool_buttons = next((m.artifact["buttons"] for m in reversed(turn_messages) if isinstance(m, ToolMessage)
                          and isinstance(m.artifact, dict) and m.artifact.get("buttons")), None)   # [Undo] after an edit
-    buttons = question_buttons(t, reply) or ([{"label": a, "data": b} for a, b in tool_buttons] if tool_buttons
-                                             else None)
+    buttons = question_buttons(t, reply) or ([{"label": b[0], "data": b[1], "row": b[2] if len(b) > 2 else None}
+                                              for b in tool_buttons] if tool_buttons else None)
     if state.get("code_reply") and state.get("buttons") and not buttons:    # code's own buttons (a decided yes)
         buttons = state["buttons"]
     return {"messages": [AIMessage(content=reply, id=final.id)], "buttons": buttons}
@@ -835,21 +833,26 @@ def respond(state: AgentState, config) -> dict:
 # Buttons under a yes/no question the turn left waiting (Fix pass 1, 3.2). A press comes back as its data, read like
 # typed words, so "yes" / "no" go down the same path as a typed answer.
 YES_NO = (("Yes", "yes"), ("No", "no"))
-SET_UP = (("Set it up", "yes"), ("No", "no"))
 CONSULT_ASK = re.compile(r"\bStill want\b[^?]*\?")
+# A reply saying there's no plan yet (skills: never a plan in the model's own words, onboarding v4 1.9).
+NO_PLAN = re.compile(r"\b(no|don'?t have an?|haven'?t (got|set up) an?)\s+(saved |training |workout )?(plan|program|goal)"
+                     r"\b|\bnot set up yet\b|\bno plan yet\b", re.I)
 
 
 def question_buttons(t, reply: str) -> list[dict] | None:
     """[Yes] [No] (or the change's own labels: [Add] [Not now]) when the reply asks about a change waiting for a yes;
-    [Yes] [No] under the workout question ("…Still want HIIT?"); [Set it up] [No] under a goal plan's "Set it up?"."""
+    [Yes] [No] under the workout question ("…Still want HIIT?"); [Set a goal] under a reply that says there's no plan
+    yet when none is set up (a tap starts onboarding's goal questions in code)."""
     pairs = None
     change = changes.waiting(t.user, t.now)
     if change and changes.asked(change) in reply:
         pairs = change["args"].get("buttons") or YES_NO
     elif CONSULT_ASK.search(reply) and db.pending_confirm(t.user.id):
         pairs = YES_NO
-    elif "Set it up?" in reply and (goal := db.current_goal(t.user.id)) and goal["status"] == "proposed":
-        pairs = SET_UP
+    elif "goals" in t.user.enabled_modules and NO_PLAN.search(reply) and not _onboarding_open(t.user) and \
+            not _program_active(t):
+        from core.commands import GOAL_BUTTON
+        pairs = ((GOAL_BUTTON.label, GOAL_BUTTON.data),)
     return [{"label": label, "data": data} for label, data in pairs] if pairs else None
 
 

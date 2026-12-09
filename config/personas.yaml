@@ -19,7 +19,7 @@ personas:
 
 # Their typed goal -> a persona (first match wins); a race word alone ("marathon") is a race.
 words:
-  both: "hybrid|both|run and lift|run \\+ lift|runs? and (lift|weights)|plus strength"
+  both: "hybrid|both|run and lift|run \\+ lift|runs? and (lift|weights)|plus strength|runner who (also )?lifts?|running and lifting|lift(ing)? and run(ning)?"
   race: "\\brace\\b|\\bhalf\\b|marathon|\\b(5|10) ?k\\b|21(\\.1)? ?k|13\\.1|26\\.2|\\bevent\\b"
   strength: "strong|lift|muscle|weights|gym"
   new: "\\bnew\\b|beginner|just start|getting started|never (run|exercise)|out of shape"

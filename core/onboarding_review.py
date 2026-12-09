@@ -50,11 +50,43 @@ def _hm(minutes: float) -> str:
 
 # --- what they tell us: their running in their own words ------------------------------------------------------------
 
-def read_told(text: str) -> dict | None:
-    """Their running in their words: {"weekly_km", "longest_km", "race_km"} (only what they said), or None.
-    "I run 10 mi a week and my long run is 5 mi", "I do 25 km a week", "I ran a half last year"."""
+RACE_VERBS = r"\b(ran|raced|did|do|does|done|finished|completed|can run|have done|i've done)\b"
+# A race they're going to do is their goal, not their history ("I want to run a half in March").
+FUTURE = re.compile(r"\b(want|wanna|plan\w*|hop\w+|going to|gonna|will|aim\w*|goal|train\w* for|sign\w* up|"
+                    r"register\w*|next|upcoming|first)\b", re.I)
+AGO_UNITS = {"day": 1, "week": 7, "month": 30, "year": 365}
+NUMBER_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+                "eight": 8, "nine": 9, "ten": 10, "a couple of": 2, "a few": 3}
+
+
+def read_when(text: str, today: date) -> str | None:
+    """When something happened, as typed: "5weeks ago", "about 5 weeks ago", "two months ago", "last month",
+    "Nov 2", "last Sunday" -> an ISO date in the past (up to 2 years back), or None."""
+    words = "|".join(sorted(map(re.escape, NUMBER_WORDS), key=len, reverse=True))
+    m = re.search(rf"\b(\d{{1,3}}|{words})\s*(day|week|wk|month|year|yr)s?\s*ago\b", text, re.I)
+    if m:
+        n = NUMBER_WORDS.get(m.group(1).lower()) or int(m.group(1))
+        unit = {"wk": "week", "yr": "year"}.get(m.group(2).lower(), m.group(2).lower())
+        return (today - timedelta(days=n * AGO_UNITS[unit])).isoformat()
+    m = re.search(r"\blast (week(?:end)?|month|year)\b", text, re.I)
+    if m:
+        return (today - timedelta(days={"week": 7, "weekend": 7, "month": 30, "year": 365}[m.group(1).lower()])
+                ).isoformat()
+    from core.timeparse import MONTHS, WEEKDAYS, month_first, resolve_past_day
+    m = re.search(r"\b(?:last\s+)?(?:" + "|".join(sorted(WEEKDAYS, key=len, reverse=True)) + r")\b|\b(?:"
+                  + "|".join(MONTHS) + r")[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}/\d{1,2}\b", month_first(text), re.I)
+    found = resolve_past_day(m.group(0).strip(), today) if m else None
+    return found.isoformat() if found and today - timedelta(days=730) <= found <= today else None
+
+
+def read_told(text: str, today: date | None = None) -> dict | None:
+    """Their running in their words: {"weekly_km", "longest_km", "pace_min_km", "race_km", "race_minutes",
+    "race_date"} (only what they said), or None. "I run 10 mi a week and my long run is 5 mi", "I do 25 km a week",
+    "I ran a half last year", "I already do a half marathon in 3:45hrs", "a half in 3:45, 5 weeks ago" (onboarding
+    v4: their verbs, glued units like "13miles" and "5weeks ago", a race with its time and when)."""
+    from core.timeparse import read_duration
     found = {}
-    m = re.search(r"(\d+(?:\.\d+)?)\s*(mi|miles?|km|k)\b\s*(?:a|per|/|each)\s*week", text, re.I)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*-?\s*(mi|miles?|km|k)\b\s*(?:a|per|/|each|every)\s*week", text, re.I)
     if m:
         n = float(m.group(1))
         found["weekly_km"] = round(n if m.group(2).lower().startswith("k") else n * MILE, 1)
@@ -68,12 +100,25 @@ def read_told(text: str) -> dict | None:
         per = int(m.group(1)) + int(m.group(2)) / 60
         km = (m.group(3) or "mi").lower() == "km"
         found["pace_min_km"] = round(per if km else per / MILE, 2)
-    m = re.search(r"\b(ran|run|raced|did|finished|completed|done)\b[^.?!]*?\b(ultra|half(?: marathon)?|marathon|"
-                  r"10\s?k|5\s?k)\b", text, re.I)
+    m = re.search(RACE_VERBS + r"[^.?!]*?\b(ultra|half(?: marathon)?|marathon|10\s?k|5\s?k)\b", text, re.I) or \
+        re.search(r"\b(a|the|my)\s+(ultra|half(?: marathon)?|marathon|10\s?k|5\s?k)\b(?=[^.?!]*?\b(?:in|at)\s+\d)",
+                  text, re.I)        # "a half in 3:45, 5 weeks ago": a race with its time is one they've done
+    if m and FUTURE.search(re.split(r"[.?!;]", text[:m.end()])[-1]):
+        m = None
     if m:
         word = m.group(2).lower().replace(" ", "")
         found["race_km"] = {"ultra": 50.0, "marathon": 42.2, "10k": 10.0, "5k": 5.0}.get(
             word, 21.1 if word.startswith("half") else None)
+        after = text[m.end():]
+        t = re.search(r"\b(?:in|at|with|time(?: of)?)\s+(?:about\s+|around\s+|under\s+)?(\d{1,2}(?::\d{2}){1,2}\s*"
+                      r"(?:h|hr|hrs|hours?)?|\d+(?:\.\d+)?\s*(?:h|hr|hrs|hours?|min|mins|minutes)\b)", after, re.I)
+        minutes = read_duration(t.group(1)) if t else None
+        if minutes:
+            found["race_minutes"] = minutes
+        if today is not None:
+            when = read_when(after, today) or read_when(text[:m.start()], today)
+            if when:
+                found["race_date"] = when
     return found or None
 
 
@@ -89,12 +134,52 @@ def ack(told: dict) -> str:
         else ""
 
 
-def told_level(told: dict | None) -> str | None:
-    """Their level from what they told us: some, or regular from about 15 mi a week (ours). None without a week."""
-    if not told or not (told.get("weekly_km") or told.get("longest_km")):
+RACE_QUALIFIES_DAYS = 84     # ours: a race they tell us about predicts their finish while it's under 12 weeks old
+RACE_BASE_DAYS = 30          # ours: past this, a race isn't where their long run starts (this month's running is)
+
+
+def _race_age(told: dict, today: date | None) -> int | None:
+    """Days since the race they told us about (None without a date or a day to count from)."""
+    if not told.get("race_date") or today is None:
         return None
+    return (today - date.fromisoformat(told["race_date"])).days
+
+
+def told_race_run(told: dict | None, today: date | None) -> dict | None:
+    """The race they told us about as a run the finish prediction can use ({"minutes", "distance_km", "told": True}):
+    with its distance and time, and under 12 weeks old (no date: they said they do it, so it counts as now)."""
+    if not told or not told.get("race_km") or not told.get("race_minutes"):
+        return None
+    age = _race_age(told, today)
+    if age is not None and age > RACE_QUALIFIES_DAYS:
+        return None
+    return {"minutes": float(told["race_minutes"]), "distance_km": float(told["race_km"]), "told": True}
+
+
+def told_level(told: dict | None, today: date | None = None) -> str | None:
+    """Their level from what they told us: some, or regular from about 15 mi a week (ours); a race under 12 weeks
+    old is at least some. None without either."""
+    if not told:
+        return None
+    race = "some" if told.get("race_km") and (_race_age(told, today) or 0) <= RACE_QUALIFIES_DAYS else None
+    if not (told.get("weekly_km") or told.get("longest_km")):
+        return race
     weekly = told.get("weekly_km") or (told.get("longest_km") or 0) * 2.5
     return "regular" if weekly >= 24 else "some"
+
+
+def race_not_base_line(told: dict | None, today: date | None) -> str | None:
+    """"You finished a half 5 weeks ago, so the distance isn't new. Your long run restarts from what you've done this
+    month." for a race they told us about that's over 30 days old; else None."""
+    age = _race_age(told or {}, today)
+    if age is None or age <= RACE_BASE_DAYS or not told.get("race_km"):
+        return None
+    km = float(told["race_km"])
+    race = "a marathon" if km >= 42 else "a half" if km >= 21 else f"a {km:g}K"
+    weeks = round(age / 7)
+    ago = f"{weeks} weeks ago" if weeks < 9 else f"{round(age / 30)} months ago" if age < 365 else "over a year ago"
+    return (f"You finished {race} {ago}, so the distance isn't new. Your long run restarts from what you've done this "
+            f"month.")
 
 
 def save_told(user, told: dict, text: str, now: datetime) -> dict:
@@ -230,9 +315,12 @@ def code_text(f: dict) -> str:
                      f"longest {_num(d['longest_mi'])} mi.")
     race = f.get("race")
     kept = (race or {}).get("kept")
+    if f.get("race_not_base"):
+        lines.append(f["race_not_base"])
     if race and race.get("fits") is False:
         lines.append(f"{race['date']} is {_pl(race['weeks_left'], 'week')} away, and building up safely from where "
-                     f"you are takes {race['weeks_needed']}. The earliest date that fits is {race['earliest']}.")
+                     f"you are takes {race['weeks_needed']}{breakdown(race)}. The earliest date that fits is "
+                     f"{race['earliest']}.")
     elif p and f.get("mix"):
         lines.append(f["mix"]["why"])
     elif p:
@@ -251,14 +339,18 @@ def code_text(f: dict) -> str:
         elif usual:
             lines.append(f"Your week: {usual}" + (f", about {_num(p['miles'])} mi" if p["runs"] else "") + ".")
     if kept:
+        took = f" ({race['longest_time']} at your pace)" if race.get("longest_time") else ""
         lines.append(f"Keeping {race['date']}, the long run builds first and gets to about "
-                     f"{_num(kept['long_mi'] or 0)} mi by race week, with short, easy midweek runs.")
+                     f"{_num(kept['long_mi'] or 0)} mi{took} by race week, with short, easy midweek runs.")
         if kept.get("conditioning"):
             lines.append("On top of the running, easy bike, elliptical and mobility sessions are there on days that "
                          "allow them, off your feet.")
     elif race and race.get("fits"):
         lines.append(f"Race day is {race['date']}, {race.get('time') or _pl(race['weeks_left'], 'week')} out, so "
                      f"the date works.")
+        if race.get("longest_mi") and race.get("longest_time"):
+            lines.append(f"Your longest run gets to about {_num(race['longest_mi'])} mi, {race['longest_time']} at "
+                         f"your pace.")
     if race and race.get("target"):
         if race.get("predicted") and race.get("within"):
             lines.append(f"Your recent runs point to about {race['predicted']}, so {race['target']} is within reach.")
@@ -276,6 +368,27 @@ def code_text(f: dict) -> str:
     if p.get("first_day") and not (race and race.get("fits") is False):
         lines.append(f"Your first session is {p['first_day']}.")
     return " ".join(lines)
+
+
+def breakdown(race: dict) -> str:
+    """": 7 build-up weeks from about 5 mi a week, then the 12-week program" (onboarding v4, 1.8): what the weeks
+    needed are made of, from feasibility.assess. "" when the plan is the program alone."""
+    b, r, pw = race.get("build_weeks") or 0, race.get("recovery_weeks") or 0, race.get("program_weeks")
+    if not (b or r) or not pw:
+        return ""
+    parts = [f"{_pl(r, 'easy recovery week')} after your race"] if r else []
+    if b:
+        start = f"about {_num(race['from_mi'])} mi a week" if race.get("from_mi") else "where you are"
+        parts.append(f"{_pl(b, 'build-up week')} from {start}")
+    return ": " + ", ".join(parts) + f", then the {pw}-week program"
+
+
+def run_time(minutes: float | None) -> str | None:
+    """"about 2 h 40" (or "about 50 min") for a run's length in time."""
+    if not minutes:
+        return None
+    h, m = divmod(int(round(minutes / 5) * 5), 60)
+    return f"about {h} h {m:02d}" if h else f"about {m} min"
 
 
 # --- the model's words ---------------------------------------------------------------------------------------------

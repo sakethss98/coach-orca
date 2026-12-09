@@ -1,6 +1,7 @@
-"""The questionnaire, and the Profile the engine reads (programs/profile.py), built from their answers and their
-data. The core questions fit any goal; a template's `asks_user` adds the rest. Their data answers a question when
-it can (a recent long session, their pace, how often they train), and data beats an earlier answer.
+"""The Profile the engine reads (programs/profile.py), built from their answers and their data. The questions are
+onboarding's (config/onboarding.yaml, onboarding v4: one front door; the old two-at-a-time questionnaire is gone).
+Their data answers what it can (a recent long session, their pace, how often they train), and data beats an earlier
+answer.
 
 Answers are stored in goal_answers as {key: {"value", "source": "user" | "data"}}.
 """
@@ -11,27 +12,10 @@ from programs.schema import Template
 from modules.goals import paces, signals
 
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-# The goal-agnostic core, in the order they're asked (two at a time). event_date only for a dated template.
-CORE = ["event_date", "days_per_week", "minutes_per_session", "longest_session_min", "level", "limits",
-        "equipment"]
-QUESTIONS = {
-    "event_date": "What's the date of it?",
-    "days_per_week": "How many days a week can you train?",
-    "minutes_per_session": "How long can a usual session be, in minutes?",
-    "longest_session_min": "And on your longest day, how many minutes can you go?",
-    "level": "How much do you train now: new to it, some, or regularly?",
-    "limits": "Any injuries or limits I should plan around?",
-    "equipment": "Any equipment: none, some at home, or a gym?",
-    "long_session_day": "Which day suits your long session?",
-    "target_time": "Do you have a target time? (No is fine.)",
-    "easy_pace": "What's your usual easy pace per mile (like 10:30)?",
-}
-ASKED_AT_A_TIME = 2
 # ours (2026-12-03): what a new runner with nothing recorded is assumed to manage, so the plan builds up to week 1
 # from there (about 1 mile at a time, 3 a week) instead of starting at a 4-mile long run.
 NEW_RUNNER = {"longest_30d": 1.6, "weekly": [4.8]}
 PACE_WEEKS = 6
-NO_TARGET = "none"
 
 
 def from_data(t: Template, signals_by_day: dict, start: date) -> dict:
@@ -48,20 +32,6 @@ def from_data(t: Template, signals_by_day: dict, start: date) -> dict:
     if pace:
         out["easy_pace"] = round(pace, 2)
     return out
-
-
-def needed(t: Template) -> list[str]:
-    keys = [k for k in CORE if k != "event_date" or (t.event and t.event.dated)]
-    return keys + [k for k in t.asks_user if k not in keys]
-
-
-def open_keys(t: Template, answers: dict) -> list[str]:
-    """What is still to ask, in order. easy_pace only when nothing else gives a pace."""
-    return [k for k in needed(t) if k not in answers]
-
-
-def questions(keys: list[str]) -> list[str]:
-    return [QUESTIONS[k] for k in keys[:ASKED_AT_A_TIME]]
 
 
 def parse_pace(text: str) -> float | None:
