@@ -1467,7 +1467,7 @@ def latest_chat_session(user_id: int) -> dict | None:
     with connect() as conn:
         row = conn.execute("SELECT * FROM chat_sessions WHERE user_id = ? ORDER BY id DESC LIMIT 1",
                            (user_id,)).fetchone()
-    return dict(row) if row else None
+    return dict(row) if row and _in_context(user_id, row["started_at"]) else None
 
 
 def add_chat_session(user_id: int, started_at: datetime, thread_id: str) -> dict:
@@ -1557,8 +1557,31 @@ def profile_answers(user_id: int) -> dict:
 
 
 def clear_profile(user_id: int) -> None:
+    """Their onboarding answers (a fresh reset's chat cut stays: CONTEXT_FROM)."""
     with connect() as conn:
-        conn.execute("DELETE FROM profile WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM profile WHERE user_id = ? AND key != ?", (user_id, CONTEXT_FROM))
+
+
+# A fresh reset (scripts/reset_onboarding.py --fresh) starts the chat context over: every message stays in the table,
+# but nothing from before this moment is read as context (the session it would continue, the earlier sessions, the
+# coach's last question, a quoted message, what an earlier message saved).
+CONTEXT_FROM = "_context_from"
+
+
+def start_context_at(user_id: int, at: datetime) -> None:
+    set_profile(user_id, CONTEXT_FROM, at.isoformat(), "code", at)
+
+
+def context_from(user_id: int) -> datetime | None:
+    with connect() as conn:
+        row = conn.execute("SELECT value_json FROM profile WHERE user_id = ? AND key = ?",
+                           (user_id, CONTEXT_FROM)).fetchone()
+    return datetime.fromisoformat(json.loads(row["value_json"])) if row else None
+
+
+def _in_context(user_id: int, at: str) -> bool:
+    cut = context_from(user_id)
+    return cut is None or datetime.fromisoformat(at) >= cut.replace(microsecond=0)
 
 
 def delete_profile_keys(user_id: int, keys) -> None:
@@ -1834,12 +1857,13 @@ def saved_from(user_id: int, message_id: int) -> bool:
 def change_sets_since(user_id: int, since: datetime) -> list[dict]:
     """Change sets made at `since` or later, newest first, each with its items
     ({"table", "row_id", "before", "after"}, in the order saved) and its message's text."""
+    cut = context_from(user_id)
     with connect() as conn:
         sets = conn.execute("SELECT s.*, m.text AS message_text, m.chat_session_id FROM change_sets s LEFT JOIN messages m "
                             "ON m.id = s.message_id WHERE s.user_id = ? ORDER BY s.id DESC", (user_id,)).fetchall()
         found = []
         for s in sets:
-            if datetime.fromisoformat(s["created_at"]) < since:
+            if datetime.fromisoformat(s["created_at"]) < since or (cut and datetime.fromisoformat(s["created_at"]) < cut):
                 continue
             items = conn.execute("SELECT * FROM change_items WHERE set_id = ? ORDER BY id", (s["id"],)).fetchall()
             found.append({**dict(s), "items": [
@@ -1900,13 +1924,15 @@ def previous_session_last_message(user_id: int, chat_session_id: int) -> dict | 
             "SELECT * FROM messages WHERE user_id = ? AND chat_session_id = (SELECT MAX(id) FROM chat_sessions "
             "WHERE user_id = ? AND id < ?) ORDER BY ts DESC, id DESC LIMIT 1",
             (user_id, user_id, chat_session_id)).fetchone()
-    return dict(row) if row else None
+    return dict(row) if row and _in_context(user_id, row["ts"]) else None
 
 
 def messages_since(user_id: int, since: datetime, before_session: int | None = None, scan: int = 500) -> list[dict]:
     """Their messages (both ways) from `since` on, oldest first; only chat sessions before `before_session` when
     given (the current one is the agent's own thread). One person's rows only. Times are compared as times (rows
-    may carry different UTC offsets), over their newest `scan` rows."""
+    may carry different UTC offsets), over their newest `scan` rows. Nothing from before a fresh reset."""
+    cut = context_from(user_id)
+    since = max(since, cut) if cut else since
     with connect() as conn:
         rows = conn.execute("SELECT * FROM messages WHERE user_id = ? AND (? IS NULL OR chat_session_id < ?) "
                             "ORDER BY id DESC LIMIT ?", (user_id, before_session, before_session, scan)).fetchall()
@@ -1927,7 +1953,7 @@ def message_by_platform_id(user_id: int, platform_id: str) -> dict | None:
     with connect() as conn:
         row = conn.execute("SELECT * FROM messages WHERE user_id = ? AND platform_id = ? ORDER BY id DESC LIMIT 1",
                            (user_id, str(platform_id))).fetchone()
-    return dict(row) if row else None
+    return dict(row) if row and _in_context(user_id, row["ts"]) else None
 
 
 def messages_around(user_id: int, message_id: int) -> list[dict]:
@@ -1938,7 +1964,7 @@ def messages_around(user_id: int, message_id: int) -> list[dict]:
         it = conn.execute("SELECT * FROM messages WHERE user_id = ? AND id = ?", (user_id, message_id)).fetchone()
         after = conn.execute("SELECT * FROM messages WHERE user_id = ? AND id > ? ORDER BY id LIMIT 1",
                              (user_id, message_id)).fetchone()
-    return [dict(r) for r in (before, it, after) if r]
+    return [dict(r) for r in (before, it, after) if r and _in_context(user_id, r["ts"])]
 
 
 def session_messages(chat_session_id: int, limit: int | None = None) -> list[dict]:

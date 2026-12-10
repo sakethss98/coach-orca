@@ -308,9 +308,13 @@ def best_plan(t: Template, p, start: date, event: date | None, strength: dict, m
     first = None                        # the preferred level's outcome: what's missing when no level fits
     for variant in [preferred] + [v for v in t.variants if v != preferred]:
         a = feasibility.assess(t, variant, p.history, start, event, p.anchor_weekday, recovery)
-        plan = None if not a["feasible"] else generate(
-            t, variant, p, start, event, a["entry_week"], a["extra_weeks"], strength, max_days=max_days,
-            build_up=a.get("build_up") or (), recovery=a.get("recovery") or ())
+        try:
+            plan = None if not a["feasible"] else generate(
+                t, variant, p, start, event, a["entry_week"], a["extra_weeks"], strength, max_days=max_days,
+                build_up=a.get("build_up") or (), recovery=a.get("recovery") or ())
+        except library.NotApproved as e:        # a template built from their answers that breaks a check is no plan
+            log.warning("a built template didn't pass the checks (%s)", str(e)[:120])      # (the caller's ladder goes on)
+            plan = {"errors": [str(e)]}
         if plan and not plan["errors"]:
             return {"variant": variant, "a": a, "plan": plan, "first": first or a}
         if first is None:

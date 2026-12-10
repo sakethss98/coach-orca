@@ -98,6 +98,9 @@ def quoted_lines(user_id: int, quoted: Quoted | None, now: datetime) -> list[str
         return []
     found = db.message_by_platform_id(user_id, quoted.platform_id) if quoted.platform_id else None
     sent = quoted.sent_at or (datetime.fromisoformat(found["ts"]) if found else None)
+    cut = db.context_from(user_id)
+    if cut and (sent is None or sent < cut):               # from before a fresh reset: not context any more
+        return []
     when = f" from {_when(sent, now)}" if sent else ""
     lines = [f"They're replying to your message{when}: {quoted.text[:600]!r}. Their message is about that one."]
     old = sent is not None and now - sent > timedelta(hours=settings()["context_hours"])

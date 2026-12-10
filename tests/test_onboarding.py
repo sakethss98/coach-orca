@@ -127,8 +127,8 @@ def test_race_buttons_all_the_way_through_then_the_plan_and_settings(coach, runs
     assert len(asked) == len(set(asked))                                     # every step once, none twice
     assert asked == ["persona", "event_date", "days_per_week", "minutes_per_session", "long_session_day", "limits"]
     assert labels(plan)[:2] == [onboarding.LOOKS_RIGHT_AGREE, onboarding.CHANGE]
-    assert plan.text.startswith(onboarding.settings()["consent_text"].strip())   # the storage text above the plan
-    review = plan.text.split("\n\n")[1]                                       # then the coach's review
+    assert plan.text.endswith(onboarding.settings()["consent_text"].strip())   # the storage text right above the button
+    review = plan.text.split("\n\n")[0]                                       # the coach's review first
     assert review.startswith("Your last 4 weeks: ") and "so the date works." in review
     assert onboarding.DEFAULTS_LINE in plan.text and "Race day is " in plan.text
     done = coach.handle_text(person, onboarding.LOOKS_RIGHT_AGREE, at(10))

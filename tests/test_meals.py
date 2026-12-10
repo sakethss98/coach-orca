@@ -34,7 +34,63 @@ def test_fallback_meals_rotate_by_day_and_skip_recent_dishes():
                                                                                     day + timedelta(days=1))
     assert dish_key(first) != dish_key(nxt)
     assert dish_key(fallback_meal({"protein_g": 80}, "vegetarian", day, avoid=[first])) != dish_key(first)
-    assert fallback_meal({"protein_g": 5}, "vegan-not-in-the-file", day)          # unknown diet: vegetarian list
+
+
+def test_no_diet_told_or_no_list_for_it_names_no_dish():
+    """Their diet is asked, never assumed (2026-12-09): protein only, never another diet's dish."""
+    day = date(2026, 10, 7)
+    for diet in (None, "vegan", "no pork"):
+        assert fallback_meal({"protein_g": 80}, diet, day, (), 31) == "A meal with about 30 g protein"
+    assert fallback_meal(None, None, day) == "A meal with some protein in it"
+
+
+def test_eats_everything_gets_mixed_dishes_in_us_units_never_paneer_or_katori():
+    import re
+    import yaml
+    from modules.nutrition.targets import MEALS_PATH
+    dishes = [d for level in yaml.safe_load(MEALS_PATH.read_text())["none"].values() for d in level]
+    picked = {fallback_meal({"protein_g": g}, "none", date(2026, 10, 7) + timedelta(days=n))
+              for g in (5, 25, 80) for n in range(8)}
+    assert picked == set(dishes)                                   # every one is reachable
+    assert not re.search(r"paneer|katori|chapati|\bcurd\b|dal\b|\d ?g\b", " ".join(dishes), re.I)
+    assert len({dish_key(d) for d in dishes}) == len(dishes)
+
+
+@needs_fixtures
+def test_the_diet_they_told_us_and_where_it_comes_from(temp_db):
+    from core import memory, onboarding, users
+    from modules.nutrition import diet
+    new = users.get(db.add_user("994", "New"))
+    now = fixtures_now(time(9))
+    assert diet.told(new) is None and diet.told(users.default()) == "vegetarian"        # goals.yaml
+    onboarding.save(new, "diet", "none", now)
+    assert diet.told(new) == "none"
+    memory.remember(new, "Vegetarian, eats eggs", "diet")                          # said later in chat: it wins
+    assert diet.told(new) == "vegetarian"
+    other = users.get(db.add_user("995", "Changes"))
+    onboarding.save(other, "diet", "vegetarian", now)
+    onboarding.save(other, "diet", "none", now)                                    # "I eat everything now"
+    assert diet.told(other) == "none" and not memory.facts(other)
+    for words in ("No limits", "I eat everything", "everything", "anything"):
+        assert onboarding.parse(onboarding.step_of("diet"), words, now.date()) == "none", words
+    assert onboarding.parse(onboarding.step_of("diet"), "I eat everything but pork", now.date()) != "none"
+
+
+@needs_fixtures
+def test_the_fallback_after_repeats_names_no_dish_until_they_tell_their_diet(temp_db, fake_llm):
+    from core import onboarding, users
+    new = users.get(db.add_user("996", "New"))
+    now = fixtures_now(time(19, 0))
+    db.add_meal_suggestions(new.id, now.date() - timedelta(days=1), ["Dal palak"])
+    fake_llm.meal_queue = [ideas("Dal palak bowl"), ideas("Dal palak again")]
+    result = meals.suggest(new, now.date(), now, True, "dinner")
+    assert result["text"].startswith("For dinner: a meal with ") and result["options"] == []
+    assert len(db.meal_suggestions_since(new.id, now.date() - timedelta(days=5))) == 1      # nothing saved as a dish
+    onboarding.save(new, "diet", "none", now)
+    fake_llm.meal_queue = [ideas("Dal palak bowl"), ideas("Dal palak again")]
+    [option] = meals.suggest(users.get(new.id), now.date(), now, True, "dinner")["options"]
+    assert "paneer" not in option["dish"].lower() and "katori" not in option["dish"]
+    assert "they eat everything" in fake_llm.calls[-1][1]
 
 
 @needs_fixtures

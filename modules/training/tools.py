@@ -102,7 +102,19 @@ def _plan_reply(state: dict, t=None) -> tuple[str, dict]:
     if offer:
         text += f"\n{offer}"
         summary += " With an offer to add it to tomorrow's plan: their yes or no comes next."
+    asked = _ask_diet(state, t) if t and not offer and not final.get("follow_up") else None
+    if asked:                             # one question a message: not under an offer or a rest day's own question
+        return (summary + " With the question which foods they don't eat: their answer comes next.",
+                {"verbatim": f"{text}\n\n{asked.text}", "buttons": [[b.label, b.data, b.row] for b in asked.buttons]})
     return summary, {"verbatim": text}
+
+
+def _ask_diet(state: dict, t):
+    """Their diet isn't known, so the plan names no dish: the diet question, once (code; the dish follows the
+    answer), or None."""
+    from core import later
+    return later.food_moment(t.user, t.day, t.now, {"after_workout": {
+        "remaining": state["context"]["remaining"], "protein_g": state["context"]["meal_protein_g"]}})
 
 
 # --- "Add it to tomorrow's plan?" [Add] [Not now]: the session that didn't fit before bed ------------------------

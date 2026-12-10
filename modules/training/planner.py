@@ -31,7 +31,8 @@ from core.config import DAY_START_HOUR
 from core.day import day_of
 from core.labels import blocks_phrase
 from core.llm import load_prompt, structured_call
-from modules.nutrition.targets import fallback_before, fallback_meal
+from modules.nutrition import diet as diets
+from modules.nutrition.targets import fallback_before, fallback_meal, meal_budget
 from modules.training.baseline import compute_baseline, effective_band
 from modules.training.blocks import BLOCK_KEYS, blocks_of, pin_to_request, requested_blocks, types_of, with_blocks
 from modules.training.messages import format_consult
@@ -149,6 +150,9 @@ def gather_today(state: CoachState) -> dict:
     band = effective_band(state["baseline"]["band"], state["checkin"], state["goals"]["checkin"])
     now = datetime.fromisoformat(state["now"])
     context = day_context(user, day, now, state["oura"], state["schedule"], band["band"], state["goals"])
+    context["diet"] = diets.told(user)          # None = they haven't told us: no dish is named (asked, never assumed)
+    meal = meal_budget(context["targets"]["targets"], context["remaining"], now)
+    context["meal_protein_g"] = meal["protein_g"] if meal else None       # one meal's share (code math)
     return {"band": band, "context": context}
 
 
@@ -244,10 +248,11 @@ def plan(state: CoachState) -> dict:
 
 
 def _meal(state: CoachState) -> str:
-    """A code-picked meal for the diet and what's left today, not one of the recent ideas."""
+    """A code-picked meal for the diet they told us and what's left today, not one of the recent ideas; no diet told:
+    protein only, no dish (modules/nutrition/diet.py; training/tools.py asks)."""
     c = state["context"]
-    return fallback_meal(c["remaining"], state["goals"]["nutrition"]["diet"], date.fromisoformat(state["day"]),
-                         c["recent_meal_ideas"])
+    return fallback_meal(c["remaining"], c["diet"], date.fromisoformat(state["day"]),
+                         c["recent_meal_ideas"], c["meal_protein_g"])
 
 
 def suggested_plan(state: CoachState) -> dict:
@@ -306,7 +311,10 @@ def finalize(final: dict, llm_plan: dict, overrides: list[dict], state: CoachSta
         final["why"] = f"You {verb} {blocks_phrase(state['request'])}."
     type_changed = types != types_of(llm_plan) or coach_ignored_request
     final["food_source"] = "code" if type_changed or state.get("plan_source") == "code" else "coach"
-    if type_changed:
+    no_diet = c["diet"] is None                 # not told: no dish is named, the coach's own neither
+    if no_diet:
+        final["food_source"] = "no_diet"
+    if type_changed or no_diet:
         final["food_before"] = fallback_before(final["workout_type"])
         final["food_after"] = _meal(state)
     if final["workout_type"] == "rest":

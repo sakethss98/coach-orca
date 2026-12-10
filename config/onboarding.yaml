@@ -24,7 +24,8 @@
 
 heads_up: "Quick setup, about 2 minutes. Tap an option, or just type your answer in your own words anytime."
 after_intro: "Three quick ones so I message you at the right time."
-# Consent is on the plan message (2026-12-08): this text above the plan, and one button [Looks right, I agree].
+# Consent is on the plan message (2026-12-08): this text right above the button [Looks right, I agree], after the plan
+# and the 3-day view.
 consent_text: >-
   Before you start: I store your answers (including your ZIP code), what you log, our chats and the data you connect
   (read only). Chats may be reviewed to improve the coach, voice notes go to a speech-to-text provider, and /delete
@@ -86,7 +87,10 @@ steps:
 
   - key: recent_race                # experienced runners: easy recovery weeks first (about a week per 10 km raced)
     scope: goal
-    when: {days_per_week: {min: 5}, no_runs: [false]}   # no runs recorded: a race they did can still be typed
+    # 5+ days with runs recorded; or no runs recorded and a longest run of 10+ mi (2026-12-09: `long_runs_lately`, set
+    # by onboarding._save_running). With no runs recorded its day isn't asked (at most 9 answers before the plan): it
+    # counts as last weekend, the most recovery, and a line says so and how to correct it.
+    when_any: [{days_per_week: {min: 5}, no_runs: [false]}, {long_runs_lately: [true]}]
     follow_up: true
     ask: "Did you race in the last 3 weeks?"
     kind: choice

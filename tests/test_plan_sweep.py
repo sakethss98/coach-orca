@@ -161,3 +161,38 @@ def test_no_runs_lately_means_a_new_runner_start():
     assert profiles.new_runner_floor(T, {}) == {}                 # no device and their word that they run: as before
     kept = {"run": {"weekly": [5.0, 4.8, 5.2], "longest_30d": 5.2}}
     assert profiles.new_runner_floor(T, kept, new=True) == kept              # real runs stay as they are
+
+
+# --- what they tap when no runs are recorded (2026-12-09) --------------------------------------------------------
+# Every pair of the two running questions' buttons. "10–20 mi" a week with "10+ mi" gave a Hybrid plan with no runs at
+# all (the told long run took the whole week), and "20+ mi" with a short longest run passed no check.
+MILE = 1.609344
+TAPPED = list(itertools.product([("fit", "consistent"), ("fit", "faster"), ("fit", "longer"), ("fit", "stronger"),
+                                 ("both", "consistent"), ("new", None)],
+                                [3, 5, 10, 20], [2, 3, 6, 10], [3, 4, 5, 6], [30, 45, 60]))
+
+
+def test_there_are_1152_tapped_profiles():
+    assert len(TAPPED) == 1152
+
+
+@pytest.mark.parametrize("persona, weekly_mi, long_mi, days, minutes", TAPPED)
+def test_every_pair_of_running_buttons_gives_a_plan_with_runs_every_week(persona, weekly_mi, long_mi, days, minutes):
+    from modules.goals import steady
+    kind, focus = persona
+    week, longest = weekly_mi * MILE, long_mi * MILE
+    history = {"run": {"weekly": [week] * 3, "longest_30d": longest}}
+    lifts = 2 if kind == "both" or focus == "stronger" else 0
+    a = {"persona": kind, "run_days": days, "weekly_km": week, "focus": focus, "long_cap_km": 16.0, "lift_days": lifts,
+         "days_per_week": min(6, days + lifts), "told_weekly_km": week, "told_long_km": longest}
+    p = Profile(days_per_week=min(6, days + lifts), anchor_weekday=6, minutes_per_session=minutes, easy_pace=6.5,
+                race_pace=6.0, history=history)
+    best = best_plan(steady.template(a, history), p, START, None, steady.lifts_wanted(a), {})
+    assert best["plan"] is not None and best["plan"]["errors"] == [], best["first"]
+    by_week = {}
+    for d in best["plan"]["days"]:
+        by_week.setdefault(d["week"], []).extend(x for x in d["sessions"] if x["discipline"] == "run")
+    assert all(by_week.values()), {w: len(x) for w, x in by_week.items()}
+    for runs in by_week.values():
+        total, top = sum(x["amount"] for x in runs), max(x["amount"] for x in runs)
+        assert top <= longest * 1.25 ** len(by_week) + 0.1 and (len(runs) == 1 or top < total)

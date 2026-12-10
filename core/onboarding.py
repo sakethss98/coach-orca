@@ -47,7 +47,7 @@ START_TODAY, START_TOMORROW = "Start today", "Start tomorrow"
 START_ASK = "When do you want to start?"
 FIRST_PLAN = "Your first plan comes tomorrow at {time}."
 LOOKS_RIGHT, CHANGE = "Looks right", "Change something"
-LOOKS_RIGHT_AGREE = "Looks right, I agree"     # consent is on the plan message (2026-12-08)
+LOOKS_RIGHT_AGREE = "Looks right, I agree"     # consent is on the plan message, right above this button
 APPLE_NOW, APPLE_LATER = "Now", "Later"
 
 
@@ -416,6 +416,8 @@ FOOD = re.compile(r"\b(vegetarian|vegan|pescatarian|eat|eats|food|diet|meat|pork
                   r"allerg\w*|keto|halal|kosher|paleo|egg|eggs)\b", re.I)
 BODY = re.compile(r"\b(knee|ankle|back|hip|shoulder|achilles|shin|foot|feet|plantar|hamstring|calf|neck|wrist|elbow|"
                   r"injur\w*|pain|surgery|sprain\w*|tendon\w*|asthma|heart|pregnan\w*|it band)\b", re.I)
+EATS_ALL = re.compile(r"\s*(no limits?|(i('ll| will)? ?(can )?eat )?(everything|anything|it all|all foods?))\W*", re.I)
+DIET_FACTS = {"vegetarian": "Vegetarian", "vegan": "Vegan", "pescatarian": "Pescatarian"}   # as saved facts
 DIET_WORDS = {"vegan": "vegan", "vegetarian": "vegetarian", "pescatarian": "pescatarian"}
 
 
@@ -506,7 +508,7 @@ def parse(step: dict, text: str, today: date):
         found = None if elsewhere else _notes(text)
         value = found["limits"] if found else None
     elif kind == "diet":
-        found = None if elsewhere else _notes(text)
+        found = None if elsewhere else dict(NONE_NOTES) if EATS_ALL.fullmatch(text) else _notes(text)
         value = found["diet"] if found else None
     elif kind == "past_date":
         value = _past(text, today)
@@ -861,7 +863,7 @@ def apply(user, key: str, value) -> None:
             db.set_profile(user.id, "workdays", days, "code")
     elif key == "diet":                         # food targets, meal ideas and fallbacks read it (none = none assumed)
         users.update_rules(user, {"nutrition": {"diet": None if value in (None, "none") else value}})
-        _remember_notes(user, {"diet": value})
+        _remember_notes(user, {"diet": value}, answered=True)
     elif key == "places":
         equipment = "gym" if "gym" in value else "home" if "home" in value else "none"
         surface = "both" if {"outdoors", "treadmill"} <= set(value) else "treadmill" if "treadmill" in value \
@@ -940,6 +942,10 @@ def save(user, key: str, value, now: datetime, source: str = "user") -> None:
         if told:
             value = told
     db.set_profile(user.id, key, value, source, now)
+    if key == "recent_race" and value not in (None, "none"):
+        a = db.profile_answers(user.id)
+        if a.get(LONG_RUNS) and not a.get("recent_race_date"):     # its day isn't asked there (config): last weekend
+            db.set_profile(user.id, "recent_race_date", _past("weekend_1", now.date()), "default", now)
     apply(users.get(user.id), key, value)
     if key == "persona":                             # 1.7: no runs recorded -> how much they run is asked
         db.set_profile(user.id, "no_runs", not _runs_lately(user), "code", now)
@@ -948,6 +954,8 @@ def save(user, key: str, value, now: datetime, source: str = "user") -> None:
 RUNNING_KEYS = ("running_now", "longest_recent", "running_check")
 TOLD_LIMITS = "_told_limits"          # an injury named in their goal sentence, kept for the injuries question
 UNDER_A_MILE = "under_a_mile"         # their weekly miles over their run days is under a mile a run: asked once
+LONG_RUNS = "long_runs_lately"        # no runs recorded, longest run 10+ mi: the recent-race question is asked
+LONG_RUN_MI = 10                      # ours: the [10+ mi] button
 RACE_WHEN = "told_race_when"          # "When was that?" for a race they told us they did, with no date: asked once
 RACE_UNDATED = "told_race_undated"    # the flag that asks it (code)
 
@@ -973,13 +981,19 @@ def _save_race_when(user, value, now: datetime, source: str) -> None:
     elif value:
         told["race_date"] = value
         told.pop("race_recent", None)
-        a = db.profile_answers(user.id)
-        if told.get("race_km") and "recent_race" not in a and \
-                (now.date() - date.fromisoformat(value)).days <= RECENT_RACE_DAYS:
-            db.set_profile(user.id, "recent_race", told["race_km"], source, now)    # easy recovery weeks first,
-            db.set_profile(user.id, "recent_race_date", value, source, now)        # as "I ran a half 2 weeks ago"
+        if "recent_race" not in db.profile_answers(user.id):
+            _recent_race_from(user, told, now, source)
     db.set_profile(user.id, review.TOLD, told, "told", now)
     db.set_profile(user.id, RACE_UNDATED, False, "code", now)
+
+
+def _recent_race_from(user, told: dict, now: datetime, source: str) -> None:
+    """A race they told us about with its date, in the last 5 weeks, is the recent-race answer too: easy recovery
+    weeks first, counted from that date."""
+    when = told.get("race_date")
+    if told.get("race_km") and when and (now.date() - date.fromisoformat(when)).days <= RECENT_RACE_DAYS:
+        db.set_profile(user.id, "recent_race", told["race_km"], source, now)
+        db.set_profile(user.id, "recent_race_date", when, source, now)
 
 
 def _race_when_line(value, today: date) -> str:
@@ -1017,6 +1031,11 @@ def _save_running(user, key: str, value, now: datetime, source: str) -> None:
         if miles and days and miles / days < 1 and "running_check" not in a:
             db.set_profile(user.id, UNDER_A_MILE, True, "code", now)
     else:
+        long = miles >= LONG_RUN_MI
+        told_race = bool((a.get(review.TOLD) or {}).get("race_km"))        # they told us about a race already
+        db.set_profile(user.id, LONG_RUNS, long and not told_race, "code", now)
+        if long:                         # a 10-mile run this month: "under a mile a run?" makes no sense to ask
+            db.set_profile(user.id, UNDER_A_MILE, False, "code", now)
         review.save_told(user, {"longest_km": round(miles * 1.609344, 1) if miles else None},
                          f"longest run {miles:g} mi", now)
 
@@ -1036,7 +1055,7 @@ def start(user, now: datetime, intro: str = "", use_fixtures: bool = False) -> R
 # A new goal asks these again; every other answer (where they live, their days, devices…) and what they told us
 # about their running stay. Flags and code-set values that belong to the old goal go with them.
 GOAL_CLEARED = ("goal", "goal_text", "target_time", "race_option", "race_earliest", "_review_facts", "_shown",
-                "event_name", "no_runs", UNDER_A_MILE, "weekly_km", "long_cap_km", "mix", "body_needed", "_defaults",
+                "event_name", "no_runs", UNDER_A_MILE, LONG_RUNS, "weekly_km", "long_cap_km", "mix", "body_needed", "_defaults",
                 TOLD_LIMITS, "_confirm_none", "_picking", GOAL_ONLY, "_race_when_from_review", NUMBERED + "plan",
                 NUMBERED + "after")
 REPLACE_ASK = "You have a plan for \u201c{goal}\u201d. Replace it? Your current plan stops now."
@@ -1414,6 +1433,10 @@ def _handle(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply
         return ask(step, AGAIN, user, today)
     if step["key"] == RACE_WHEN:
         return _race_when_answered(user, value, found, now, use_fixtures)
+    if step["key"] == "recent_race" and value != "none" and answers.get(LONG_RUNS) and \
+            "recent_race_date" not in found:
+        return _saved_many(user, {step["key"]: value, **found}, now, use_fixtures, said=RACE_LAST_WEEKEND.format(
+            race={21.1: "half", 42.2: "marathon"}.get(value, f"{value:g}K" if isinstance(value, (int, float)) else "race")))
     return _saved_many(user, {step["key"]: value, **found}, now, use_fixtures, confirm=bool(found))
 
 
@@ -1440,15 +1463,20 @@ def _race_when_answered(user, value, found: dict, now: datetime, use_fixtures: b
     return ask(nxt, f"{line}\n\n", user, now.date()) if nxt else _stage_end(user, now, use_fixtures, line)
 
 
-def _saved_many(user, found: dict, now: datetime, use_fixtures: bool, confirm: bool = True) -> Reply:
-    """Save every answer read (each one sets what it sets), say so in one line, then the next question."""
+RACE_LAST_WEEKEND = ("I'll count that race as last weekend when I plan your recovery. If it was earlier, tell me, like "
+                     "\u201cI ran the {race} 2 weeks ago\u201d.")
+
+
+def _saved_many(user, found: dict, now: datetime, use_fixtures: bool, confirm: bool = True, said: str = "") -> Reply:
+    """Save every answer read (each one sets what it sets), say so in one line (`said`: code's own line instead), then
+    the next question."""
     for key, value in found.items():
         save(user, key, value, now)
     db.set_onboarding(user.id, state(user) if state(user) == AFTER else ASKING, now)
     if db.profile_answers(user.id).get("_defaults") and _stage(user) == "plan":
         _defaults(user, now)
     nxt = next_step(db.profile_answers(user.id), _stage(user))
-    said = f"{got_it(found)}\n\n" if confirm and got_it(found) else ""
+    said = f"{said}\n\n" if said else f"{got_it(found)}\n\n" if confirm and got_it(found) else ""
     return ask(nxt, said, user, now.date()) if nxt else _stage_end(user, now, use_fixtures, said.strip())
 
 
@@ -1534,8 +1562,9 @@ def review_buttons(user) -> tuple[Button, ...]:
 
 
 def _with_consent(user, text: str) -> str:
-    """The storage text above the plan, until they've agreed (config `consent_text`)."""
-    return text if consented(user) else f"{settings()['consent_text'].strip()}\n\n{text}"
+    """The plan, then the storage text right above [Looks right, I agree], until they've agreed (config
+    `consent_text`)."""
+    return text if consented(user) else f"{text}\n\n{settings()['consent_text'].strip()}"
 CHANGE_ASK = 'What should I change? Say it like "long run Sunday", "bedtime 10:30" or "4 days a week".'
 DONE_TEXT = "You're set. I'll send your plan for the day each morning, and you can message me any time."
 DEFAULTS_LINE = "I'll add caffeine timing tips; tell me anytime if you'd rather not have them."
@@ -1553,12 +1582,15 @@ def _set_defaults_not_asked(user, now: datetime) -> None:
         apply(users.get(user.id), key, value)
 
 
-def _remember_notes(user, a: dict) -> None:
+def _remember_notes(user, a: dict, answered: bool = False) -> None:
     """Diet and limits become saved facts (once: a second onboarding doesn't repeat them)."""
     from core import memory
+    if answered and a.get("diet"):             # a new answer replaces the diet fact an earlier one saved
+        memory.forget(user, [f["id"] for f in memory.facts(user) if f["kind"] == "diet" and f["text"] in
+                             DIET_FACTS.values() and f["text"] != DIET_FACTS.get(a["diet"])])
     have = {f["text"] for f in memory.facts(user)}
     if a.get("diet") not in (None, "none"):
-        diet = {"vegetarian": "Vegetarian", "vegan": "Vegan", "pescatarian": "Pescatarian"}.get(a["diet"], a["diet"])
+        diet = DIET_FACTS.get(a["diet"], a["diet"])
         if diet not in have:
             memory.remember(user, diet, "diet")
     if a.get("limits") not in (None, "none"):
@@ -1573,6 +1605,16 @@ def plan_message(user, now: datetime, use_fixtures: bool = False, said: str = ""
     reply = _plan_message(user, now, use_fixtures, said, changed, told_ack)
     db.set_profile(user.id, SHOWN, reply.text, "code", now)
     return reply
+
+
+def _shorter_long_run(data: dict, plan: dict) -> list[str]:
+    """Their told long run is most of their week, so the plan's starts shorter (steady.LONG_SHARE_MAX): said."""
+    told, first = (data.get("told") or {}).get("longest_mi"), plan.get("first_long_mi")
+    if not told or not first or told - first < 1:
+        return []
+    from core.onboarding_review import _num
+    return [f"Your long run starts at about {_num(first)} mi instead of {_num(told)}, so a "
+            f"{_num(plan['first_week_mi'])}-mi week still has its other runs."]
 
 
 def _plan_message(user, now: datetime, use_fixtures: bool = False, said: str = "", changed="",
@@ -1619,7 +1661,8 @@ def _plan_message(user, now: datetime, use_fixtures: bool = False, said: str = "
     if builder in ("race", "steady") and not isinstance(built, str):
         goal, t, days, p, _ = built
         rf["plan"] = review.plan_facts(t, days, p)
-        rf["gentler"] = gentler + _fewer_than_asked(a, rf["plan"])
+        rf["gentler"] = gentler + _fewer_than_asked(a, rf["plan"]) + \
+            (_shorter_long_run(data, rf["plan"]) if builder == "steady" else [])
         m = _service().answers(goal).get("mix")
         if m:                    # a goal in their own words: why this mix (its reason, or a starting mix)
             from modules.goals import mix as mixes
@@ -2043,6 +2086,7 @@ def _build_steady(user, a: dict, day: date, now: datetime, use_fixtures: bool):
             db.set_goal_answer(goal["id"], key, a[key], "user")
     db.set_goal_answer(goal["id"], "persona", p, "user")
     _save_range(goal["id"], p, a)
+    _save_recent_race(goal["id"], a)
     lifts = int(a.get("lift_days") or 0) if p == "strength" else int(a.get("lift_days") or 2) if p == "both" else \
         (2 if a.get("focus") == "stronger" else 0)
     from modules.nutrition import deficit
@@ -2090,6 +2134,7 @@ def _steady_facts(user, a: dict, built, day: date, now: datetime, use_fixtures: 
     runs = [x for x in sessions if x["discipline"] == "run"]
     lifts = [x for x in sessions if x["discipline"] == "strength"]
     build = len({d["week"] for d in days if d["phase"] == "build_up"})
+    recovery = len({d["week"] for d in days if d["phase"] == "recovery"})
     longs = [x for d in days for x in d["sessions"] if t.session_type(x["discipline"], x["type"]).long]
     m = _service().answers(goal).get("mix")
     mix_facts = None
@@ -2099,7 +2144,7 @@ def _steady_facts(user, a: dict, built, day: date, now: datetime, use_fixtures: 
                      "supports": mixes.supports(m), "words": m.get("words") if m.get("drafted") else None}
     return {"kind": "steady", "persona": persona(a), "shaped": _shaped(a), "runs": len(runs), "mix": mix_facts,
             "miles": units.distance(sum(x.get("amount") or 0 for x in runs)), "lifts": len(lifts),
-            "focus": a.get("focus"), "build_weeks": build,
+            "focus": a.get("focus"), "build_weeks": build, "recovery": recovery,
             "long_cap": goal_messages.amount(t, {"discipline": "run", "amount": a.get("long_cap_km")})
             if a.get("long_cap_km") else None,
             "capped_at": p.minutes_per_session if any(x.get("capped_from") for d in days for x in d["sessions"])
@@ -2150,6 +2195,13 @@ def _missing(why: str, user=None, day=None, now=None, use_fixtures=False) -> tup
 GOAL_ANSWERS = ("days_per_week", "minutes_per_session", "longest_session_min", "equipment", "long_session_day")
 
 
+def _save_recent_race(goal_id: int, a: dict) -> None:
+    """A race they ran lately, on the goal: the plan starts with easy recovery weeks (service.recovery_for)."""
+    if a.get("recent_race") not in (None, "none") and a.get("recent_race_date"):
+        db.set_goal_answer(goal_id, "recent_race_km", float(a["recent_race"]), "user")
+        db.set_goal_answer(goal_id, "recent_race_date", a["recent_race_date"], "user")
+
+
 def _build_program(user, a: dict, day: date, now: datetime, use_fixtures: bool):
     """A proposed half-marathon program from these answers (hybrid: with strength rules), dated or not. Returns
     (goal, template, days, plan profile) or, when it can't be built as asked, why in plain words."""
@@ -2169,9 +2221,7 @@ def _build_program(user, a: dict, day: date, now: datetime, use_fixtures: bool):
     db.set_goal_answer(goal["id"], "limits", "none" if a.get("limits") in (None, "none") else "saved", "user")
     db.set_goal_answer(goal["id"], "target_time", a.get("target_time") or "none", "user")
     _save_range(goal["id"], "race", a)
-    if a.get("recent_race") not in (None, "none") and a.get("recent_race_date"):
-        db.set_goal_answer(goal["id"], "recent_race_km", float(a["recent_race"]), "user")
-        db.set_goal_answer(goal["id"], "recent_race_date", a["recent_race_date"], "user")
+    _save_recent_race(goal["id"], a)
     sig = service.signals_for(user, use_fixtures, day - timedelta(days=service.PROFILE_DAYS), day, now)
     service.refresh_data_answers(goal, template, sig, day + timedelta(days=1))
     told_pace = (a.get(review_told_key()) or {}).get("pace_min_km")
@@ -2352,6 +2402,11 @@ def _targets_facts(user, a: dict, day: date, now: datetime, use_fixtures: bool) 
             "long_day": a.get("long_session_day"), "recovery_weeks": len(rest)}
 
 
+def _recovery_line(weeks: int) -> str:
+    return (f"It starts with {weeks} easy recovery week{'s' if weeks > 1 else ''} after your race (easy runs only), "
+            f"then picks up at your level.")
+
+
 def plan_text(f: dict, review: bool = False) -> str:
     """The closing message from code's facts: every count and date is the program's. Under the coach's review
     (onboarding v3) what shaped it and the build-up weeks are left out: the review says them, with the why."""
@@ -2374,10 +2429,8 @@ def plan_text(f: dict, review: bool = False) -> str:
             lines.append(f["gap"])
             if f.get("later"):
                 lines.append(f"Or race on {f['later']:%b} {f['later'].day}, with the time to build up properly.")
-        r = f.get("recovery")
-        if r:
-            lines.append(f"It starts with {r} easy recovery week{'s' if r > 1 else ''} after your race (easy runs "
-                         f"only), then picks up at your level.")
+        if f.get("recovery"):
+            lines.append(_recovery_line(f["recovery"]))
         b = f.get("build_up")
         if b and not review:
             lines.append(f"It starts with {b['weeks']} easy build-up week{'s' if b['weeks'] > 1 else ''}"
@@ -2409,6 +2462,8 @@ def plan_text(f: dict, review: bool = False) -> str:
         parts = [f"{f['runs']} run{'s' if f['runs'] != 1 else ''}, about {f['miles']}" if f["runs"] else "",
                  f"{f['lifts']} lift{'s' if f['lifts'] != 1 else ''}" if f["lifts"] else ""]
         lines.append("Your week: " + ", ".join(x for x in parts if x) + ".")
+        if f.get("recovery"):
+            lines.append(_recovery_line(f["recovery"]))
         if f["build_weeks"] and not review:
             lines.append(f"It starts with {f['build_weeks']} easy build-up week{'s' if f['build_weeks'] > 1 else ''} "
                          f"to get you there.")
@@ -2505,6 +2560,7 @@ def _told(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply |
     a = db.profile_answers(user.id)
     before = a.get(REVIEW_FACTS) or {}
     merged = review.save_told(user, found, text, now)
+    _recent_race_from(user, found, now, "told")
     if _flag_undated_race(user, now):                # a race with no date: "When was that?" first, then the review
         db.set_profile(user.id, FROM_REVIEW, True, "code", now)
         db.set_onboarding(user.id, ASKING, now)

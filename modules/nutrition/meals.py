@@ -17,9 +17,11 @@ from langchain_core.messages import ToolMessage
 from connectors.health import Health
 from core import db, memory
 from core.llm import load_prompt, structured_call
+from modules.nutrition import diet as diets
 from modules.nutrition.messages import format_meal_ideas, format_recipe
 from modules.nutrition.schemas import MealIdeas, Recipe
-from modules.nutrition.targets import daily_targets, dish_key, fallback_meal, meal_budget, nutrition_settings, remaining
+from modules.nutrition.targets import daily_targets, dish_key, fallback_meal, meal_budget, no_dish, \
+    nutrition_settings, remaining
 from modules.training.baseline import food_totals
 import today   # the shared day view: food_on, recent_meal_ideas
 
@@ -78,7 +80,7 @@ def suggest(user, day: date, now: datetime, use_fixtures: bool, meal: str | None
     """2-3 one-line meal ideas sized for one meal: {"options": [...], "size": {...}, "text": message}.
     improve: {"dish", "protein_g"} for "make it higher protein": option 1 is that dish made higher in protein, then
     1-2 different ideas, each above its protein (the dish itself isn't a repeat here)."""
-    size = _meal_size(user, day, now, use_fixtures)
+    size, diet = _meal_size(user, day, now, use_fixtures), diets.told(user)
     ate = [e["raw_text"] for e in db.food_between(user.id, now - timedelta(days=ATE_RECENTLY_DAYS), now)]
     avoid = today.recent_meal_ideas(user, day) + ate
     if improve:
@@ -89,7 +91,7 @@ def suggest(user, day: date, now: datetime, use_fixtures: bool, meal: str | None
         "size_for_this_meal": size,
         "they_have": ingredients or [],
         "constraints": constraints,
-        "saved_facts": memory.for_prompt(user, day),
+        "saved_facts": memory.for_prompt(user, day) + ([diets.EATS_EVERYTHING] if diet == diets.NONE else []),
         "foods_they_often_log": often_logged(user, now),
         "do_not_suggest": avoid,
     }
@@ -108,7 +110,9 @@ def suggest(user, day: date, now: datetime, use_fixtures: bool, meal: str | None
     if not options and fresh and improve and improve.get("protein_g") is not None:
         options, note = fresh, NONE_HIGHER.format(dish=improve["dish"], old=improve["protein_g"])   # said plainly
     if not options:
-        dish = fallback_meal(size and {"protein_g": size["protein_g"]}, user.goals()["nutrition"]["diet"], day, avoid)
+        dish = fallback_meal(size and {"protein_g": size["protein_g"]}, diet, day, avoid, size and size["protein_g"])
+        if dish == no_dish(size and size["protein_g"]):          # their diet isn't known: no dish is named or saved
+            return {"options": [], "size": size, "text": f"For {meal or 'your next meal'}: {dish[0].lower()}{dish[1:]}."}
         options = [{"dish": dish, "est_calories": None, "est_protein_g": None}]
     options = options[:MAX_OPTIONS]
     db.add_meal_suggestions(user.id, day, [o["dish"] for o in options])

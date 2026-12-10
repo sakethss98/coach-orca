@@ -182,8 +182,11 @@ def format_why(session: dict | None, readiness_source: str | None = None, data_f
         if d["targets"]["targets"]:
             food += f" · target {kcal_protein(d['targets']['targets'])} · left {kcal_protein(d['remaining'])}"
         lines.append(food)
-        source = "the coach" if plan.get("food_source") == "coach" else "fixed options (the plan changed)"
-        lines.append(f"Food ideas from {source}.")
+        if plan.get("food_source") == "no_diet":
+            lines.append("No dish named: I don't know yet which foods you don't eat.")
+        else:
+            source = "the coach" if plan.get("food_source") == "coach" else "fixed options (the plan changed)"
+            lines.append(f"Food ideas from {source}.")
     if plan.get("exercises_note"):
         lines.append(plan["exercises_note"])
     return "\n".join(lines)

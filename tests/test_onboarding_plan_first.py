@@ -50,7 +50,25 @@ def walk(coach, person, reply, presses: dict) -> tuple:
 
 
 LOW = {"running_now": "Under 5 mi a week", "longest_recent": "Under 3 mi", "running_check": "Yes"}   # under a mile
+# No runs recorded but a 10-mile run this month (2026-12-09): the recent-race question instead of the under-a-mile check
+# (never both), with no second question for the race's day.
+LONG = {"running_now": "Under 5 mi a week", "longest_recent": "10+ mi", "recent_race": "Half marathon"}
 PATHS = {
+    "race, no runs, 10+ mi longest, a recent race": ({"persona": "Race on a date", "event_date": RACE_DAY,
+                                                      "days_per_week": "5–6", "minutes_per_session": "45 min",
+                                                      "long_session_day": "Sunday", "limits": "Nothing", **LONG},
+                                                     True, 7),
+    "fit, feel stronger, 10+ mi longest": ({"persona": "Run to stay fit", "run_days": "5–6",
+                                            "minutes_per_session": "45 min", "focus": "Feel stronger",
+                                            "places": ["Gym", "Done"], "limits": "Nothing", **LONG}, True, 6),
+    "fit, run longer, 10+ mi longest": ({"persona": "Run to stay fit", "run_days": "5–6",
+                                         "minutes_per_session": "45 min", "focus": "Run longer", "long_cap": "13 mi",
+                                         "limits": "Nothing", **LONG}, True, 6),
+    "hybrid, 10+ mi longest": ({"persona": "Hybrid style: Run + Lift", "run_days": "5–6", "lift_days": "2–3",
+                                "minutes_per_session": "45 min", "places": ["Gym", "Done"], "limits": "Nothing",
+                                **LONG}, True, 6),
+    "new to exercise, 10+ mi longest": ({"persona": "New to exercise", "days_per_week": "5–6",
+                                         "minutes_per_session": "30 min", "limits": "Nothing", **LONG}, True, 6),
     "race, no runs, under a mile a run": ({"persona": "Race on a date", "event_date": RACE_DAY, "days_per_week": "5–6",
                                            "minutes_per_session": "45 min", "long_session_day": "Sunday",
                                            "limits": "Nothing", **LOW}, True, 7),
@@ -83,6 +101,43 @@ def test_questions_before_the_plan_numbered_and_raw(coach, monkeypatch, path):
     assert len(numbered) <= limit and len(raw) <= 9, (raw, numbered)
     assert numbered and set(numbered) <= set(raw)
     assert onboarding.CHANGE in labels(plan)               # the plan, or a race date's options (no plan until a tap)
+    if "recent_race" in presses and empty:
+        assert "recent_race" in raw and not {"running_check", "recent_race_date"} & set(raw)
+
+
+def test_a_10_mile_run_with_nothing_recorded_asks_about_a_recent_race(coach, no_runs):
+    """Its day isn't asked: it counts as last weekend (the most recovery), said in one line with how to correct it,
+    and the plan starts with easy recovery weeks; their own date replaces it."""
+    person, reply = newcomer(coach)
+    for n, press in enumerate(("Hybrid style: Run + Lift", "3–4", "2–3", "45 min", "10–20 mi", "10+ mi")):
+        reply = coach.handle_text(person, press, at(9, n))
+    assert key_of(reply) == "recent_race"
+    reply = coach.handle_text(person, "Half marathon", at(9, 10))
+    assert reply.text.startswith("I'll count that race as last weekend when I plan your recovery. If it was earlier, "
+                                 "tell me, like “I ran the half 2 weeks ago”.")
+    a = db.profile_answers(person.id)
+    assert a["recent_race"] == 21.1 and source_of(person, "recent_race_date") == "default"
+    today = at(9).date()
+    assert 0 <= (today - date.fromisoformat(a["recent_race_date"])).days <= 6
+    for n, press in enumerate(("Gym", "Done", "Nothing")):
+        reply = coach.handle_text(person, press, at(9, 11 + n))
+    assert "easy recovery week" in reply.text and onboarding.CHANGE in labels(reply)
+    again = coach.handle_text(person, "I ran the half 2 weeks ago", at(9, 20))          # their date wins
+    a = db.profile_answers(person.id)
+    assert a["recent_race_date"] == (today - timedelta(days=14)).isoformat()
+    assert "easy recovery week" not in again.text                         # two weeks for a half: already over
+
+
+def test_no_recent_race_question_under_10_miles_or_when_they_told_a_race(coach, no_runs):
+    person, reply = newcomer(coach)
+    for n, press in enumerate(("New to exercise", "2–3", "30 min", "10–20 mi", "6–9 mi")):
+        reply = coach.handle_text(person, press, at(9, n))
+    assert key_of(reply) == "limits"
+    other = users.get(db.add_user("993", "Told"))
+    onboarding.start_goal(other, "I ran a half last month, I want to run to stay fit", at(9))
+    onboarding.save(other, "told_race_when", "recent", at(9))
+    onboarding.save(other, "longest_recent", 12, at(9))
+    assert db.profile_answers(other.id)[onboarding.LONG_RUNS] is False
 
 
 def test_a_goal_in_their_own_words_is_under_the_limits_too(coach):
@@ -121,12 +176,14 @@ def test_no_setup_question_comes_before_the_plan(coach, no_runs):
 
 # --- consent on the plan message ------------------------------------------------------------------------------------
 
-def test_the_storage_text_is_above_the_plan_and_one_button_agrees(coach, no_runs):
+def test_the_storage_text_is_right_above_the_button_after_the_plan_and_one_button_agrees(coach, no_runs):
     person, reply = newcomer(coach)
     plan, _, _ = walk(coach, person, reply, {"persona": "New to exercise", "days_per_week": "2–3",
                                              "minutes_per_session": "30 min", "running_now": "Not yet",
                                              "limits": "Nothing"})
-    assert plan.text.startswith(onboarding.settings()["consent_text"].strip())
+    consent = onboarding.settings()["consent_text"].strip()
+    assert plan.text.endswith(consent) and plan.text.count(consent) == 1
+    assert plan.text.index("```") < plan.text.index(consent)                  # after the plan and the 3-day view
     assert labels(plan)[0] == onboarding.LOOKS_RIGHT_AGREE and "I agree" not in labels(plan)[1:]
     assert "consent" not in db.profile_answers(person.id)
     coach.handle_text(person, onboarding.LOOKS_RIGHT_AGREE, at(10))
@@ -303,3 +360,46 @@ def test_work_not_told_is_absent_never_not_working(coach, no_runs):
                                 "running_now": "Not yet", "limits": "Nothing"})
     a = db.profile_answers(person.id)
     assert "work" not in a and "work_hours" not in a and "default" not in onboarding.step_of("work")
+
+
+# --- diet: asked, never assumed (2026-12-09) ---------------------------------------------------------------------
+
+def test_a_plan_names_no_dish_and_asks_their_diet_once_then_names_one(coach, chat_model, temp_db):
+    from tests.conftest import call, say
+    from tests.test_replay import Chat
+    person = users.get(db.add_user("997", "No diet told"))
+    users.update_rules(person, {"schedule": {"bedtime": "23:00"}})
+    chat = Chat(coach, users.get(person.id), chat_model)
+    plan = chat.send("plan it without asking", 7, 0, [call("plan_workout", request=None), say("")])
+    ask = onboarding.step_of("diet")["ask"]
+    assert re.search(r"After: A meal with (about \d+ g|some) protein", plan) and "Paneer" not in plan, plan
+    assert plan.endswith(ask) and chat.buttons == ["No limits", "Vegetarian", "Vegan", "Pescatarian"]
+    again = chat.send("plan it without asking", 7, 1, [call("plan_workout", request=None), say("")])
+    assert ask not in again and "A meal with" in again                          # once; still no dish
+    answer = chat.send("No limits", 7, 2)
+    assert answer.startswith("Got it: no food limits.\n\nAfter your workout: ")
+    assert not re.search("paneer|katori|chapati", answer, re.I)
+    told = chat.send("plan it without asking", 7, 3, [call("plan_workout", request=None), say("")])
+    assert "A meal with" not in told and ask not in told
+
+
+def test_a_rest_plan_with_its_own_question_leaves_the_dish_out_and_doesnt_ask(coach, chat_model, temp_db):
+    from tests.conftest import call, say
+    from tests.test_replay import Chat
+    person = users.get(db.add_user("998", "Late"))
+    users.update_rules(person, {"schedule": {"bedtime": "22:00"}})
+    plan = Chat(coach, users.get(person.id), chat_model).send(
+        "plan it without asking", 21, 45, [call("plan_workout", request=None), say("")])
+    assert "meal with" in plan and onboarding.step_of("diet")["ask"] not in plan
+    assert later._asked_on(person, "diet") is None                               # still to ask, at the next food moment
+
+
+def test_a_long_run_as_big_as_their_week_still_gives_a_plan_with_runs(coach, no_runs):
+    """"10–20 mi" a week and "10+ mi" longest (the 2026-12-09 transcript): the plan had 3 lifts and no runs at all."""
+    person, reply = newcomer(coach)
+    plan, _, _ = walk(coach, person, reply, {"persona": "Hybrid style: Run + Lift", "run_days": "3–4",
+                                             "lift_days": "2–3", "minutes_per_session": "45 min",
+                                             "running_now": "10–20 mi", "longest_recent": "10+ mi", "recent_race": "No",
+                                             "places": ["Gym", "Done"], "limits": "Nothing"})
+    assert re.search(r"Your week: \d runs?, about 9\.9 mi, 3 lifts\.", plan.text), plan.text
+    assert "Your long run starts at about 6 mi instead of 10, so a 9.9-mi week still has its other runs." in plan.text

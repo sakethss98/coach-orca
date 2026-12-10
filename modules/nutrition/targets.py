@@ -115,11 +115,11 @@ def recent_food(entries: list[dict], now: datetime) -> list[dict]:
 MEALS_PATH = ROOT / "config" / "meals.yaml"
 PROTEIN_LEVELS = [(40, "high_protein"), (15, "medium_protein"), (0, "light")]
 MEAL_SHARE_MAX = 0.35      # one meal is at most this share of the day's targets
-BEFORE = {
+BEFORE = {                 # plain snacks that fit any diet
     "HIIT": "A banana or 2 dates about 30 minutes before",
-    "easy_run": "A banana or a small bowl of poha if you're hungry",
-    "long_run": "Poha or 2 slices of toast with peanut butter about an hour before",
-    "strength": "A bowl of curd with fruit about an hour before",
+    "easy_run": "A banana or a slice of toast if you're hungry",
+    "long_run": "2 slices of toast with jam about an hour before",
+    "strength": "A banana or a slice of toast about an hour before",
 }
 
 
@@ -132,12 +132,20 @@ def dish_key(dish: str) -> str:
     return " ".join(words[:min(cut, 2)] or words[:2])
 
 
-def fallback_meal(remaining: dict | None, diet: str = "vegetarian", day: date | None = None,
-                  avoid: list[str] = ()) -> str:
-    """One meal for the diet, picked by how much protein is still left today; rotates by date and skips
-    dishes suggested recently, so the same dish doesn't come back every day."""
-    meals = yaml.safe_load(MEALS_PATH.read_text())
-    by_level = meals.get(diet) or meals["vegetarian"]
+def no_dish(protein_g: float | None) -> str:
+    """The food line when their diet isn't known (or has no list): protein only, never a dish."""
+    return f"A meal with about {max(round(protein_g / 5) * 5, 5)} g protein" if protein_g else \
+        "A meal with some protein in it"
+
+
+def fallback_meal(remaining: dict | None, diet: str | None, day: date | None = None, avoid: list[str] = (),
+                  protein_g: float | None = None) -> str:
+    """One meal from the list for their diet (config/meals.yaml; "none" = they eat everything), picked by how much
+    protein is still left today; rotates by date and skips dishes suggested recently, so the same dish doesn't come
+    back every day. No diet told, or no list for it: `no_dish`, with this meal's protein (`protein_g`)."""
+    by_level = yaml.safe_load(MEALS_PATH.read_text()).get(diet) if diet else None
+    if not by_level:
+        return no_dish(protein_g)
     protein_left = remaining["protein_g"] if remaining else 0
     level = next(name for floor, name in PROTEIN_LEVELS if protein_left >= floor)
     options = by_level[level]

@@ -113,7 +113,8 @@ def test_strength_message_golden():
 # --- finalize: every chat field matches the final workout ---------------------
 
 def graph_state(llm_plan, overrides=(), split="Pull", oura_band="push", recent=()):
-    return {"context": {"remaining": REMAINING, "next_split_day": split, "recent_meal_ideas": list(recent)},
+    return {"context": {"remaining": REMAINING, "next_split_day": split, "recent_meal_ideas": list(recent),
+                        "diet": "vegetarian", "meal_protein_g": 35},
             "baseline": {"band": {"band": oura_band}}, "oura": {"today": {"readiness_score": 82}},
             "goals": {"schedule": {"readiness_floor": 70}, "nutrition": {"diet": "vegetarian"}},
             "day": "2026-10-07", "plan_source": "coach", "llm_plan": llm_plan}

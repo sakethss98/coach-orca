@@ -1,6 +1,25 @@
 # Code-picked meals: used when no coach text fits (no time left today, code changed the workout, or the
-# meal idea call failed). Keyed by goals.yaml nutrition.diet, then by how much protein is still left today.
-# Picked in rotation by date, skipping dishes suggested in the last 5 days (modules/nutrition/targets.py).
+# meal idea call failed). Keyed by their diet as they told us (modules/nutrition/diet.py), then by how much protein is
+# still left today. Picked in rotation by date, skipping dishes suggested in the last 5 days
+# (modules/nutrition/targets.py). A diet that isn't told, or has no list here, never gets another diet's dish: the
+# line says "A meal with about 30 g protein" instead.
+none:                    # they said they eat everything: mixed, US units (ours, 2026-12-09)
+  high_protein:          # 40+ g protein left today
+    - "Grilled chicken breast (6 oz) with 1 cup rice and broccoli"
+    - "Baked salmon (6 oz) with a medium potato and green beans"
+    - "Turkey chili (2 cups) with a piece of cornbread"
+    - "Beef stir-fry (6 oz lean beef) with 1 cup rice and peppers"
+    - "Shrimp tacos (6 oz shrimp, 3 small tortillas) with slaw"
+    - "Pork tenderloin (6 oz) with sweet potato and a side salad"
+  medium_protein:        # 15-40 g left
+    - "Turkey sandwich on whole wheat (4 oz turkey) with an apple"
+    - "Tuna salad wrap (one 5 oz can) with carrots"
+    - "Egg omelet (3 eggs, 1 oz cheese) with 2 slices of toast"
+    - "Black bean burrito bowl (1 cup beans, 1 cup rice) with salsa"
+  light:                 # under 15 g left
+    - "Vegetable soup (1.5 cups) with crackers"
+    - "Oatmeal (1 cup cooked) with berries"
+    - "Baked potato (medium) with a side salad"
 vegetarian:
   high_protein:          # 40+ g protein left today
     - "Paneer bhurji (150 g, about 1 katori) with 2 chapatis and a bowl of dal"

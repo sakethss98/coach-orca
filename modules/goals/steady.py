@@ -19,6 +19,8 @@ LIGHTER_EVERY = 4
 LIGHTER = 0.75
 GROWTH = 0.2                   # ours: under the 25% safety limit, as the build-up weeks
 LONG_SHARE = 0.35              # the long run's share of the week
+LONG_SHARE_MAX = 0.6           # ours: a long run they told us about is at most this share of the week, so the week keeps
+#                                its other runs ("5-10 mi" a week with a 6 mi long run left no runs at all, 2026-12-09)
 LONG_GROWTH = 0.1              # "run longer": the long run grows by 10% a week, to their cap
 MILE = 1.609344
 # Where runs sit from the long day (0): spread out, never the day after the long run (light by the rules).
@@ -36,15 +38,21 @@ NEW_TARGET_KM = {2: 6.0, 3: 9.0, 4: 12.0, 5: 14.0, 6: 16.0, 7: 16.0}      # ours
 MIN_RUN_KM = 1.6               # a run shorter than about a mile isn't worth its own day: fewer runs that week
 
 
-def _runs(weekly_km: float, runs: int, long_km: float | None = None) -> list[tuple[int, float, str]]:
+def _runs(weekly_km: float, runs: int, long_km: float | None = None,
+          longest: float | None = None) -> list[tuple[int, float, str]]:
     """(offset, km, type) for one week's runs: the long run on the long day, the rest shared out exactly (a small
-    week has fewer runs rather than runs padded past its distance)."""
+    week has fewer runs rather than runs padded past its distance). `longest`: their longest run before this week;
+    no run goes past 1.2x of it, so a week bigger than their runs can hold is smaller for now."""
     runs = max(1, min(runs, 7, int(weekly_km // MIN_RUN_KM) or 1))
     offsets = RUN_OFFSETS[runs]
-    long_km = long_km or (weekly_km * LONG_SHARE if runs > 1 else weekly_km)
+    long_km = min(long_km or weekly_km * LONG_SHARE, weekly_km) if runs > 1 else weekly_km
     rest = max(weekly_km - long_km, 0)
     others = offsets[1:]
-    each = int(rest / len(others) * 10) / 10 if others else 0
+    each = rest / len(others) if others else 0
+    if longest:
+        top = max(longest, MIN_RUN_KM) * (1 + GROWTH)
+        long_km, each = min(long_km, top), min(each, top)
+    each = int(each * 10) / 10
     return [(0, int(long_km * 10) / 10, "long")] + [(o, each, "easy") for o in others]
 
 
@@ -76,11 +84,18 @@ def weeks_for(a: dict, history: dict) -> list[Week]:
     start = target if level >= target or not level else level * (1 + GROWTH)
     cap = float(a.get("long_cap_km") or 0)
     out: list[Week] = []
-    weekly, k = min(start, target) if target else 0, 0
+    longest = max(mine.get("longest_30d") or 0, told_long)       # no run grows past 1.2x the longest before it
+
+    def add(phase, week_km, long_now, light=False):
+        before = max((_long_of(w) for w in out[-4:]), default=0) or longest
+        if out:                                # nor a week past 1.2x the highest of the 3 before it
+            week_km = min(week_km, max(_run_km(w) for w in out[-3:]) * (1 + GROWTH))
+        out.append(_week(phase, week_km, runs, lifts, a, long_now, lighter=light, longest=before or None))
+    weekly = min(start, target) if target else 0
     runs = hybrid_runs(a, runs, lifts) or runs     # Hybrid: the runs left once the lift days are set aside; a
     #                                               spare day gets one more easy run in the generator (`_refill`)
     while target and weekly < target - 1e-6 and len(out) < 12:          # build-up weeks to their target
-        out.append(_week("build_up", weekly, runs, lifts, a, None))
+        add("build_up", weekly, None)
         weekly = min(target, weekly * (1 + GROWTH))
     long_km = None
     for n in range(WEEKS_AHEAD):
@@ -94,13 +109,13 @@ def weeks_for(a: dict, history: dict) -> list[Week]:
                 if not light else None
         week_km = target * (LIGHTER if light else 1)
         long_now = long_km if not light else None
+        if long_now:
+            week_km += long_now - week_km * LONG_SHARE            # "run longer": the long run grows the week
         if told_long and not light and told_long > (long_km or week_km * LONG_SHARE):
-            # their told long run, inside the week's distance (not on top of it): _week adds the long run's
-            # difference from its usual share, so the week is sized to total `week_km` (as race_weeks)
-            long_now = told_long
-            week_km = max(week_km - told_long, 0) / (1 - LONG_SHARE)
-        out.append(_week("base", week_km, runs, lifts, a, long_now, lighter=light))
-        k += 1
+            # their told long run, inside the week's distance (not on top of it), and never so much of it that the
+            # week's other runs go
+            long_now = min(told_long, week_km * LONG_SHARE_MAX)
+        add("base", week_km, long_now, light)
     return out
 
 
@@ -170,15 +185,20 @@ def mix_disciplines(base: Template) -> dict:
     return d
 
 
+def _run_km(week: Week) -> float:
+    return sum(x.amount or 0 for x in week.sessions if x.discipline == "run")
+
+
 def _long_of(week: Week) -> float:
     return max((x.amount or 0 for x in week.sessions if x.discipline == "run" and x.type == "long"), default=0)
 
 
 def _week(phase: str, weekly_km: float, runs: int, lifts: int, a: dict, long_km: float | None,
-          lighter: bool = False) -> Week:
+          lighter: bool = False, longest: float | None = None) -> Week:
+    """One week: `weekly_km` in all, the long run `long_km` (else its usual share)."""
     sessions = []
     if runs and weekly_km:
-        week_runs = _runs(weekly_km + ((long_km - weekly_km * LONG_SHARE) if long_km else 0), runs, long_km)
+        week_runs = _runs(weekly_km, runs, long_km, longest)
         if a.get("persona") == "strength":           # strength-led: easy runs only, no long run
             week_runs = [(o, round(weekly_km / len(week_runs), 1), "easy") for o, _, _ in week_runs]
         if a.get("focus") == "faster" and len(week_runs) > 2 and not lighter:      # one quicker run a week

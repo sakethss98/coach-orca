@@ -93,6 +93,11 @@ def scenarios(today) -> dict:
         "fit_not_new": ("Run to stay fit, no runs recorded, then \"I'm not new, I do 15 mi a week\"", NONE,
                         ["Run to stay fit", U, "I'm not new, I do 15 mi a week"],
                         {"answers": {"running_now": "10 mi"}}),
+        "hybrid_first_day": ("A brand-new Hybrid person, no runs recorded: the plan, the three after it, [Start "
+                             "today], and the first day plan with the bedtime question under it", NONE,
+                             ["Hybrid style: Run + Lift", U, "Looks right", "<today>", "10:30"],
+                             {"answers": {"running_now": "10–20 mi", "longest_recent": "10+ mi",
+                                          "recent_race": "No"}}),
         # --- onboarding v4 -----------------------------------------------------------------------------------
         "t1": ("T1: the Dec 5-6 chat, rebuilt from the prompt's quoted lines; state None, no /onboard, zero runs "
                "recorded", ZERO_RUNS_ME, t1_lines(), {"mode": "chat"}),
@@ -257,8 +262,8 @@ def run(key: str, title: str, data, presses: list, code_words: bool, opts: dict 
             quoted = Quoted(answers[0][0], answers[0][1]) if answers else None
         if press == "<keep>":                 # the miles question's own suggestion, from their runs
             press = reply.buttons[0].label if reply.buttons else "10 mi"
-        if press == "<tomorrow>":             # [Start tomorrow] when offered
-            found = next((b for b in reply.buttons if "tomorrow" in b.label.lower()), None)
+        if press in ("<tomorrow>", "<today>"):      # [Start tomorrow] or [Start today] when offered
+            found = next((b for b in reply.buttons if press.strip("<>") in b.label.lower()), None)
             if found is None:
                 continue
             press = found.label

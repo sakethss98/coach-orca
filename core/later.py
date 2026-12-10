@@ -3,8 +3,9 @@ until code first needs it, then it is asked once, by code, and never again:
 
 - bedtime: under the first day plan (no bedtime = no cutoff, no guess; core/bedtime.BEDTIME_ASK);
 - work hours: under a day plan on a later day than the first (not told = no work block, never "not working");
-- diet: at the first food moment: before the first meal ideas (the ideas follow the answer), or under their first
-  food log (none told = none assumed).
+- diet: at the first food moment: before the first meal ideas (the ideas follow the answer), under a workout plan's
+  food line (which names no dish until they answer), or under their first food log (none told = none assumed:
+  modules/nutrition/diet.py).
 
 The first morning asks at most one of them: every day plan carries at most one. Their answer (a tap or typed words)
 is read by code and saved through onboarding.save, so it sets what the onboarding answer sets. A reply code can't
@@ -34,9 +35,8 @@ def known(user, key: str) -> bool:
     if key == "work":
         return "work" in a or bool((rules.get("schedule") or {}).get("work_hours"))
     if key == "diet":
-        from core import memory
-        return "diet" in a or bool((rules.get("nutrition") or {}).get("diet")) or \
-            any(f["kind"] == "diet" for f in memory.facts(user))
+        from modules.nutrition import diet
+        return diet.told(user) is not None
     return key in a
 
 
@@ -90,7 +90,8 @@ def for_day_plan(user, day: date, now: datetime) -> tuple[str, tuple[Button, ...
 
 
 def food_moment(user, day: date, now: datetime, then: dict | None = None) -> Reply | None:
-    """The diet question at the first food moment (`then`: the meal ideas to give after their answer), once."""
+    """The diet question at the first food moment (`then`: the meal ideas, or the dish after their workout, to give
+    once they've answered), once."""
     if known(user, "diet") or _asked_on(user, "diet") is not None:
         return None
     _mark(user, "diet", day, now, then)
@@ -141,6 +142,12 @@ def answer(user, text: str, now: datetime, use_fixtures: bool = False) -> Reply 
         return Reply(bedtime.confirmation(time.fromisoformat(value), day_of(user, now), user.tz))
     line = onboarding.got_it({w["key"]: value})
     then = w.get("then")
+    if w["key"] == "diet" and then and "after_workout" in then:        # the dish the plan left out
+        from core.day import day_of
+        from modules.nutrition import diet, targets
+        meal, day = then["after_workout"], day_of(user, now)
+        dish = targets.fallback_meal(meal["remaining"], diet.told(user), day, (), meal["protein_g"])
+        return Reply(line if dish == targets.no_dish(meal["protein_g"]) else f"{line}\n\nAfter your workout: {dish}.")
     if w["key"] == "diet" and then:
         from core.day import day_of
         from modules.nutrition import meals
